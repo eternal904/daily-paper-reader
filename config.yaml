@@ -25,3 +25,78 @@ subscriptions:
     stage: A
     diff_threshold_pct: 15
   keyword_recall_mode: or
+  intent_profiles:
+    - tag: rl-posttrain
+      description: 查找强化学习、大模型强化学习后训练、智能体强化学习等方向的论文
+      enabled: true
+      paper_sources:
+        - arxiv
+        - biorxiv
+      keywords:
+        - keyword: reinforcement learning
+          keyword_cn: 强化学习
+          query: reinforcement learning algorithms and methods
+        - keyword: reinforcement learning post-training
+          keyword_cn: 强化学习后训练
+          query: reinforcement learning for post-training large language models
+        - keyword: agentic reinforcement learning
+          keyword_cn: 智能体强化学习
+          query: agentic reinforcement learning for language model agents
+        - keyword: multi-turn reinforcement learning
+          keyword_cn: 多轮强化学习
+          query: multi-turn reinforcement learning for interactive language agents
+        - keyword: tool use agents
+          keyword_cn: 工具使用智能体
+          query: reinforcement learning for tool-using language agents
+        - keyword: reasoning reinforcement learning
+          keyword_cn: 推理强化学习
+          query: reinforcement learning for reasoning in large language models
+      intent_queries:
+        - query: Find papers about reinforcement learning methods for post training large language models
+          query_cn: 查找关于大语言模型后训练强化学习方法的论文
+          enabled: true
+          source: manual
+          note: ''
+        - query: Find research on agentic reinforcement learning for language model agents
+          query_cn: 查找关于语言模型智能体强化学习的研究
+          enabled: true
+          source: manual
+          note: ''
+        - query: Find papers on reward design and policy optimization for large language model reinforcement learning
+          query_cn: 查找关于大语言模型强化学习中奖励设计与策略优化的论文
+          enabled: true
+          source: manual
+          note: ''
+        - query: Find studies on multi turn reinforcement learning and tool using language agents
+          query_cn: 查找关于多轮强化学习与工具使用语言智能体的研究
+          enabled: true
+          source: manual
+          note: ''
+      updated_at: '2026-12-08T06:46:00.244Z'
+source_backends:
+  arxiv:
+    papers_table: arxiv_papers
+    use_vector_rpc: true
+    vector_rpc: match_arxiv_papers
+    vector_rpc_exact: match_arxiv_papers_exact
+    use_bm25_rpc: true
+    bm25_rpc: match_arxiv_papers_bm25
+    sync_table: arxiv_sync_status
+    sync_success_value: success
+    schema: public
+    kind: supabase
+    enabled: true
+    url: https://lyucdwgefyfbmaiopjbk.supabase.co
+    anon_key: sb_publishable_lX-oi64Uxyd7SIVv3_w2Uw_MTOojeKq
+  biorxiv:
+    papers_table: biorxiv_papers
+    use_vector_rpc: true
+    vector_rpc: match_biorxiv_papers_exact
+    vector_rpc_exact: match_biorxiv_papers_exact
+    use_bm25_rpc: true
+    bm25_rpc: match_biorxiv_papers_bm25
+    schema: public
+    kind: supabase
+    enabled: true
+    url: https://lyucdwgefyfbmaiopjbk.supabase.co
+    anon_key: sb_publishable_lX-oi64Uxyd7SIVv3_w2Uw_MTOojeKq
