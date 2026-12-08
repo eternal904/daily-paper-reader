@@ -1,0 +1,2265 @@
+2026-12-01
+SuffiCE: Densifying Supervision for Context
+Compaction in Agentic Reinforcement
+Learning with Suffix-Compatibility Estimation
+Xiangyuan Xue1∗, Yifan Zhou2∗, Shengji Tang1, Zidong Wang1, Zeyu Lu3, Zhenfei Yin4†, Wanli Ouyang1†
+1The Chinese University of Hong Kong
+2University of Georgia
+3Shanghai Jiao Tong University
+4University of Oxford
+# xxythecoder@gmail.com
+∗Equal contribution.
+†Corresponding authors.
+§ https://github.com/xxyQwQ/SuffiCE
+https://huggingface.co/collections/xxyQwQ/suffice
+Abstract Integrating context compaction techniques into agentic reinforcement learning (RL) allows
+large-language-model (LLM)-based agents to overcome the limit of the context window and to explore
+and learn more thoroughly on long-horizon tasks. However, current compaction-integrated agentic RL
+supervises trajectories only with sparse outcome rewards, which cannot tell whether a failed task results
+from errors or omissions in a summary or from incorrect decisions. This difficulty in credit assignment
+leads to a cold-start problem, making it hard for the model to learn to produce good summaries from
+scratch. In this work, we propose Suffix-Compatibility Estimation (SuffiCE). SuffiCE uses deferred
+summarization to postpone the application of a summary and obtain reference actions under the original
+context, and then uses compatibility scoring to compare the likelihoods of these actions under the
+original and compacted contexts, which provides a local reward for the summary without additional
+supervision. Experiments across various benchmarks and backbones show that SuffiCE outperforms all
+baselines, overcoming the cold-start problem to learn a distinct summarization pattern.
+1. Introduction
+Agentic RL is an important post-training approach for LLMs. It trains LLM-based agents through
+interaction with real-world environments, using trial and error and task feedback to improve the
+agentic capabilities of the underlying models [Zhang et al., 2025a]. This training enables agents to
+tackle increasingly complex reasoning, coding, and tool-use tasks [Jin et al., 2025, Wei et al., 2025,
+Zeng et al., 2026]. As tasks become more complex, agents need more rounds of interaction to explore
+possible solutions and learn effective strategies. This paradigm scales by extending the interaction
+horizon, giving agents more rounds of interaction to explore and learn to solve increasingly complex
+long-horizon problems [Xi et al., 2025c].
+The context window, however, limits how far the interaction horizon can be extended. Each round
+adds actions and observations to the history, causing the context to grow approximately linearly
+with the number of interactions until the window is exhausted. Truncating a rollout interrupts the
+trajectory and can bias advantage estimates if an incomplete episode is treated as a completed one.
+Enlarging the context window substantially increases computational costs and does not guarantee
+that the model can effectively use the additional context [Laban et al., 2026]. These constraints
+restrict exploration and limit the policy to learn from complete long-horizon interaction trajectories.
+Context compaction is a widely used approach to overcoming this constraint. It replaces the accu-
+mulated interaction history with a concise representation, freeing space for subsequent interactions.
+Earlier approaches rely on external components, including predefined history-reduction procedures,
+parameterized memory representations, and dedicated summarization models [Ge et al., 2023, Wang
+et al., 2025a, Wu et al., 2025]. These components are not jointly optimized with the policy, so their
+ability to preserve useful information does not improve as the policy learns. The capabilities of the
+arXiv:2611.41420v1  [cs.CL]  30 Nov 2026
+
+
+SuffiCE: Densifying Supervision for Context Compaction in Agentic RL with Suffix-Compatibility Estimation
+Before compaction
+Psystem
+x
+s1
+a1
+s2
+a2
+st
+Compaction
+After compaction
+Psystem
+x
+z
+st
+Continuation
+st
+at
+sT
+aT
+Routcome
+Training signal
+Outcome-only
+SuffiCE (ours)
+Action at
+Routcome
+Routcome
+Summary z
+Routcome
+Routcome + Rcompaction
+Psystem system prompt
+x task description
+st observation
+at action
+z summary
+R reward
+Figure 1 | Credit assignment in compaction-integrated agentic RL. Context compaction replaces
+earlier interaction history with a summary 𝑧so that the agent can continue interacting. Outcome-only
+training supervises both actions and summaries with this terminal reward alone, whereas SuffiCE
+adds a local compaction reward specifically for summary generation.
+compaction module can therefore limit the task performance of the overall agentic system.
+As base models have become more capable, recent work has incorporated compaction into the
+interaction process and jointly trained summary generation and decision making through agentic
+RL [Li et al., 2026d, Lu et al., 2025]. As shown in Figure 1, these methods adapt advantage estimation
+to train across compaction boundaries, but still supervise summaries with sparse outcome rewards.
+Such rewards do not distinguish different sources of error. When a task fails, the outcome alone does
+not reveal whether the failure resulted from an incorrect decision or from information distorted in a
+summary. When initial summarization capabilities are weak, this ambiguity makes it difficult to learn
+effective summarization directly through RL. We refer to this difficulty as the summarization cold-start
+problem. SFT can provide an initial summarization capability, but requires additional supervision
+when adapted to new tasks [Wang et al., 2026a, Wu et al., 2025]. We therefore ask: how can we
+construct a reward that evaluates summary quality without additional supervision, so as to improve
+credit assignment and address the cold-start problem in compaction-integrated agentic RL?
+To provide such a reward, we propose Suffix-Compatibility Estimation (SuffiCE). The underlying
+idea is that a good summary should preserve the information needed for subsequent decisions, so
+replacing the full history with the summary should change the subsequent trajectory distribution
+as little as possible. SuffiCE combines deferred summarization with compatibility scoring. Deferred
+summarization delays the application of a generated summary while the agent continues to interact
+under the original context, collecting a local reference trajectory that does not depend on the summary.
+Compatibility scoring replays this reference window under the compacted context and compares
+its likelihoods under the original and compacted contexts to estimate the shift in the subsequent
+trajectory distribution. The resulting compatibility reward provides local feedback for summary
+generation, enabling more accurate credit assignment.
+Across every benchmark and backbone, SuffiCE outperforms all compaction and non-compaction
+2
+
+
+SuffiCE: Densifying Supervision for Context Compaction in Agentic RL with Suffix-Compatibility Estimation
+baselines, demonstrating that this local reward improves credit assignment and overcomes the
+summarization cold-start problem. With Qwen3-4B and Qwen2.5-7B-Instruct, SuffiCE reaches 87.6%
+and 97.1% success on ALFWorld, 84.4% and 89.0% score on WebShop, and 79.6% and 85.1% score
+on SciWorld, surpassing GRPO with compaction by 2.6 to 7.3 percentage points on these metrics.
+Further ablations on SciWorld validate our design choices, and embedding analysis of the generated
+summaries shows that compatibility rewards drive the policy to learn a distinct summarization pattern.
+Besides, SuffiCE increases per-step training time by only 5.7% over the baseline.
+2. Related Work
+2.1. LLM-based Agents
+An LLM-based agent uses a harness to drive an LLM, equipping it with modules such as tools and
+memory so that it can interact with the real world and solve practical problems [Wang et al., 2024a,
+Xi et al., 2025a]. Early agentic systems focus on system design, building components for prompting,
+planning, reflection, and memory [Erdogan et al., 2025, Karpas et al., 2022, Kim et al., 2025, Park
+et al., 2023, Shinn et al., 2023, Wang et al., 2023, 2024b, Xu et al., 2023, Yao et al., 2023]. To
+improve agents more effectively, recent work increasingly turns to training the foundation model
+and to recursive self-improvement (RSI), in which agents iteratively optimize their own prompts,
+workflows, or code [Chen et al., 2023, 2024, Hu et al., 2025c, Khattab et al., 2024, Ou et al., 2025,
+Patil et al., 2024, Qin et al., 2024, Schick et al., 2023, Song et al., 2024, Zeng et al., 2024, Zhang
+et al., 2026]. Another line of work explores multi-agent systems to further improve performance [Du
+et al., 2024, Hong et al., 2024, Qian et al., 2024, Wu et al., 2024, Xue et al., 2025, Zhuge et al.,
+2024]. Agents are now widely applied in scenarios such as embodied tasks, office assistance, software
+engineering, and scientific research [Ahn et al., 2022, Lu et al., 2024, Shridhar et al., 2021, Wang
+et al., 2022, Xie et al., 2024, Xu et al., 2025, Yang et al., 2024b, Yao et al., 2022, Zhou et al., 2024a].
+In this work, we post-train the model to address the limited context of agents on long-horizon tasks.
+2.2. Context Compaction
+Limited computation prevents the context of agents from growing indefinitely [Hsieh et al., 2024, Liu
+et al., 2024]. Context compaction therefore compresses the history with minimal information loss
+near the window limit, allowing agents to continue their tasks [Li et al., 2025, Zhang et al., 2025b].
+Prior work explores rule-based rewriting systems and parametric representations of information [Ge
+et al., 2023, Jiang et al., 2023, 2024, Lindenbauer et al., 2025, Mu et al., 2023, Pan et al., 2024,
+Wang et al., 2025a]. As foundation models become more capable, LLM-generated summarization has
+also become a viable route [Hu et al., 2025b, Lee et al., 2024, Li et al., 2026b, Packer et al., 2023].
+Meanwhile, many methods have been designed to improve the quality of compaction [Kang et al.,
+2025, Li et al., 2026c, Ning et al., 2026, Wu et al., 2025, Yi et al., 2026, Yu et al., 2026]. A recent
+and promising direction lets the policy model generate its own summaries, so that decision making
+and summary generation can be jointly optimized through post-training [Hu et al., 2026, Li et al.,
+2026a,d, Lu et al., 2025, Sun et al., 2026, Wang et al., 2026a]. However, these methods remain
+immature, facing a difficult cold start and poor generalization. Our work follows this direction and
+improves the joint learning of decision making and summary generation through agentic RL.
+2.3. Agentic Reinforcement Learning
+RL for LLMs started from reinforcement learning from human feedback (RLHF), which trains LLMs to
+align with human preferences [Ouyang et al., 2022, Schulman et al., 2017, Ziegler et al., 2019]. Many
+3
+
+
+SuffiCE: Densifying Supervision for Context Compaction in Agentic RL with Suffix-Compatibility Estimation
+methods have since improved on this paradigm [Ahmadian et al., 2024, Azar et al., 2024, Ethayarajh
+et al., 2024, Hu et al., 2025a, Rafailov et al., 2023]. With the emergence of reinforcement learning
+with verifiable rewards (RLVR), RL has been widely used to improve the reasoning capabilities of
+LLMs [DeepSeek-AI et al., 2025, Shao et al., 2024]. A series of algorithms has followed to further
+improve RL training in this setting [Kazemnejad et al., 2024, Lin et al., 2025, Liu et al., 2025, Yu
+et al., 2025, Zheng et al., 2025]. As LLM-based agents emerge, agentic RL, which optimizes policies
+with rewards from environment interaction, has become a new mainstream paradigm [Zhang et al.,
+2025a]. A large body of work builds the infrastructure, frameworks, and environments for this
+pipeline [Cheng et al., 2025, Luo et al., 2025, Sheng et al., 2025, Tan et al., 2025, Xi et al., 2025b,c].
+The main challenges of agentic RL are exploration and credit assignment, which many methods aim
+to address [Feng et al., 2025a,b, He et al., 2026, Ji et al., 2026, Peng et al., 2026, Wang et al., 2025b,
+2026b, Xue et al., 2026, Zhang and Yang, 2026, Zhao et al., 2026, Zhou et al., 2024b]. In this work,
+we further address credit assignment for summaries in compaction-integrated agentic RL by providing
+each summary with a local reward.
+3. Preliminaries
+3.1. Trajectories and Working Context
+LLM-based agents complete tasks through multi-step interaction with an environment. We denote a
+trajectory with 𝑇task actions as:
+𝜏= (𝑥, 𝑠1, 𝑎1, 𝑠2, . . . , 𝑎𝑇, 𝑅outcome),
+(1)
+where 𝑥is the global task description that stays in the context throughout the episode, 𝑠𝑡is the
+environment observation before the 𝑡-th task action, 𝑎𝑡is that action, and 𝑅outcome is the terminal
+task return. Each action is a token sequence that may contain reasoning tokens and an environment
+command. Within a trajectory, the policy 𝜋𝜃generates each action from the working context 𝐻𝑡,
+starting from 𝐻1 = [𝑃system, 𝑥, 𝑠1], where 𝑃system is the system instruction. Without compaction, the
+agent acts and updates its context as:
+𝑎𝑡∼𝜋𝜃(· | 𝐻𝑡),
+𝐻𝑡+1 = [𝐻𝑡, 𝑎𝑡, 𝑠𝑡+1],
+(2)
+where [·] denotes the concatenation of context segments. As actions and observations accumulate,
+the working context keeps growing and may eventually exceed the model’s context window.
+3.2. Context Compaction
+We only consider context compaction triggered at a fixed context length. Once the working context
+𝐻𝑡reaches 𝐵trigger tokens, the system asks the policy to summarize the interaction history:
+𝑧∼𝜋𝜃
+ · | [𝐻𝑡\ 𝑠𝑡, 𝑃compact]
+,
+(3)
+where 𝑧is the generated summary, 𝑃compact is the compaction instruction, and 𝐻𝑡\ 𝑠𝑡denotes 𝐻𝑡
+without the current observation 𝑠𝑡, which is kept verbatim after compaction. The system then replaces
+the preceding interaction history as:
+𝐻′
+𝑡= [𝑃system, 𝑥, 𝑧, 𝑠𝑡].
+(4)
+The agent generates 𝑎𝑡from the compressed context 𝐻′
+𝑡and continues to interact with the environment.
+We call the context 𝐻𝑡before this compaction the raw context. It may itself contain summaries from
+earlier compactions, so compactions can be nested within an episode.
+4
+
+
+SuffiCE: Densifying Supervision for Context Compaction in Agentic RL with Suffix-Compatibility Estimation
+3.3. GRPO-based Agentic Policy Optimization
+We focus on GRPO-style methods [Shao et al., 2024]. Given a task 𝑥, GRPO repeatedly samples 𝑁
+trajectories to form a group 𝐺and normalizes their terminal returns within the group to obtain the
+advantage of each trajectory:
+𝐴outcome
+𝑖
+=
+𝑅outcome
+𝑖
+−mean({𝑅outcome
+𝑗
+}𝑁
+𝑗=1)
+std({𝑅outcome
+𝑗
+}𝑁
+𝑗=1)
+.
+(5)
+Typically, 𝐴outcome
+𝑖
+is shared by all tokens in the 𝑖-th trajectory. For a response 𝑦generated from
+context 𝑐and assigned advantage 𝐴, GRPO computes the clipped surrogate:
+L(𝑦, 𝐴; 𝜃) =
+| 𝑦|
+∑︁
+𝑘=1
+min  𝜌𝑘(𝜃)𝐴, clip  𝜌𝑘(𝜃), 1 −𝜖low, 1 + 𝜖high
+
+𝐴
+,
+(6)
+where 𝜌𝑘(𝜃) =
+𝜋𝜃(𝑦𝑘|𝑐,𝑦<𝑘)
+𝜋𝜃old (𝑦𝑘|𝑐,𝑦<𝑘) is the importance ratio between the current policy 𝜋𝜃and the sampling
+policy 𝜋𝜃old, and 𝜖low and 𝜖high are the clipping bounds [Schulman et al., 2017, Yu et al., 2025]. In
+agentic RL, we treat each user-assistant exchange as a turn and let 𝐺𝑖,𝑗denote the response in the 𝑗-th
+turn of the 𝑖-th trajectory. We first average the loss over all generated tokens within each trajectory
+and then average over the trajectories in the group, which gives the agentic GRPO objective:
+JGRPO(𝜃) = 𝔼𝑥∼D, 𝐺∼𝜋𝜃(·|𝑥)
+
+1
+𝑁
+𝑁
+∑︁
+𝑖=1
+1
+Í|𝐺𝑖|
+𝑗=1 |𝐺𝑖,𝑗|
+|𝐺𝑖|
+∑︁
+𝑗=1
+L  𝐺𝑖,𝑗, 𝐴outcome
+𝑖
+; 𝜃
+,
+(7)
+where D is the training task distribution, |𝐺𝑖| is the number of turns in the 𝑖-th trajectory, and |𝐺𝑖,𝑗| is
+the number of tokens in 𝐺𝑖,𝑗. Following common practice, we omit the KL penalty [Yu et al., 2025].
+In this way, GRPO reinforces behaviors with high relative advantage within the group and suppresses
+those with low relative advantage.
+4. Method
+SuffiCE builds on the intuition that a good summary should retain the information needed by
+subsequent decisions, so replacing the raw context 𝐻𝑡with the compressed context 𝐻′
+𝑡preserves the
+trajectory distribution. A natural measure of this difference is the KL divergence from the raw-context
+distribution to the compressed-context distribution:
+𝐷KL
+ 𝜋𝜃(· | 𝐻𝑡) ∥𝜋𝜃(· | 𝐻′
+𝑡) = 𝔼𝜏>𝑡∼𝜋𝜃(·|𝐻𝑡)
+
+log 𝜋𝜃(𝜏>𝑡| 𝐻𝑡)
+𝜋𝜃(𝜏>𝑡| 𝐻′
+𝑡)
+
+,
+(8)
+where 𝜏>𝑡= (𝑎𝑡, 𝑠𝑡+1, 𝑎𝑡+1, . . .) is the subsequent trajectory from step 𝑡onward, and 𝜋𝜃(· | 𝐻𝑡) and
+𝜋𝜃(· | 𝐻′
+𝑡) are the subsequent trajectory distributions induced by the raw and compressed contexts.
+Computing this KL divergence over the trajectory space is intractable, and repeatedly sampling from
+a given history requires rewinding the environment at high cost. We therefore adopt pair-wise
+estimation. We sample a subsequent trajectory 𝜏>𝑡from 𝜋𝜃(· | 𝐻𝑡), replay it verbatim under 𝐻′
+𝑡to
+compute 𝜋𝜃(𝜏>𝑡| 𝐻′
+𝑡), and use their log-likelihood ratio as an unbiased estimate. This unbiasedness
+is proved in Appendix A. As shown in Figure 2, SuffiCE uses deferred summarization to sample a
+local trajectory segment under the raw context, and compatibility scoring to replay it for a local
+compatibility reward in policy optimization.
+5
+
+
+SuffiCE: Densifying Supervision for Context Compaction in Agentic RL with Suffix-Compatibility Estimation
+(a) Deferred Summarization
+1
+Generate at the trigger
+\(H_t\)
+\(s_1\)
+\(a_1\)
+\(P_{\mathrm{system}}\)
+\(x\)
+\(s_t\)
+Hold \(z\)
+\(z\)
+2
+Continue with the context
+\(H_t\)
+Reference window \(\sigma\)
+\(a_t\)
+\(s_{t+1}\)
+\(a_{t+L-1}\)
+\(s_{t+L}\)
+\(L\) turns
+3
+Apply the summary later
+\(H'_t\)
+\(P_{\mathrm{system}}\)
+\(x\)
+\(z\)
+\(s_t\)
+\(\sigma\)
+Continue
+rollout
+\(+\)
+(b) Compatibility Scoring
+Raw trajectory
+Virtual trajectory
+\(H_t\)
+\(\sigma\)
+\(a_t\)
+\(s_{t+1}\)
+\(a_{t+L-1}\)
+\(s_{t+L}\)
+\(+\)
+\(H'_t\)
+\(\sigma\)
+\(a_t\)
+\(s_{t+1}\)
+\(a_{t+L-1}\)
+\(s_{t+L}\)
+\(+\)
+Score action-token positions
+\(y_1\)
+\(y_2\)
+\(y_m\)
+\(y_1\)
+\(y_2\)
+\(y_m\)
+Conduct causal scoring with the policy
+\(\pi_{\mathrm{raw}}\)
+\(\pi_{\mathrm{compressed}}\)
+Compatibility score
+\(R_z^{\mathrm{sufice}=\log\pi_\theta(\sigma\mid H'_t)-\log\pi_\theta(\sigma\mid H_t)\)
+Figure 2 | The components of SuffiCE. (a) Deferred summarization holds the summary 𝑧while
+the agent acts under the raw context 𝐻𝑡to collect a reference window 𝜎, and then applies 𝑧while
+retaining 𝜎verbatim. (b) Compatibility scoring evaluates 𝜎under both the raw trajectory and a
+virtual trajectory from the compressed context 𝐻′
+𝑡, using their log-likelihood difference 𝑅suffice
+𝑧
+to
+measure the shift in the subsequent trajectory distribution.
+4.1. Deferred Summarization
+In typical context compaction, a summary is applied immediately and subsequent turns are sampled
+from 𝜋𝜃(· | 𝐻′
+𝑡). In contrast, when 𝐻𝑡reaches 𝐵trigger at step 𝑡, we still generate 𝑧via Equation 3 but
+defer applying it while the agent executes 𝐿more actions under 𝐻𝑡to collect a reference window:
+𝜎= (𝑎𝑡, 𝑠𝑡+1, 𝑎𝑡+1, . . . , 𝑎𝑡+𝐿−1, 𝑠𝑡+𝐿).
+(9)
+Fewer than 𝐿actions may be collected if the generation budget runs out early. Letting 𝜎<ℓbe the first
+ℓ−1 turns in 𝜎, each action is sampled as:
+𝑎𝑡+ℓ−1 ∼𝜋𝜃(· | [𝐻𝑡, 𝜎<ℓ]).
+(10)
+Since 𝑧is not yet applied, 𝜎forms a genuine local trajectory sample from 𝜋𝜃(· | 𝐻𝑡). Once 𝜎is collected,
+we apply 𝑧and rebuild the context by appending 𝜎verbatim after 𝐻′
+𝑡:
+𝐻′
+𝑡+𝐿= [𝐻′
+𝑡, 𝜎] = [𝑃system, 𝑥, 𝑧, 𝑠𝑡, 𝜎],
+(11)
+where 𝑧replaces the history before 𝑠𝑡. Deferring compaction wastes no environment interactions
+within the window, and the agent continues interacting from the rebuilt working context 𝐻′
+𝑡+𝐿.
+4.2. Compatibility Scoring
+Given 𝜎, SuffiCE replays it verbatim after 𝐻′
+𝑡as a scoring-only virtual trajectory [𝐻′
+𝑡, 𝜎] and computes
+its log-probability within a single forward pass. Taking the negative log-likelihood ratio gives the
+compatibility reward:
+𝑅suffice
+𝑧
+= log 𝜋𝜃(𝜎| 𝐻′
+𝑡) −log 𝜋𝜃(𝜎| 𝐻𝑡).
+(12)
+In expectation, 𝑅suffice
+𝑧
+= 0 means the summary fully preserves the policy’s behavioral distribution,
+whereas the magnitude of 𝑅suffice
+𝑧
+< 0 measures the behavioral shift caused by compaction. Because
+unknown environment transitions cancel when replaying the same trajectory, we only need to compute
+6
+
+
+SuffiCE: Densifying Supervision for Context Compaction in Agentic RL with Suffix-Compatibility Estimation
+the normalized log-probability over all the output tokens, averaging within each action and then
+across the window:
+log 𝜋𝜃(𝜎| 𝑐) = 1
+𝐿
+𝐿
+∑︁
+ℓ=1
+1
+|𝑎𝑡+ℓ−1|
+|𝑎𝑡+ℓ−1|
+∑︁
+𝑘=1
+log 𝜋𝜃
+ 𝑎𝑡+ℓ−1,𝑘| [𝑐, 𝜎<ℓ], 𝑎𝑡+ℓ−1,<𝑘
+
+,
+(13)
+where 𝑐∈{𝐻𝑡, 𝐻′
+𝑡} is the context. When 𝑐= 𝐻𝑡, the log-probability terms are taken directly from the
+sampled trajectory. When 𝑐= 𝐻′
+𝑡, they are computed from the virtual trajectory [𝐻′
+𝑡, 𝜎].
+However, optimizing 𝑅suffice
+𝑧
+alone allows the policy to copy the interaction history verbatim as a
+trivial optimum with 𝑅suffice
+𝑧
+= 0, which is an undesirable form of reward hacking. We therefore add a
+piecewise-linear length budget reward:
+𝑅budget
+𝑧
+= −clip
+
+|𝑧| −𝐵threshold
+𝐵boundary −𝐵threshold
+, 0, 1
+
+,
+(14)
+where |𝑧| is the number of tokens in the summary, 𝐵threshold is the length boundary up to which the
+reward remains 0, and 𝐵boundary is the length boundary at which the reward reaches −1. Between these
+two boundaries, the length budget reward decreases linearly. Together, the two rewards encourage
+the policy to retain the information most critical for subsequent decisions within the length budget.
+4.3. Policy Optimization
+SuffiCE follows the GRPO-style policy optimization from Section 3.3, except that agent trajectories
+may contain both action turns and summary turns. For action turns, we retain the shared outcome
+advantage 𝐴outcome
+𝑖
+. For each summary 𝑧, we additionally compute a compatibility advantage and a
+length budget advantage:
+𝐴suffice
+𝑧
+= clip
+ 
+𝑅suffice
+𝑧
+−mean({𝑅suffice
+𝑧′
+}𝑧′∈Z)
+std({𝑅suffice
+𝑧′
+}𝑧′∈Z)
+, −𝜅, 𝜅
+!
+,
+𝐴budget
+𝑧
+=
+𝑅budget
+𝑧
+−mean({𝑅budget
+𝑧′
+}𝑧′∈Z)
+std({𝑅budget
+𝑧′
+}𝑧′∈Z)
+,
+(15)
+where Z is the set containing all summaries generated within 𝐺. Since 𝑅suffice
+𝑧
+is unbounded, we clip
+𝐴suffice
+𝑧
+to [−𝜅, 𝜅] for numerical stability. Because Z spans different trajectories within 𝐺, 𝐴suffice
+𝑧
+and
+𝐴budget
+𝑧
+still provide non-zero supervision signals even when all trajectories fail early in training. We
+then combine the outcome advantage with a weighted sum of these two local advantages to obtain
+the total advantage for summary 𝑧:
+𝐴summary
+𝑧
+= 𝐴outcome
+𝑖
++ 𝜆suffice𝐴suffice
+𝑧
++ 𝜆budget𝐴budget
+𝑧
+,
+(16)
+where 𝐴outcome
+𝑖
+is the outcome advantage of the trajectory containing 𝑧, and 𝜆suffice and 𝜆budget are the
+weights on the local advantages, controlling the strength of the local rewards. Putting these together
+yields the overall SuffiCE objective:
+JSuffiCE(𝜃) = 𝔼𝑥∼D, 𝐺∼𝜋𝜃(·|𝑥)
+
+1
+𝑁
+𝑁
+∑︁
+𝑖=1
+1
+Í|𝐺𝑖|
+𝑗=1 |𝐺𝑖,𝑗|
+|𝐺𝑖|
+∑︁
+𝑗=1
+L  𝐺𝑖,𝑗, 𝐴𝑖,𝑗; 𝜃
+,
+(17)
+where 𝐴𝑖,𝑗denotes the advantage of the 𝑗-th turn in the 𝑖-th trajectory, equal to 𝐴outcome
+𝑖
+for action
+turns and 𝐴summary
+𝑧
+for summary turns.
+7
+
+
+SuffiCE: Densifying Supervision for Context Compaction in Agentic RL with Suffix-Compatibility Estimation
+Table 1 | Performance on ALFWorld and WebShop. ALFWorld reports subtask and overall success
+rates. WebShop reports overall task score and success rate. Values are mean ± standard deviation
+over three seeds on the held-out test split. The best and second-best results are highlighted.
+Method
+ALFWorld
+WebShop
+Pick
+Look
+Clean
+Heat
+Cool
+Pick2
+All
+Score
+Succ.
+Qwen3-4B
+Untrained w/o Comp. 77.1±2.3
+35.9±15.8
+16.0±4.6
+4.2±2.9
+0.0±0.0
+25.0±9.0 30.5±2.4 12.0±1.4
+6.7±1.1
+Untrained w/ Comp.
+87.6±3.6
+38.5±6.3
+32.1±1.7
+4.2±2.9
+5.3±5.0
+58.3±3.4 43.1±2.9 17.9±0.9
+7.4±1.0
+PPO w/o Comp.
+100.0±0.0
+94.9±3.6
+84.0±4.6
+75.0±0.0 65.3±6.8 58.3±3.4 80.2±0.9 83.3±0.5 70.3±0.4
+PPO w/ Comp.
+100.0±0.0
+76.9±6.3
+64.2±1.7
+72.9±2.9 70.7±6.8 80.6±5.2 79.3±0.6 78.4±0.4 66.1±0.4
+GRPO w/o Comp.
+98.1±2.7
+76.9±6.3
+60.5±1.7
+75.0±5.1 69.3±5.0 80.6±3.9 78.1±0.9 82.9±0.7 71.3±0.6
+GRPO w/ Comp.
+100.0±0.0
+82.1±7.3
+66.7±6.0 68.8±10.2 68.0±3.3 90.3±8.6 81.0±0.9 77.1±0.7 63.1±0.4
+SuffiCE (Ours)
+96.2±1.3
+74.4±3.6
+91.4±1.7
+75.0±0.0 84.0±6.5 90.3±3.9 87.6±2.0 84.4±0.2 74.0±0.2
+Qwen2.5-7B-Instruct
+Untrained w/o Comp. 25.7±4.7
+43.6±3.6
+11.1±0.0
+0.0±0.0
+5.3±1.9
+25.0±3.4 17.9±2.0 36.4±0.9 23.6±0.7
+Untrained w/ Comp.
+51.4±2.3
+59.0±3.6
+25.9±3.0
+25.0±0.0 32.0±3.3 36.1±7.1 38.1±0.9 39.2±0.6 25.0±0.7
+PPO w/o Comp.
+97.1±0.0
+100.0±0.0
+92.6±0.0
+81.2±0.0 84.0±0.0 83.3±0.0 90.0±0.0 83.0±0.1 72.3±0.1
+PPO w/ Comp.
+100.0±0.0 100.0±0.0 100.0±0.0 87.5±0.0 92.0±3.3 91.7±0.0 95.7±0.6 84.8±0.4 78.8±0.3
+GRPO w/o Comp.
+97.1±0.0
+100.0±0.0
+96.3±0.0
+79.2±2.9 77.3±1.9 91.7±0.0 90.7±0.6 84.0±0.0 72.7±0.1
+GRPO w/ Comp.
+100.0±0.0
+94.9±3.6
+96.3±0.0
+87.5±5.1 88.0±0.0 94.4±3.9 94.3±0.6 86.4±0.5 76.8±0.3
+SuffiCE (Ours)
+100.0±0.0
+94.9±3.6
+100.0±0.0 95.8±2.9 94.7±5.0 94.4±2.0 97.1±0.6 89.0±0.5 79.3±0.6
+5. Experiments
+5.1. Experimental Setup
+Benchmarks. We evaluate our method on three agentic benchmarks, including ALFWorld, WebShop,
+and SciWorld accessed through AgentGym [Shridhar et al., 2021, Wang et al., 2022, Xi et al., 2025b,
+Yao et al., 2022]. We report the success rate and subtask breakdown on ALFWorld, the task score and
+success rate on WebShop, and the task score and subtask breakdown on SciWorld.
+Baselines. We compare SuffiCE against two types of baselines. The first type consists of methods
+without compaction, including policies trained with PPO and GRPO, termed PPO w/o Comp. and
+GRPO w/o Comp. [Schulman et al., 2017, Shao et al., 2024]. They truncate trajectories once
+they exceed the context budget. The second type comprises methods with compaction, triggering
+summarization at 𝐵trigger, including reproduced adaptations of CompactionRL and SUPO under PPO
+and GRPO, termed PPO w/ Comp. and GRPO w/ Comp. [Li et al., 2026d, Lu et al., 2025].
+Training Details. Our codebase builds on verl and rLLM [Sheng et al., 2025, Tan et al., 2025].
+We adopt Qwen3-4B and Qwen2.5-7B-Instruct as the backbone models [Yang et al., 2024a, 2025].
+All methods train for 150 steps with a batch size of 16, where GRPO-style methods sample 𝑁= 8
+trajectories per task. SuffiCE sets the reference window length to 𝐿= 3, the length budget thresholds
+to 𝐵threshold = 512 and 𝐵boundary = 1024, the local advantage weights to 𝜆suffice = 𝜆budget = 1.0, and
+the advantage clipping threshold to 𝜅= 3.0. Further details are listed in Appendices D and E. At
+evaluation, SuffiCE retains deferred summarization while disabling compatibility scoring, incurring
+no extra overhead. Each experiment runs on a single node with 8 NVIDIA H100 GPUs.
+5.2. Main Results
+Tables 1 and 2 present the main results across the three benchmarks. RL training substantially
+improves over the untrained policies on every benchmark, and methods with compaction generally
+outperform their non-compacting counterparts. For example, with Qwen2.5-7B-Instruct, compaction
+8
+
+
+SuffiCE: Densifying Supervision for Context Compaction in Agentic RL with Suffix-Compatibility Estimation
+Table 2 | Performance on SciWorld. We report task scores and subtask breakdowns. Values are mean
+± standard deviation over three seeds. The best and second-best results are highlighted.
+Method
+SciWorld
+Measure Test-Cond
+Find
+Chem-Mix
+Lifespan
+All
+Qwen3-4B
+Untrained w/o Comp. 10.4±2.2
+3.2±0.4
+27.1±1.5
+11.7±0.2
+13.9±2.8
+11.5±0.7
+Untrained w/ Comp.
+15.6±5.0
+5.6±0.9
+29.4±0.5
+13.6±0.0
+37.8±6.7
+16.2±1.1
+PPO w/o Comp.
+60.6±1.9
+70.4±0.4
+67.8±2.1
+14.3±1.9
+88.9±1.6
+68.2±0.6
+PPO w/ Comp.
+62.2±1.8
+76.8±1.2
+82.3±4.7
+39.6±8.6
+88.9±5.7
+75.8±1.3
+GRPO w/o Comp.
+58.0±0.4
+76.4±1.0
+48.8±2.7
+14.9±0.9
+85.6±8.3
+65.5±1.0
+GRPO w/ Comp.
+57.1±2.8
+73.2±1.0
+83.4±2.0
+27.4±5.7
+84.4±5.7
+72.8±1.1
+SuffiCE (Ours)
+62.9±2.0
+80.4±0.7
+91.3±1.2
+32.9±8.5
+88.3±2.4
+79.6±0.3
+Qwen2.5-7B-Instruct
+Untrained w/o Comp. 27.8±3.6
+22.6±1.0
+16.7±0.8
+16.3±6.8
+27.2±5.5
+22.2±0.5
+Untrained w/ Comp.
+27.7±1.2
+28.4±1.1
+24.6±1.6
+10.3±0.9
+30.0±3.6
+27.0±0.5
+PPO w/o Comp.
+55.3±0.5
+84.0±0.0
+79.6±1.0
+18.6±0.0
+100.0±0.0
+77.8±0.3
+PPO w/ Comp.
+64.7±2.3
+78.3±1.0
+90.3±1.4
+72.3±13.2
+95.6±1.6
+80.4±1.5
+GRPO w/o Comp.
+70.4±0.0
+85.7±0.1
+55.5±0.5
+30.6±0.0
+95.6±1.6
+74.9±0.0
+GRPO w/ Comp.
+63.2±2.1
+87.5±0.2
+85.9±1.6
+35.3±6.6
+84.4±1.6
+81.5±0.1
+SuffiCE (Ours)
+81.6±1.9
+86.3±0.9
+89.9±0.6
+43.9±10.0
+84.4±3.1
+85.1±0.5
+lifts untrained ALFWorld success from 17.9% to 38.1% and improves GRPO from 90.7% to 94.3%.
+This gain arises because compaction prevents long trajectories from being truncated early, allowing
+the policy to explore thoroughly within the step budget and improving task success and sample
+efficiency in the early stage of training.
+However, enabling compaction in PPO and GRPO yields unstable gains. With Qwen3-4B on WebShop,
+compaction lowers the task score from 83.3% to 78.4% for PPO and from 82.9% to 77.1% for
+GRPO. This indicates that without SFT, summary generation suffers from a cold-start problem. In
+contrast, SuffiCE surpasses all baselines across benchmarks and backbones with the best overall
+results, reaching 87.6% and 97.1% success on ALFWorld, 84.4% and 89.0% score on WebShop, and
+79.6% and 85.1% score on SciWorld, showing that compatibility rewards overcome the cold-start
+problem and effectively promote the joint learning of decision making and summary generation.
+5.3. Ablation Studies
+Table 3 | Results of the summary strategy ablation on SciWorld with Qwen2.5-7B-Instruct. We report
+the average task score and number of steps, compactions, and tokens replacing the history. No comp.
+and Self Sum. refer to GRPO w/o Comp. and GRPO w/ Comp., Keep last and Keep recent retain the
+latest one and three turns verbatim, and Frozen Sum. uses the frozen initial model to summarize.
+Method
+%Score
+#Step
+#Comp.
+#Token
+Rule-based
+No comp.
+74.9±0.0
+10.2
+0.0
+0.0
+Keep last
+81.2±0.2
+19.4
+0.5
+157.8
+Keep recent
+80.7±0.1
+24.3
+0.8
+449.4
+Model-based
+Frozen Sum.
+75.6±0.4
+25.9
+0.8
+60.9
+Self Sum.
+81.5±0.1
+21.7
+0.8
+60.1
+SuffiCE (Ours)
+85.1±0.5
+22.2
+0.5
+157.1
+9
+
+
+SuffiCE: Densifying Supervision for Context Compaction in Agentic RL with Suffix-Compatibility Estimation
+Table 3 presents the summary strategy ablation results on SciWorld with Qwen2.5-7B-Instruct, com-
+paring rule-based retention with model-based summaries. Rule-based summaries achieve performance
+comparable to the compaction baseline, showing that merely introducing compaction into GRPO
+cannot overcome the cold-start problem. The frozen summarizer lacks task-specific knowledge and
+cannot co-evolve with the policy, thus failing to improve over the non-compaction baseline. Hence,
+SuffiCE proves essential for jointly learning decision making and summary generation. Another
+ablation study on the rationality of method design is provided in Appendix G.
+5.4. Behavior Visualization
+Principal Component 2
+Principal Component 3
+Untrained
+SuffiCE (Ours)
+w/o Scoring
+Figure 3 | PCA projection of summary embeddings on SciWorld with Qwen2.5-7B-Instruct, comparing
+the untrained policy, SuffiCE, and its non-scoring variant. The second and third principal components
+are plotted, as the first primarily separates task categories.
+To directly illustrate how SuffiCE improves summary generation, we randomly sample summaries
+from the untrained policy, SuffiCE, and its non-scoring variant, and encode them into sentence
+embeddings using all-MiniLM-L6-v2 [Wang et al., 2020]. Figure 3 shows their distribution in the
+principal component space [Hotelling, 1933]. While the non-scoring variant remains mixed with the
+untrained policy, SuffiCE forms a clearly separated cluster. This indicates that compatibility rewards
+drive the policy to learn a distinct summarization pattern. Further analysis on compaction behavior
+and quality is provided in Appendices J and K.
+5.5. Computational Efficiency
+Figure 4 compares the per-step wall-clock time of SuffiCE and the GRPO baselines, broken down into
+the rollout and training stages. Compared with the non-compaction baseline, enabling compaction
+substantially increases the step time, as compaction allows longer trajectories whose computational
+cost grows with trajectory length. Relative to the compaction baseline, SuffiCE incurs additional yet
+acceptable overhead in the training stage to compute compatibility rewards, but takes less time in
+rollout owing to shorter trajectories. Consequently, the overall per-step time remains comparable
+with only a 5.7% overhead. A detailed breakdown is provided in Appendix H.
+10
+
+
+SuffiCE: Densifying Supervision for Context Compaction in Agentic RL with Suffix-Compatibility Estimation
+GRPO
+w/o Comp.
+GRPO
+w/ Comp.
+SuffiCE
+(Ours)
+0
+100
+200
+300
+400
+Time per step (s)
+89.5
+231.0
+210.5
+42.9
+112.8
+152.9
+132.4
+343.8
+363.4
+Rollout
+Training
+Figure 4 | Per-step wall-clock time on SciWorld with Qwen2.5-7B-Instruct for SuffiCE and GRPO
+baselines. Each bar splits rollout and training time in lighter and darker shades.
+6. Conclusion
+Although compaction-integrated agentic RL overcomes context limits, policies trained solely with
+sparse outcome rewards face a cold-start problem. To address this, we propose SuffiCE, built
+on the intuition that a good summary preserves the subsequent trajectory distribution. Deferred
+summarization collects a reference window under the raw context, and compatibility scoring compares
+its log-probabilities under the raw and compressed contexts to construct a compatibility reward,
+providing native local supervision for summary generation. Experiments on various benchmarks and
+backbones show that SuffiCE consistently outperforms all non-compaction and compaction baselines.
+Moreover, ablations verify the soundness and efficacy of our design, efficiency analysis shows overall
+per-step training time comparable to the compaction baseline, and behavior visualization further
+confirms that the policy develops an effective summarization pattern. Overall, SuffiCE provides an
+effective solution to the cold-start problem in compaction-integrated agentic RL. Future work can
+extend it to longer-horizon domains and explore more sophisticated compaction mechanisms.
+Limitations
+Although SuffiCE is concise and self-contained in design, it still has two potential limitations. First,
+although the pair-wise log-likelihood ratio in compatibility scoring provides an unbiased estimate of
+the KL divergence between subsequent trajectory distributions, using a single reference trajectory per
+compaction can incur high variance due to the limited sample size. This design reflects a practical
+trade-off against computational and interaction costs, and future work could explore variance-
+reduction methods such as control-variate KL estimators or exact per-token KL divergence over the
+full vocabulary distribution. Second, deferred summarization requires triggering compaction early to
+reserve space for the reference window under the raw context and retains this window verbatim upon
+reconstruction. This extra overhead lowers the agent’s effective context window ceiling, motivating
+future work on adaptive window lengths or more context-efficient deferral mechanisms.
+11
+
+
+SuffiCE: Densifying Supervision for Context Compaction in Agentic RL with Suffix-Compatibility Estimation
+Ethical Considerations
+All code, models, and environments are publicly available, benign open-source research resources,
+and our experiments involve no human subjects or private data, leaving only two minor ethical
+considerations. First, context compaction requires the model to summarize its own interaction history.
+This lossy process can exacerbate hallucination, as fabricated details or omitted constraints in a
+summary may compound over subsequent turns, placing higher demands on factual grounding and
+safety alignment. Second, SuffiCE’s compatibility reward only encourages summaries to preserve
+the subsequent trajectory distribution under the raw context without eliminating inherent biases or
+unsafe tendencies in the underlying model. Therefore, real-world deployment should be paired with
+stronger safety alignment, non-compressible safety constraints, and necessary human oversight.
+References
+Arash Ahmadian, Chris Cremer, Matthias Gallé, Marzieh Fadaee, Julia Kreutzer, Olivier Pietquin,
+Ahmet Üstün, and Sara Hooker. Back to basics: Revisiting reinforce-style optimization for learning
+from human feedback in llms. In Proceedings of the 62nd Annual Meeting of the Association for
+Computational Linguistics (Volume 1: Long Papers), 2024.
+Michael Ahn, Anthony Brohan, Noah Brown, Yevgen Chebotar, Omar Cortes, Byron David, Chelsea
+Finn, Chuyuan Fu, Keerthana Gopalakrishnan, Karol Hausman, et al. Do as i can, not as i say:
+Grounding language in robotic affordances. arXiv preprint arXiv:2204.01691, 2022.
+Mohammad Gheshlaghi Azar, Zhaohan Daniel Guo, Bilal Piot, Remi Munos, Mark Rowland, Michal
+Valko, and Daniele Calandriello. A general theoretical paradigm to understand learning from
+human preferences. In International Conference on Artificial Intelligence and Statistics, 2024.
+Baian Chen, Chang Shu, Ehsan Shareghi, Nigel Collier, Karthik Narasimhan, and Shunyu Yao. Fireact:
+Toward language agent fine-tuning. arXiv preprint arXiv:2310.05915, 2023.
+Zehui Chen, Kuikun Liu, Qiuchen Wang, Wenwei Zhang, Jiangning Liu, Dahua Lin, Kai Chen, and
+Feng Zhao. Agent-flan: Designing data and methods of effective agent tuning for large language
+models. In Findings of the Association for Computational Linguistics: ACL 2024, 2024.
+Mingyue Cheng, Shuo Yu, Daoyu Wang, Qingchuan Li, Xiaoyu Tao, Jie Ouyang, Yucong Luo, Yi-
+tong Zhou, Qi Liu, and Enhong Chen. Agent-r1: A unified and modular framework for agentic
+reinforcement learning. arXiv preprint arXiv:2511.14460, 2025.
+DeepSeek-AI, Daya Guo, Dejian Yang, Haowei Zhang, Junxiao Song, Ruoyu Zhang, Runxin Xu, Qihao
+Zhu, Shirong Ma, Peiyi Wang, Xiao Bi, et al. Deepseek-r1: Incentivizing reasoning capability in
+llms via reinforcement learning. arXiv preprint arXiv:2501.12948, 2025.
+Yilun Du, Shuang Li, Antonio Torralba, Joshua B Tenenbaum, and Igor Mordatch. Improving factuality
+and reasoning in language models through multiagent debate. In Forty-first international conference
+on machine learning, 2024.
+Lutfi Eren Erdogan, Nicholas Lee, Sehoon Kim, Suhong Moon, Hiroki Furuta, Gopala Anumanchipalli,
+Kurt Keutzer, and Amir Gholami. Plan-and-act: Improving planning of agents for long-horizon
+tasks. arXiv preprint arXiv:2503.09572, 2025.
+Kawin Ethayarajh, Winnie Xu, Niklas Muennighoff, Dan Jurafsky, and Douwe Kiela. Kto: Model
+alignment as prospect theoretic optimization. arXiv preprint arXiv:2402.01306, 2024.
+12
+
+
+SuffiCE: Densifying Supervision for Context Compaction in Agentic RL with Suffix-Compatibility Estimation
+Lang Feng, Weihao Tan, Zhiyi Lyu, Longtao Zheng, Haiyang Xu, Ming Yan, Fei Huang, and Bo An.
+Towards efficient online tuning of vlm agents via counterfactual soft reinforcement learning. arXiv
+preprint arXiv:2505.03792, 2025a.
+Lang Feng, Zhenghai Xue, Tingcong Liu, and Bo An. Group-in-group policy optimization for llm agent
+training. arXiv preprint arXiv:2505.10978, 2025b.
+Tao Ge, Jing Hu, Lei Wang, Xun Wang, Si-Qing Chen, and Furu Wei. In-context autoencoder for
+context compression in a large language model. arXiv preprint arXiv:2307.06945, 2023.
+Noah Golowich, Ankur Moitra, and Dhruv Rohatgi. Planning and learning in partially observable
+systems via filter stability. In Proceedings of the 55th Annual ACM Symposium on Theory of Computing,
+pages 349–362, 2023.
+Shuo He, Lang Feng, Qi Wei, Xin Cheng, Lei Feng, and Bo An. Hierarchy-of-groups policy optimization
+for long-horizon agentic tasks. arXiv preprint arXiv:2602.22817, 2026.
+Sirui Hong, Mingchen Zhuge, Jonathan Chen, Xiawu Zheng, Yuheng Cheng, Jinlin Wang, Ceyao
+Zhang, Zili Wang, Steven Ka Shing Yau, Zijuan Lin, et al. Metagpt: Meta programming for a multi-
+agent collaborative framework. In The Twelfth International Conference on Learning Representations,
+2024.
+Harold Hotelling. Analysis of a complex of statistical variables into principal components. Journal of
+educational psychology, 1933.
+Cheng-Ping Hsieh, Simeng Sun, Samuel Kriman, Shantanu Acharya, Dima Rekesh, Fei Jia, Yang
+Zhang, and Boris Ginsburg. Ruler: What’s the real context size of your long-context language
+models? arXiv preprint arXiv:2404.06654, 2024.
+Jian Hu, Jason Klein Liu, Haotian Xu, and Wei Shen. Reinforce++: An efficient rlhf algorithm with
+robustness to both prompt and reward models. arXiv preprint arXiv:2501.03262, 2025a.
+Mengkang Hu, Tianxing Chen, Qiguang Chen, Yao Mu, Wenqi Shao, and Ping Luo. Hiagent: Hier-
+archical working memory management for solving long-horizon agent tasks with large language
+model. In Proceedings of the 63rd Annual Meeting of the Association for Computational Linguistics
+(Volume 1: Long Papers), 2025b.
+Shengran Hu, Cong Lu, and Jeff Clune. Automated design of agentic systems. In International
+Conference on Learning Representations, 2025c.
+Zhexin Hu, Li Wang, Xiaohan Wang, Jiajun Chai, Xiaojun Guo, Wei Lin, and Guojun Yin. Ziprl: Adaptive
+multi-turn context compression with hindsight response replay. arXiv preprint arXiv:2605.28069,
+2026.
+Yuxiang Ji, Ziyu Ma, Yong Wang, Guanhua Chen, Xiangxiang Chu, and Liaoni Wu. Tree search
+for llm agent reinforcement learning. In The Fourteenth International Conference on Learning
+Representations, 2026.
+Huiqiang Jiang, Qianhui Wu, Chin-Yew Lin, Yuqing Yang, and Lili Qiu. Llmlingua: Compressing
+prompts for accelerated inference of large language models. In Proceedings of the 2023 conference
+on empirical methods in natural language processing, 2023.
+Huiqiang Jiang, Qianhui Wu, Xufang Luo, Dongsheng Li, Chin-Yew Lin, Yuqing Yang, and Lili Qiu.
+Longllmlingua: Accelerating and enhancing llms in long context scenarios via prompt compression.
+In Proceedings of the 62nd Annual Meeting of the Association for Computational Linguistics (Volume
+1: Long Papers), 2024.
+13
+
+
+SuffiCE: Densifying Supervision for Context Compaction in Agentic RL with Suffix-Compatibility Estimation
+Bowen Jin, Hansi Zeng, Zhenrui Yue, Jinsung Yoon, Sercan Arik, Dong Wang, Hamed Zamani, and
+Jiawei Han. Search-r1: Training llms to reason and leverage search engines with reinforcement
+learning. arXiv preprint arXiv:2503.09516, 2025.
+Leslie Pack Kaelbling, Michael L Littman, and Anthony R Cassandra. Planning and acting in partially
+observable stochastic domains. Artificial intelligence, 1998.
+Minki Kang, Wei-Ning Chen, Dongge Han, Huseyin A Inan, Lukas Wutschitz, Yanzhi Chen, Robert
+Sim, and Saravan Rajmohan. Acon: Optimizing context compression for long-horizon llm agents.
+arXiv preprint arXiv:2510.00615, 2025.
+Ali Kara and Serdar Yuksel. Near optimality of finite memory feedback policies in partially observed
+markov decision processes. Journal of Machine Learning Research, 2022.
+Ehud Karpas, Omri Abend, Yonatan Belinkov, Barak Lenz, Opher Lieber, Nir Ratner, Yoav Shoham, Hofit
+Bata, Yoav Levine, Kevin Leyton-Brown, et al. Mrkl systems: A modular, neuro-symbolic architecture
+that combines large language models, external knowledge sources and discrete reasoning. arXiv
+preprint arXiv:2205.00445, 2022.
+Amirhossein Kazemnejad, Milad Aghajohari, Eva Portelance, Alessandro Sordoni, Siva Reddy, Aaron
+Courville, and Nicolas Le Roux. Vineppo: Refining credit assignment in rl training of llms. arXiv
+preprint arXiv:2410.01679, 2024.
+Omar Khattab, Arnav Singhvi, Paridhi Maheshwari, Zhiyuan Zhang, Keshav Santhanam, Saiful
+Haq, Ashutosh Sharma, Thomas Joshi, Hanna Moazam, Heather Miller, et al. Dspy: Compiling
+declarative language model calls into state-of-the-art pipelines. In International Conference on
+Learning Representations, 2024.
+Jeonghye Kim, Sojeong Rhee, Minbeom Kim, Dohyung Kim, Sangmook Lee, Youngchul Sung, and
+Kyomin Jung. Reflact: World-grounded decision making in llm agents via goal-state reflection. In
+Proceedings of the 2025 Conference on Empirical Methods in Natural Language Processing, 2025.
+Philippe Laban, Hiroaki Hayashi, Yingbo Zhou, and Jennifer Neville. Llms get lost in multi-turn
+conversation. In International Conference on Learning Representations, volume 2026, pages 54738–
+54778, 2026.
+Kuang-Huei Lee, Xinyun Chen, Hiroki Furuta, John Canny, and Ian Fischer. A human-inspired reading
+agent with gist memory of very long contexts. arXiv preprint arXiv:2402.09727, 2024.
+Ruoran Li, Xinghua Zhang, Haiyang Yu, Shitong Duan, Xiang Li, Wenxin Xiang, Chonghua Liao,
+Xudong Guo, Yongbin Li, and Jinli Suo. Mempo: Self-memory policy optimization for long-horizon
+agents. In Findings of the Association for Computational Linguistics: ACL 2026, 2026a.
+Tianjian Li, Jingyu Zhang, William Jurayj, Xi Wang, Chuanyang Jin, Mehrdad Farajtabar, Eric Nalisnick,
+and Daniel Khashabi. Self-compacting language model agents. arXiv preprint arXiv:2606.23525,
+2026b.
+Xiaozhe Li, Tianyi Lyu, Yizhao Yang, Liang Shan, Siyi Yang, Ligao Zhang, Zhuoyi Huang, Qingwen
+Liu, and Yang Li. Escaping the context bottleneck: Active context curation for llm agents via
+reinforcement learning. arXiv preprint arXiv:2604.11462, 2026c.
+Yujiang Li, Zhenyu Hou, Yi Jing, Jie Tang, and Yuxiao Dong. Compactionrl: Reinforcement learning
+with context compaction for long-horizon agents. arXiv preprint arXiv:2607.05378, 2026d.
+14
+
+
+SuffiCE: Densifying Supervision for Context Compaction in Agentic RL with Suffix-Compatibility Estimation
+Zongqian Li, Yinhong Liu, Yixuan Su, and Nigel Collier. Prompt compression for large language
+models: A survey. In Proceedings of the 2025 Conference of the Nations of the Americas Chapter of the
+Association for Computational Linguistics: Human Language Technologies (Volume 1: Long Papers),
+2025.
+Zhihang Lin, Mingbao Lin, Yuan Xie, and Rongrong Ji. Cppo: Accelerating the training of group
+relative policy optimization-based reasoning models. arXiv preprint arXiv:2503.22342, 2025.
+Tobias Lindenbauer, Igor Slinko, Ludwig Felder, Egor Bogomolov, and Yaroslav Zharov. The complexity
+trap: Simple observation masking is as efficient as llm summarization for agent context management.
+arXiv preprint arXiv:2508.21433, 2025.
+Nelson F Liu, Kevin Lin, John Hewitt, Ashwin Paranjape, Michele Bevilacqua, Fabio Petroni, and Percy
+Liang. Lost in the middle: How language models use long contexts. Transactions of the association
+for computational linguistics, 2024.
+Zichen Liu, Changyu Chen, Wenjun Li, Penghui Qi, Tianyu Pang, Chao Du, Wee Sun Lee, and Min Lin.
+Understanding r1-zero-like training: A critical perspective. arXiv preprint arXiv:2503.20783, 2025.
+Chris Lu, Cong Lu, Robert Tjarko Lange, Jakob Foerster, Jeff Clune, and David Ha. The ai scientist:
+Towards fully automated open-ended scientific discovery. arXiv preprint arXiv:2408.06292, 2024.
+Miao Lu, Weiwei Sun, Weihua Du, Zhan Ling, Xuesong Yao, Kang Liu, and Jiecao Chen. Scaling
+llm multi-turn rl with end-to-end summarization-based context management.
+arXiv preprint
+arXiv:2510.06727, 2025.
+Xufang Luo, Yuge Zhang, Zhiyuan He, Zilong Wang, Siyun Zhao, Dongsheng Li, Luna K Qiu, and
+Yuqing Yang. Agent lightning: Train any ai agents with reinforcement learning. arXiv preprint
+arXiv:2508.03680, 2025.
+Jesse Mu, Xiang Li, and Noah Goodman. Learning to compress prompts with gist tokens. Advances in
+Neural Information Processing Systems, 2023.
+Yansong Ning, Jun Fang, Naiqiang Tan, and Hao Liu. Agent-omit: Adaptive context omission for
+efficient llm agents. arXiv preprint arXiv:2602.04284, 2026.
+Yixin Ou, Wangchunshu Zhou, Shengwei Ding, Long Li, Jialong Wu, Tiannan Wang, Jiamin Chen,
+Shuai Wang, Xiaohua Xu, Ningyu Zhang, et al. Symbolic learning enables self-evolving agents. AI
+Open, 2025.
+Long Ouyang, Jeffrey Wu, Xu Jiang, Diogo Almeida, Carroll Wainwright, Pamela Mishkin, Chong
+Zhang, Sandhini Agarwal, Katarina Slama, Alex Ray, et al. Training language models to follow
+instructions with human feedback. In Advances in Neural Information Processing Systems, 2022.
+Charles Packer, Sarah Wooders, Kevin Lin, Vivian Fang, Shishir G Patil, Ion Stoica, and Joseph E
+Gonzalez. Memgpt: Towards llms as operating systems. arXiv preprint arXiv:2310.08560, 2023.
+Zhuoshi Pan, Qianhui Wu, Huiqiang Jiang, Menglin Xia, Xufang Luo, Jue Zhang, Qingwei Lin, Victor
+Rühle, Yuqing Yang, Chin-Yew Lin, et al. Llmlingua-2: Data distillation for efficient and faithful
+task-agnostic prompt compression. In Findings of the Association for Computational Linguistics: ACL
+2024, 2024.
+Joon Sung Park, Joseph O’Brien, Carrie Jun Cai, Meredith Ringel Morris, Percy Liang, and Michael S
+Bernstein. Generative agents: Interactive simulacra of human behavior. In Proceedings of the 36th
+annual acm symposium on user interface software and technology, 2023.
+15
+
+
+SuffiCE: Densifying Supervision for Context Compaction in Agentic RL with Suffix-Compatibility Estimation
+Shishir G Patil, Tianjun Zhang, Xin Wang, and Joseph E Gonzalez. Gorilla: Large language model
+connected with massive apis. Advances in Neural Information Processing Systems, 2024.
+Jiangweizhi Peng, Yuanxin Liu, Ruida Zhou, Charles Fleming, Zhaoran Wang, Alfredo Garcia, and
+Mingyi Hong. Hiper: Hierarchical reinforcement learning with explicit credit assignment for large
+language model agents. arXiv preprint arXiv:2602.16165, 2026.
+Chen Qian, Wei Liu, Hongzhang Liu, Nuo Chen, Yufan Dang, Jiahao Li, Cheng Yang, Weize Chen,
+Yusheng Su, Xin Cong, et al. Chatdev: Communicative agents for software development. In
+Proceedings of the 62nd annual meeting of the association for computational linguistics (volume 1:
+Long papers), 2024.
+Yujia Qin, Shihao Liang, Yining Ye, Kunlun Zhu, Lan Yan, Yaxi Lu, Yankai Lin, Xin Cong, Xiangru
+Tang, Bill Qian, et al. Toolllm: Facilitating large language models to master 16000+ real-world
+apis. In International Conference on Learning Representations, 2024.
+Rafael Rafailov, Archit Sharma, Eric Mitchell, Christopher D Manning, Stefano Ermon, and Chelsea
+Finn. Direct preference optimization: Your language model is secretly a reward model. In Advances
+in Neural Information Processing Systems, 2023.
+Timo Schick, Jane Dwivedi-Yu, Roberto Dessì, Roberta Raileanu, Maria Lomeli, Eric Hambro, Luke
+Zettlemoyer, Nicola Cancedda, and Thomas Scialom. Toolformer: Language models can teach
+themselves to use tools. In Advances in Neural Information Processing Systems, 2023.
+John Schulman, Filip Wolski, Prafulla Dhariwal, Alec Radford, and Oleg Klimov. Proximal policy
+optimization algorithms. arXiv preprint arXiv:1707.06347, 2017.
+Zhihong Shao, Peiyi Wang, Qihao Zhu, Runxin Xu, Junxiao Song, Xiao Bi, Haowei Zhang, Mingchuan
+Zhang, YK Li, Yang Wu, et al. Deepseekmath: Pushing the limits of mathematical reasoning in
+open language models. arXiv preprint arXiv:2402.03300, 2024.
+Guangming Sheng, Chi Zhang, Zilingfeng Ye, Xibin Wu, Wang Zhang, Ru Zhang, Yanghua Peng,
+Haibin Lin, and Chuan Wu. Hybridflow: A flexible and efficient rlhf framework. In Proceedings of
+the Twentieth European Conference on Computer Systems, 2025.
+Noah Shinn, Federico Cassano, Ashwin Gopinath, Karthik Narasimhan, and Shunyu Yao. Reflexion:
+Language agents with verbal reinforcement learning. In Advances in Neural Information Processing
+Systems, 2023.
+Mohit Shridhar, Xingdi Yuan, Marc-Alexandre Côté, Yonatan Bisk, Adam Trischler, and Matthew
+Hausknecht. Alfworld: Aligning text and embodied environments for interactive learning. In
+International Conference on Learning Representations, 2021.
+Yifan Song, Weimin Xiong, Xiutian Zhao, Dawei Zhu, Wenhao Wu, Ke Wang, Cheng Li, Wei Peng,
+and Sujian Li. Agentbank: Towards generalized llm agents via fine-tuning on 50000+ interaction
+trajectories. In Findings of the Association for Computational Linguistics: EMNLP 2024, 2024.
+Weiwei Sun, Miao Lu, Zhan Ling, Kang Liu, Xuesong Yao, Yiming Yang, and Jiecao Chen. Scaling
+long-horizon agent via context folding. In International Conference on Machine Learning, 2026.
+Sijun Tan, Michael Luo, Colin Cai, Tarun Venkat, Kyle Montgomery, Aaron Hao, Tianhao Wu, Arnav
+Balyan, Manan Roongta, Chenguang Wang, Li Erran Li, Raluca Ada Popa, and Ion Stoica. rllm: A
+framework for post-training language agents, 2025. URL https://pretty-radio-b75.notio
+n.site/rLLM-A-Framework-for-Post-Training-Language-Agents-21b81902c1468
+19db63cd98a54ba5f31.
+16
+
+
+SuffiCE: Densifying Supervision for Context Compaction in Agentic RL with Suffix-Compatibility Estimation
+Guanzhi Wang, Yuqi Xie, Yunfan Jiang, Ajay Mandlekar, Chaowei Xiao, Yuke Zhu, Linxi Fan, and
+Anima Anandkumar. Voyager: An open-ended embodied agent with large language models. arXiv
+preprint arXiv:2305.16291, 2023.
+Hongru Wang, Rui Wang, Jushi Kai, Boyang Xue, Yongqi Li, Shijue Huang, Xiaoteng Ma, Jeff Z Pan,
+and Amos Storkey. Self-sum: Teaching an agent to decide itself when and what to summarize. In
+Findings of the Association for Computational Linguistics: ACL 2026, 2026a.
+Lei Wang, Chen Ma, Xueyang Feng, Zeyu Zhang, Hao Yang, Jingsen Zhang, Zhiyuan Chen, Jiakai
+Tang, Xu Chen, Yankai Lin, et al. A survey on large language model based autonomous agents.
+Frontiers of Computer Science, 2024a.
+Qingyue Wang, Yanhe Fu, Yanan Cao, Shuai Wang, Zhiliang Tian, and Liang Ding. Recursively
+summarizing enables long-term dialogue memory in large language models. Neurocomputing,
+2025a.
+Ruoyao Wang, Peter Jansen, Marc-Alexandre Côté, and Prithviraj Ammanabrolu. Scienceworld: Is
+your agent smarter than a 5th grader? In Proceedings of the 2022 Conference on Empirical Methods
+in Natural Language Processing, 2022.
+Wenhui Wang, Furu Wei, Li Dong, Hangbo Bao, Nan Yang, and Ming Zhou. Minilm: Deep self-
+attention distillation for task-agnostic compression of pre-trained transformers. Advances in neural
+information processing systems, 2020.
+Xingyao Wang, Yangyi Chen, Lifan Yuan, Yizhe Zhang, Yunzhu Li, Hao Peng, and Heng Ji. Executable
+code actions elicit better llm agents. In Forty-first International Conference on Machine Learning,
+2024b.
+Zihan Wang, Kangrui Wang, Qineng Wang, Pingyue Zhang, Linjie Li, Zhengyuan Yang, Xing Jin,
+Kefan Yu, Minh Nhat Nguyen, Licheng Liu, et al. Ragen: Understanding self-evolution in llm agents
+via multi-turn reinforcement learning. arXiv preprint arXiv:2504.20073, 2025b.
+Zihan Wang, Chi Gui, Xing Jin, Qineng Wang, Licheng Liu, Kangrui Wang, Shiqi Chen, Linjie Li,
+Zhengyuan Yang, Pingyue Zhang, et al. Ragen-2: Reasoning collapse in agentic rl. arXiv preprint
+arXiv:2604.06268, 2026b.
+Zhepei Wei, Wenlin Yao, Yao Liu, Weizhi Zhang, Qin Lu, Liang Qiu, Changlong Yu, Puyang Xu, Chao
+Zhang, Bing Yin, et al. Webagent-r1: Training web agents via end-to-end multi-turn reinforcement
+learning. In Proceedings of the 2025 Conference on Empirical Methods in Natural Language Processing,
+2025.
+Qingyun Wu, Gagan Bansal, Jieyu Zhang, Yiran Wu, Beibin Li, Erkang Zhu, Li Jiang, Xiaoyun Zhang,
+Shaokun Zhang, Jiale Liu, et al. Autogen: Enabling next-gen llm applications via multi-agent
+conversations. In First Conference on Language Modeling, 2024.
+Xixi Wu, Kuan Li, Yida Zhao, Liwen Zhang, Litu Ou, Huifeng Yin, Zhongwang Zhang, Xinmiao Yu,
+Dingchu Zhang, Yong Jiang, et al. Resum: Unlocking long-horizon search intelligence via context
+summarization. arXiv preprint arXiv:2509.13313, 2025.
+Zhiheng Xi, Wenxiang Chen, Xin Guo, Wei He, Yiwen Ding, Boyang Hong, Ming Zhang, Junzhe Wang,
+Senjie Jin, Enyu Zhou, et al. The rise and potential of large language model based agents: A survey.
+Science China Information Sciences, 2025a.
+17
+
+
+SuffiCE: Densifying Supervision for Context Compaction in Agentic RL with Suffix-Compatibility Estimation
+Zhiheng Xi, Yiwen Ding, Wenxiang Chen, Boyang Hong, Honglin Guo, Junzhe Wang, Xin Guo,
+Dingwen Yang, Chenyang Liao, Wei He, et al. Agentgym: Evaluating and training large language
+model-based agents across diverse environments. In Proceedings of the 63rd Annual Meeting of the
+Association for Computational Linguistics (Volume 1: Long Papers), 2025b.
+Zhiheng Xi, Jixuan Huang, Chenyang Liao, Baodai Huang, Honglin Guo, Jiaqi Liu, Rui Zheng, Junjie
+Ye, Jiazheng Zhang, Wenxiang Chen, et al. Agentgym-rl: Training llm agents for long-horizon
+decision making through multi-turn reinforcement learning. arXiv preprint arXiv:2509.08755,
+2025c.
+Tianbao Xie, Danyang Zhang, Jixuan Chen, Xiaochuan Li, Siheng Zhao, Ruisheng Cao, Toh J Hua,
+Zhoujun Cheng, Dongchan Shin, Fangyu Lei, et al. Osworld: Benchmarking multimodal agents
+for open-ended tasks in real computer environments. Advances in Neural Information Processing
+Systems, 2024.
+Binfeng Xu, Zhiyuan Peng, Bowen Lei, Subhabrata Mukherjee, Yuchen Liu, and Dongkuan Xu. Rewoo:
+Decoupling reasoning from observations for efficient augmented language models. arXiv preprint
+arXiv:2305.18323, 2023.
+Wanghan Xu, Yuhao Zhou, Yifan Zhou, Qinglong Cao, Shuo Li, Jia Bu, Bo Liu, Yixin Chen, Xuming He,
+Xiangyu Zhao, et al. Probing scientific general intelligence of llms with scientist-aligned workflows.
+arXiv preprint arXiv:2512.16969, 2025.
+Xiangyuan Xue, Yifan Zhou, Guibin Zhang, Zaibin Zhang, Yijiang Li, Chen Zhang, Zhenfei Yin, Philip
+Torr, Wanli Ouyang, and Lei Bai. Comas: Co-evolving multi-agent systems via interaction rewards.
+arXiv preprint arXiv:2510.08529, 2025.
+Xiangyuan Xue, Yifan Zhou, Zidong Wang, Shengji Tang, Philip Torr, Wanli Ouyang, Lei Bai, and Zhen-
+fei Yin. Strata: Incentivizing agentic reinforcement learning with strategic trajectory abstraction.
+arXiv preprint arXiv:2605.06642, 2026.
+An Yang, Baosong Yang, Beichen Zhang, Binyuan Hui, Bo Zheng, Bowen Yu, Chengyuan Li, Dayiheng
+Liu, Fei Huang, Haoran Wei, et al. Qwen2.5 technical report. arXiv preprint arXiv:2412.15115,
+2024a.
+An Yang, Anfeng Li, Baosong Yang, Beichen Zhang, Binyuan Hui, Bo Zheng, Bowen Yu, Chang Gao,
+Chengen Huang, Chenxu Lv, et al. Qwen3 technical report. arXiv preprint arXiv:2505.09388, 2025.
+John Yang, Carlos Jimenez, Alexander Wettig, Kilian Lieret, Shunyu Yao, Karthik Narasimhan, and
+Ofir Press. Swe-agent: Agent-computer interfaces enable automated software engineering. Advances
+in Neural Information Processing Systems, 2024b.
+Shunyu Yao, Howard Chen, John Yang, and Karthik Narasimhan. Webshop: Towards scalable real-
+world web interaction with grounded language agents. In Advances in Neural Information Processing
+Systems, 2022.
+Shunyu Yao, Jeffrey Zhao, Dian Yu, Nan Du, Izhak Shafran, Karthik Narasimhan, and Yuan Cao. React:
+Synergizing reasoning and acting in language models. In International Conference on Learning
+Representations, 2023.
+Lu Yi, Runlin Lei, Liuyi Yao, Yuexiang Xie, Yuyang Li, Wenhao Zhang, Zhewei Wei, Yaliang Li, and
+Jian-Yun Nie. Learning agent-compatible context management for long-horizon tasks. arXiv preprint
+arXiv:2605.30785, 2026.
+18
+
+
+SuffiCE: Densifying Supervision for Context Compaction in Agentic RL with Suffix-Compatibility Estimation
+Hongli Yu, Tinghong Chen, Jiangtao Feng, Jiangjie Chen, Weinan Dai, Qiying Yu, Ya-Qin Zhang,
+Wei-Ying Ma, Jingjing Liu, Mingxuan Wang, et al. Memagent: Reshaping long-context llm with
+multi-conv rl-based memory agent. In International Conference on Learning Representations, 2026.
+Qiying Yu, Zheng Zhang, Ruofei Zhu, Yufeng Yuan, Xiaochen Zuo, Yu Yue, Weinan Dai, Tiantian Fan,
+Gaohong Liu, Lingjun Liu, et al. Dapo: An open-source llm reinforcement learning system at scale.
+arXiv preprint arXiv:2503.14476, 2025.
+Aohan Zeng, Mingdao Liu, Rui Lu, Bowen Wang, Xiao Liu, Yuxiao Dong, and Jie Tang. Agenttuning:
+Enabling generalized agent abilities for llms. In Findings of the Association for Computational
+Linguistics: ACL 2024, 2024.
+Aohan Zeng, Xin Lv, Zhenyu Hou, Zhengxiao Du, Qinkai Zheng, Bin Chen, Da Yin, Chendi Ge,
+Chenghua Huang, Chengxing Xie, et al. Glm-5: from vibe coding to agentic engineering. arXiv
+preprint arXiv:2602.15763, 2026.
+Guibin Zhang, Hejia Geng, Xiaohang Yu, Zhenfei Yin, Zaibin Zhang, Zelin Tan, Heng Zhou, Zhongzhi
+Li, Xiangyuan Xue, Yijiang Li, et al. The landscape of agentic reinforcement learning for llms: A
+survey. arXiv preprint arXiv:2509.02547, 2025a.
+Jenny Zhang, Shengran Hu, Cong Lu, Robert Lange, and Jeff Clune. Darwin gödel machine: Open-
+ended evolution of self-improving agents. In International Conference on Learning Representations,
+2026.
+Zeyu Zhang, Quanyu Dai, Xiaohe Bo, Chen Ma, Rui Li, Xu Chen, Jieming Zhu, Zhenhua Dong, and
+Ji-Rong Wen. A survey on the memory mechanism of large language model-based agents. ACM
+Transactions on Information Systems, 2025b.
+Zijing Zhang and Xiajie Yang. Crps: Curriculum replay via progressive suffixes from successful
+trajectories for long-horizon llm agents. In Findings of the Association for Computational Linguistics:
+ACL 2026, 2026.
+Yubao Zhao, Weiquan Huang, Sudong Wang, Ruochen Zhao, Chen Chen, Yao Shu, and Chengwei
+Qin. Branpo: Scalable contrastive branch sampling for long-horizon agentic reinforcement learning.
+arXiv preprint arXiv:2602.03719, 2026.
+Chujie Zheng, Shixuan Liu, Mingze Li, Xiong-Hui Chen, Bowen Yu, Chang Gao, Kai Dang, Yuqiong
+Liu, Rui Men, An Yang, et al. Group sequence policy optimization. arXiv preprint arXiv:2507.18071,
+2025.
+Shuyan Zhou, Frank F Xu, Hao Zhu, Xuhui Zhou, Robert Lo, Abishek Sridhar, Xianyi Cheng, Yonatan
+Bisk, Daniel Fried, Uri Alon, et al. WebArena: A realistic web environment for building autonomous
+agents. In The Twelfth International Conference on Learning Representations, 2024a.
+Yifei Zhou, Andrea Zanette, Jiayi Pan, Sergey Levine, and Aviral Kumar. Archer: Training language
+model agents via hierarchical multi-turn rl. arXiv preprint arXiv:2402.19446, 2024b.
+Mingchen Zhuge, Wenyi Wang, Louis Kirsch, Francesco Faccio, Dmitrii Khizbullin, and Jürgen
+Schmidhuber. Gptswarm: Language agents as optimizable graphs. In Forty-first International
+Conference on Machine Learning, 2024.
+Daniel M Ziegler, Nisan Stiennon, Jeffrey Wu, Tom B Brown, Alec Radford, Dario Amodei, Paul
+Christiano, and Geoffrey Irving. Fine-tuning language models from human preferences. arXiv
+preprint arXiv:1909.08593, 2019.
+19
+
+
+SuffiCE: Densifying Supervision for Context Compaction in Agentic RL with Suffix-Compatibility Estimation
+A. Unbiasedness of KL Estimation
+Consider a partially observable environment with transition function T (𝑢𝑡+1, 𝑠𝑡+1 | 𝑢𝑡, 𝑎𝑡), where
+𝑢𝑡∈U is the state before 𝑎𝑡[Kaelbling et al., 1998]. Compaction at step 𝑡replaces the working
+context 𝐻𝑡with 𝐻′
+𝑡while leaving 𝑢𝑡unchanged. Let 𝜏𝑡:𝑇= (𝑎𝑡, 𝑠𝑡+1, . . . , 𝑎𝑇−1, 𝑠𝑇) denote the segment
+before 𝑎𝑇, which is empty if 𝑇= 𝑡. When 𝑇≥𝑡+ 𝐿, we write 𝜏>𝑡= (𝜎, 𝜏>𝑡+𝐿). We define the marginal
+observation distribution as:
+𝑃𝜖(𝑠𝑡+1:𝑇| 𝑢𝑡, 𝑎𝑡:𝑇−1) ≜
+∑︁
+𝑢𝑡+1:𝑇
+𝑇−1
+Ö
+𝑖=𝑡
+T (𝑢𝑖+1, 𝑠𝑖+1 | 𝑢𝑖, 𝑎𝑖),
+(18)
+which is independent of the context 𝑐∈{𝐻𝑡, 𝐻′
+𝑡}. Since the policy observes only [𝑐, 𝜏𝑡:𝑖] rather than
+𝑢𝑡+1:𝑇, marginalizing out 𝑢𝑡+1:𝑇gives the subsequent trajectory distribution:
+𝑃𝜃(𝜏>𝑡| 𝑢𝑡, 𝑐) = 𝑃𝜖(𝑠𝑡+1:𝑇| 𝑢𝑡, 𝑎𝑡:𝑇−1) ·
+𝑇
+Ö
+𝑖=𝑡
+𝜋𝜃
+ 𝑎𝑖| [𝑐, 𝜏𝑡:𝑖]
+,
+(19)
+and its 𝐿-step counterpart over 𝜎:
+𝑃(𝐿)
+𝜃(𝜎| 𝑢𝑡, 𝑐) = 𝑃𝜖(𝑠𝑡+1:𝑡+𝐿| 𝑢𝑡, 𝑎𝑡:𝑡+𝐿−1) ·
+𝐿
+Ö
+ℓ=1
+𝜋𝜃
+ 𝑎𝑡+ℓ−1 | [𝑐, 𝜎<ℓ]
+.
+(20)
+Then define the turn-level log-likelihood ratio as:
+Δ𝑖(𝜏>𝑡) ≜
+|𝑎𝑖|
+∑︁
+𝑘=1
+log
+𝜋𝜃
+ 𝑎𝑖,𝑘| [𝐻𝑡, 𝜏𝑡:𝑖], 𝑎𝑖,<𝑘
+
+𝜋𝜃
+ 𝑎𝑖,𝑘| [𝐻′
+𝑡, 𝜏𝑡:𝑖], 𝑎𝑖,<𝑘
+ .
+(21)
+Finally, define the full-trajectory and local-window pair-wise estimators as:
+b𝐷KL(𝜏>𝑡; 𝐻𝑡, 𝐻′
+𝑡) ≜
+𝑇
+∑︁
+𝑖=𝑡
+Δ𝑖(𝜏>𝑡),
+b𝐷(𝐿)
+KL (𝜎; 𝐻𝑡, 𝐻′
+𝑡) ≜
+𝐿
+∑︁
+ℓ=1
+Δ𝑡+ℓ−1(𝜎).
+(22)
+Theorem 1 (Unbiasedness of Full-trajectory Estimation). Suppose 𝜏>𝑡is rolled out from (𝑢𝑡, 𝐻𝑡) to
+horizon 𝑇≥𝑡with 𝑧withheld and without context truncation or nested compactions. Then:
+𝔼𝜏>𝑡∼𝑃𝜃(·|𝑢𝑡,𝐻𝑡)
+b𝐷KL(𝜏>𝑡; 𝐻𝑡, 𝐻′
+𝑡)
+
+= 𝐷KL
+ 𝑃𝜃(· | 𝑢𝑡, 𝐻𝑡) ∥𝑃𝜃(· | 𝑢𝑡, 𝐻′
+𝑡)
+.
+(23)
+Proof. Since 𝑧is withheld, the sampled trajectory follows 𝑃𝜃(· | 𝑢𝑡, 𝐻𝑡). Substituting Equation 19
+into the log-likelihood ratio cancels the marginal observation distribution 𝑃𝜖(𝑠𝑡+1:𝑇| 𝑢𝑡, 𝑎𝑡:𝑇−1), and
+expanding 𝜋𝜃(𝑎𝑖| [𝑐, 𝜏𝑡:𝑖]) gives:
+log 𝑃𝜃(𝜏>𝑡| 𝑢𝑡, 𝐻𝑡)
+𝑃𝜃(𝜏>𝑡| 𝑢𝑡, 𝐻′
+𝑡) =
+𝑇
+∑︁
+𝑖=𝑡
+log
+𝜋𝜃
+ 𝑎𝑖| [𝐻𝑡, 𝜏𝑡:𝑖]
+𝜋𝜃
+ 𝑎𝑖| [𝐻′
+𝑡, 𝜏𝑡:𝑖] = b𝐷KL(𝜏>𝑡; 𝐻𝑡, 𝐻′
+𝑡).
+(24)
+Taking the expectation over 𝜏>𝑡∼𝑃𝜃(· | 𝑢𝑡, 𝐻𝑡) yields the desired equality.
+□
+20
+
+
+SuffiCE: Densifying Supervision for Context Compaction in Agentic RL with Suffix-Compatibility Estimation
+Theorem 2 (Unbiasedness of Local-window Estimation). Suppose 𝜏>𝑡is rolled out from (𝑢𝑡, 𝐻𝑡) to
+horizon 𝑇≥𝑡+ 𝐿with 𝑧withheld and without context truncation or nested compactions. Besides, assume
+the history primarily governs immediate actions within 𝜎, i.e., 𝜋𝜃(· | [𝐻𝑡, 𝜎, 𝜏𝑡+𝐿:𝑖]) = 𝜋𝜃(· | [𝐻′
+𝑡, 𝜎, 𝜏𝑡+𝐿:𝑖])
+holds for all 𝑡+ 𝐿≤𝑖≤𝑇[Golowich et al., 2023, Kara and Yuksel, 2022]. Then:
+𝔼𝜎∼𝑃(𝐿)
+𝜃
+(·|𝑢𝑡,𝐻𝑡)
+b𝐷(𝐿)
+KL (𝜎; 𝐻𝑡, 𝐻′
+𝑡)
+
+= 𝐷KL
+ 𝑃(𝐿)
+𝜃(· | 𝑢𝑡, 𝐻𝑡) ∥𝑃(𝐿)
+𝜃(· | 𝑢𝑡, 𝐻′
+𝑡)
+= 𝐷KL
+ 𝑃𝜃(· | 𝑢𝑡, 𝐻𝑡) ∥𝑃𝜃(· | 𝑢𝑡, 𝐻′
+𝑡)
+.
+(25)
+Proof. Since 𝑧is withheld, we have 𝜎∼𝑃(𝐿)
+𝜃(· | 𝑢𝑡, 𝐻𝑡). Canceling the marginal observation distribution
+𝑃𝜖(𝑠𝑡+1:𝑡+𝐿| 𝑢𝑡, 𝑎𝑡:𝑡+𝐿−1) in Equation 20 yields log
+𝑃(𝐿)
+𝜃
+(𝜎|𝑢𝑡,𝐻𝑡)
+𝑃(𝐿)
+𝜃
+(𝜎|𝑢𝑡,𝐻′
+𝑡) = b𝐷(𝐿)
+KL (𝜎; 𝐻𝑡, 𝐻′
+𝑡), whose expectation over
+𝜎∼𝑃(𝐿)
+𝜃(· | 𝑢𝑡, 𝐻𝑡) gives the first equality. Dividing Equation 19 by Equation 20 gives the conditional
+tail distribution:
+𝑃𝜃(𝜏>𝑡+𝐿| 𝑢𝑡, [𝑐, 𝜎]) =
+𝑃𝜖(𝑠𝑡+1:𝑇| 𝑢𝑡, 𝑎𝑡:𝑇−1)
+𝑃𝜖(𝑠𝑡+1:𝑡+𝐿| 𝑢𝑡, 𝑎𝑡:𝑡+𝐿−1) ·
+𝑇
+Ö
+𝑖=𝑡+𝐿
+𝜋𝜃
+ 𝑎𝑖| [𝑐, 𝜎, 𝜏𝑡+𝐿:𝑖]
+.
+(26)
+By the sufficiency condition, every policy factor in Equation 26 agrees across 𝑐∈{𝐻𝑡, 𝐻′
+𝑡}, giving
+𝑃𝜃(· | 𝑢𝑡, [𝐻𝑡, 𝜎]) = 𝑃𝜃(· | 𝑢𝑡, [𝐻′
+𝑡, 𝜎]) for every 𝜎. Since 𝑃𝜃(𝜏>𝑡| 𝑢𝑡, 𝑐) can be expanded as 𝑃(𝐿)
+𝜃(𝜎|
+𝑢𝑡, 𝑐) 𝑃𝜃(𝜏>𝑡+𝐿| 𝑢𝑡, [𝑐, 𝜎]), the full-trajectory KL divergence can be rewritten as:
+𝐷KL
+ 𝑃𝜃(· | 𝑢𝑡, 𝐻𝑡) ∥𝑃𝜃(· | 𝑢𝑡, 𝐻′
+𝑡)
+= 𝔼𝜏>𝑡∼𝑃𝜃(·|𝑢𝑡,𝐻𝑡)
+"
+log
+𝑃(𝐿)
+𝜃(𝜎| 𝑢𝑡, 𝐻𝑡)
+𝑃(𝐿)
+𝜃(𝜎| 𝑢𝑡, 𝐻′
+𝑡)
++ log 𝑃𝜃(𝜏>𝑡+𝐿| 𝑢𝑡, [𝐻𝑡, 𝜎])
+𝑃𝜃(𝜏>𝑡+𝐿| 𝑢𝑡, [𝐻′
+𝑡, 𝜎])
+#
+= 𝐷KL
+ 𝑃(𝐿)
+𝜃(· | 𝑢𝑡, 𝐻𝑡) ∥𝑃(𝐿)
+𝜃(· | 𝑢𝑡, 𝐻′
+𝑡)
++ 𝔼𝜎∼𝑃(𝐿)
+𝜃
+(·|𝑢𝑡,𝐻𝑡)
+h
+𝐷KL
+ 𝑃𝜃(· | 𝑢𝑡, [𝐻𝑡, 𝜎]) ∥𝑃𝜃(· | 𝑢𝑡, [𝐻′
+𝑡, 𝜎])i
+.
+(27)
+Note that the last term in Equation 27 is zero, which implies the second equality.
+□
+B. Description of Environments
+All environments are accessed through AgentGym, which serves each benchmark as a separate HTTP
+server and provides a unified interface for training and evaluation [Xi et al., 2025b].
+ALFWorld. ALFWorld is a text-based embodied household environment in which the agent completes
+goal-oriented instructions in simulated home scenes [Shridhar et al., 2021]. The instruction at each
+step lists the currently admissible actions. The training split contains 3,553 tasks, and the held-out
+test split contains 140 tasks. Each episode allows up to 50 environment steps. The reward is 1 for a
+completed task and 0 otherwise.
+WebShop. WebShop is a simulated e-commerce website in which the agent searches for products,
+inspects product pages, and purchases an item that satisfies a user instruction [Yao et al., 2022].
+Instructions with indices 500 to 6,909 form the training split of 6,410 tasks, and the first 500
+instructions form the held-out test split. Each episode allows up to 20 environment steps. After each
+purchase, the environment computes a task score in [0, 1] that measures how well the purchased
+item matches the instruction. The training reward is 1 when the score equals 1 and 0 otherwise.
+SciWorld. SciWorld is a text-based environment for scientific experimentation that requires procedural
+reasoning over simulated objects and devices [Wang et al., 2022]. From the AgentGym training and
+21
+
+
+SuffiCE: Densifying Supervision for Context Compaction in Agentic RL with Suffix-Compatibility Estimation
+test splits, we keep 14 task types grouped into five categories, which yields 1,768 training tasks and
+175 test tasks. Each episode allows up to 50 environment steps. The reward is the final task score
+normalized to [0, 1], allocated only when the episode terminates.
+C. Compaction Prompt Templates
+Compaction Prompt
+Your context is about to exceed its limit, so the interaction history above will now be removed. Write a
+summary to replace it. From the next step on, you will only see the task description, this summary, and
+the latest observation. In general, you should write the following five sections in order, and skip any
+section the history does not support:
+1. Objective: What the task is really asking for considering the intent behind it. Restate it as you
+understand it rather than copying its wording.
+2. History: The effective actions you have taken and what the environment answered. Reproduce
+important identifiers and values exactly rather than paraphrasing them.
+3. Pitfalls: Mistakes the history already made and traps you can see coming. You should avoid them in
+the future.
+4. Progress: The high-level subgoals already complete, and any partially done one together with what
+still stands in its way.
+5. Plan: The subgoals that remain and the direction the next actions should take.
+Keep the summary clean and concise. An over-long summary is truncated, keeping only its beginning
+and its end. First think step by step about what future actions will depend on. Then provide your
+summary enclosed within <summary>...</summary> tags.
+Resumption Prompt
+The earlier interaction history has been summarized due to insufficient context. You should continue
+working based on the summary presented as follows:
+{summary}
+The latest observation is presented as follows:
+{observation}
+{instruction}
+Figure 5 | Prompt templates for compaction and resumption used in our experiments.
+All compaction methods share the compaction trigger 𝐵trigger. When compaction is triggered, the
+compaction prompt 𝑃compact replaces the latest observation 𝑠𝑡in the model input, and the summary 𝑧
+is extracted from the <summary> tags of the response. If the response contains no valid summary,
+a fallback that reproduces the last three turns is used instead. The reconstructed context consists
+of the system prompt with the task description, followed by a user message that presents 𝑧, the
+latest observation 𝑠𝑡, and the action instruction. For SuffiCE, the reference window 𝜎is appended
+verbatim after this message to form 𝐻′
+𝑡+𝐿. SuffiCE uses a compaction prompt with five sections, shown
+in Figure 5 together with the resumption prompt.
+22
+
+
+SuffiCE: Densifying Supervision for Context Compaction in Agentic RL with Suffix-Compatibility Estimation
+Table 4 | Budget parameters for each backbone on the ALFWorld, WebShop, and SciWorld benchmarks.
+Budget
+AW
+WS
+SW
+Qwen3-4B
+#Turn per task
+50
+20
+50
+#Token per generation
+4k
+4k
+4k
+#Token per prompt
+8k
+6k
+8k
+#Token per response
+8k
+6k
+8k
+Comp. trigger 𝐵trigger
+14k
+10k
+14k
+Comp. threshold 𝐵threshold
+0.5k
+0.5k
+0.5k
+Comp. boundary 𝐵boundary
+1k
+1k
+1k
+Qwen2.5-7B-Instruct
+#Turn per task
+50
+20
+50
+#Token per generation
+4k
+3k
+4k
+#Token per prompt
+4k
+3k
+4k
+#Token per response
+4k
+3k
+4k
+Comp. trigger 𝐵trigger
+7k
+5k
+7k
+Comp. threshold 𝐵threshold
+0.5k
+0.5k
+0.5k
+Comp. boundary 𝐵boundary
+1k
+1k
+1k
+D. Detailed Budget Settings
+Table 4 lists the detailed budget settings on each backbone and environment. Both backbones share
+the same turn limits as well as the same summary length budget boundaries. For Qwen3-4B, the
+token budgets for prompt, response, and trigger are twice those for Qwen2.5-7B-Instruct.
+E. Detailed Experimental Settings
+We build on the rLLM framework with verl as the training backend [Sheng et al., 2025, Tan et al.,
+2025]. Table 5 summarizes the detailed training and evaluation parameter settings. The clipped
+surrogate uses asymmetric clipping bounds as in DAPO [Yu et al., 2025]. All methods share the
+optimizer, batch size, and sampling parameters.
+F. Comparison of Learning Curves
+Figures 6 and 7 show the training and evaluation learning curves on SciWorld with Qwen2.5-7B-
+Instruct. On the training trajectories, SuffiCE improves faster than both non-compaction and com-
+paction baselines. The same ordering holds on evaluation, where SuffiCE outperforms the compaction
+baseline and opens a large gap early in training.
+G. Ablation on Method Design
+Table 6 presents the method design ablation results on SciWorld with Qwen2.5-7B-Instruct. Compared
+with 𝐿= 3, an overly short 𝐿= 1 reduces the accuracy of reward estimation and weakens local
+supervision, whereas an overly long 𝐿= 5 increases context pressure and causes unexpected truncation
+on some samples. Moreover, removing compatibility rewards causes SuffiCE to degenerate toward
+the compaction baseline, while removing the length budget reward induces overly long summaries.
+Together, these results validate SuffiCE’s design.
+23
+
+
+SuffiCE: Densifying Supervision for Context Compaction in Agentic RL with Suffix-Compatibility Estimation
+Table 5 | Training and evaluation parameters of SuffiCE.
+Parameter
+Setting
+Number of training steps
+150
+Tasks per batch
+16
+Rollouts per task 𝑁
+8
+Optimizer
+AdamW
+Learning rate
+1e-6
+Weight decay
+0.01
+Mini batch size
+1024
+Clipping 𝜖low
+0.2
+Clipping 𝜖high
+0.28
+Gradient clipping
+1.0
+Policy KL penalty
+None
+Format error penalty
+1.0
+Entropy coefficient
+0
+Training temperature
+1.0
+Training top-p
+1.0
+Training top-k
+−1
+Evaluation temperature
+0.7
+Evaluation top-p
+0.8
+Evaluation top-k
+20
+Maximum compactions per episode
+5
+Reference window length 𝐿
+3
+Compatibility advantage weight 𝜆suffice
+1.0
+Length budget advantage weight 𝜆budget
+1.0
+Compatibility advantage clipping 𝜅
+3.0
+0
+20
+40
+60
+80
+100
+120
+140
+Training step
+0.0
+0.2
+0.4
+0.6
+0.8
+1.0
+Task score
+GRPO w/o Comp.
+GRPO w/ Comp.
+SuffiCE (Ours)
+Figure 6 | Training curves on SciWorld with Qwen2.5-7B-Instruct, averaged over a moving window.
+H. Breakdown of Time Consumption
+Figure 8 compares the per-step wall-clock time of SuffiCE and the compaction baseline on SciWorld
+with Qwen2.5-7B-Instruct, broken down into the rollout, log-probability, update, and scoring stages.
+Relative to the compaction baseline, SuffiCE takes less time in rollout, as its trajectories require fewer
+environment steps on average. In contrast, SuffiCE incurs additional overhead in the log-probability
+and update stages, because the log-probability pass also evaluates the virtual trajectories [𝐻′
+𝑡, 𝜎], and
+training each summary in a separate sequence re-encodes the preceding context. Meanwhile, reward
+computation in the scoring stage is negligible, taking only 0.05 seconds per step. Consequently, the
+24
+
+
+SuffiCE: Densifying Supervision for Context Compaction in Agentic RL with Suffix-Compatibility Estimation
+0
+20
+40
+60
+80
+100
+120
+140
+Training step
+0.0
+0.2
+0.4
+0.6
+0.8
+1.0
+Test score
+GRPO w/o Comp.
+GRPO w/ Comp.
+SuffiCE (Ours)
+Figure 7 | Evaluation curves on SciWorld with Qwen2.5-7B-Instruct, averaged over a moving window.
+Table 6 | Results of the method design ablation on SciWorld with Qwen2.5-7B-Instruct. We report
+the average task score and number of steps, compactions, and tokens in summaries. w/ 𝐿= 1 and w/
+𝐿= 5 vary the reference window length, w/o Scoring sets 𝜆suffice = 0, and w/o Budget sets 𝜆budget = 0.
+Method
+%Score
+#Step
+#Comp.
+#Token
+GRPO w/ Comp.
+81.5±0.1
+21.7
+0.8
+60.1
+SuffiCE (Ours)
+85.1±0.5
+22.2
+0.5
+157.1
+w/ 𝐿= 1
+80.6±1.0
+20.4
+0.5
+158.6
+w/ 𝐿= 5
+84.2±0.5
+21.0
+0.3
+151.1
+w/o Scoring
+80.7±0.3
+22.7
+0.6
+101.9
+w/o Budget
+80.1±0.7
+32.4
+1.3
+329.2
+rollout savings partially offset the extra training cost, keeping the overall per-step time comparable.
+I. Dynamics of Context Length
+Figure 9 traces the turn-by-turn working context 𝐻𝑡over a representative episode on SciWorld
+with Qwen2.5-7B-Instruct for SuffiCE and both non-compaction and compaction baselines. Without
+compaction, the context grows monotonically until exhausting the budget and terminating the episode
+early. In contrast, compaction methods reset the context upon summarization, allowing the agent to
+sustain a longer interaction horizon. Relative to the compaction baseline, SuffiCE covers a comparable
+horizon with only a single compaction instead of two, while resuming from a slightly larger rebuilt
+context 𝐻′
+𝑡+𝐿= [𝐻′
+𝑡, 𝜎] because deferred summarization retains the reference window 𝜎verbatim.
+Figure 10 tracks trajectory length and summary length during training. Both compaction methods
+initially explore longer trajectories and gradually shorten them as the policies learn more efficient
+solutions. However, their summary lengths diverge throughout training. Under sparse outcome
+rewards, the compaction baseline produces increasingly terse summaries, whereas SuffiCE maintains
+fuller summaries under compatibility rewards, retaining key task details within the length budget.
+25
+
+
+SuffiCE: Densifying Supervision for Context Compaction in Agentic RL with Suffix-Compatibility Estimation
+Rollout
+Log-prob
+Update
+Scoring
+0
+50
+100
+150
+200
+250
+Time per step (s)
+231.0
+24.8
+87.8
+0.00
+210.5
+36.7
+116.1
+0.05
+GRPO w/ Comp.
+SuffiCE (Ours)
+Figure 8 | Per-stage wall-clock time on SciWorld with Qwen2.5-7B-Instruct for SuffiCE and the
+compaction baseline. For SuffiCE, Log-prob additionally involves scoring the virtual trajectories.
+0
+10
+20
+30
+40
+Interaction turn
+1k
+2k
+3k
+4k
+5k
+6k
+7k
+Context tokens
+GRPO w/o Comp.
+GRPO w/ Comp.
+SuffiCE (Ours)
+Figure 9 | Turn-by-turn working context length of a representative episode. Descending dashed
+segments mark applied compactions, and the horizontal dashed line marks early termination.
+J. Analysis on Compaction Behavior
+Table 7 summarizes compaction statistics across all benchmarks and backbones, including compaction
+frequency, token lengths, and performance grouped by compaction count. Across all six settings, RL
+training substantially reduces applied compactions relative to the untrained policy, as trained agents
+solve tasks in fewer actions. Compared with the compaction baseline, SuffiCE generally applies fewer
+compactions, partly because deferred summarization avoids compacting when an episode finishes
+within the reference window. Meanwhile, SuffiCE generates fuller summaries and resumes from a
+larger rebuilt context. Consequently, on long-horizon benchmarks, SuffiCE consistently outperforms
+the compaction baseline on episodes requiring multiple compactions.
+Figure 11 further compares the compaction behavior of the untrained policy, the compaction baseline,
+and SuffiCE on SciWorld with Qwen2.5-7B-Instruct. Compared with the untrained policy, RL training
+noticeably shortens trajectories and reduces the number of applied compactions for both trained
+26
+
+
+SuffiCE: Densifying Supervision for Context Compaction in Agentic RL with Suffix-Compatibility Estimation
+0
+25
+50
+75
+100
+125
+150
+Training step
+0
+2.5k
+5k
+7.5k
+10k
+12.5k
+Trajectory tokens
+GRPO w/o Comp.
+GRPO w/ Comp.
+SuffiCE (Ours)
+Trajectory
+Summary
+0
+0.25k
+0.5k
+0.75k
+1k
+1.25k
+Summary tokens
+Figure 10 | Trajectory and summary tokens during training for SuffiCE and the baselines. Solid curves
+show trajectory tokens on the left axis, and dashed curves show summary tokens on the right axis.
+Applied
+compactions
+Summary
+tokens
+Trajectory
+tokens
+Average value
+1.53
+0.82
+0.53
+68
+60
+157
+7.7k
+5.6k
+5.6k
+Untrained
+GRPO
+SuffiCE
+Figure 11 | Compaction behavior for the untrained policy, the compaction baseline, and SuffiCE,
+comparing average applied compactions, summary tokens, and trajectory tokens per episode.
+methods. Relative to the compaction baseline, whose summaries remain overly terse under sparse
+outcome rewards, SuffiCE generates fuller summaries within the length budget.
+Figure 12 shows the task score breakdown by compaction count. Although performance declines on
+longer episodes requiring more compactions, the advantage of SuffiCE over the compaction baseline
+widens progressively with compaction frequency. Specifically, SuffiCE leads by 1.8 percentage points
+on episodes without compaction and 8.2 percentage points on those with at least two compactions,
+demonstrating that higher-quality summaries yield greater benefits over longer horizons.
+K. Analysis on Compaction Quality
+Table 8 evaluates what generated summaries retain on SciWorld with Qwen2.5-7B-Instruct, measuring
+their history and future recall. Across all n-gram orders, SuffiCE preserves substantially more of the
+replaced history than both the untrained policy and the compaction baseline, indicating that it retains
+27
+
+
+SuffiCE: Densifying Supervision for Context Compaction in Agentic RL with Suffix-Compatibility Estimation
+Table 7 | Compaction statistics across all benchmarks and backbones, pooled over three seeds. We
+report the average number of applied compactions, summary tokens, context tokens before and after
+compaction, and trajectory tokens. We group episodes by applied compactions, showing each group’s
+episode share and corresponding task metric.
+Benchmark Method
+#Comp.
+#Token
+%Share
+%Metric
+Sum. Pre. Post.
+Traj.
+0
+1
+≥2
+0
+1
+≥2
+Qwen3-4B
+ALFWorld
+Untrained w/ Comp.
+1.7
+79
+7.0k 0.6k 14.0k 29.8 11.2 59.0 100.0
+78.7
+7.7
+GRPO w/ Comp.
+0.9
+122
+7.1k 0.7k
+9.4k
+61.4 13.6 25.0 100.0 100.0 23.8
+SuffiCE (Ours)
+0.5
+265
+8.5k 2.0k
+7.8k
+66.0 18.3 15.7 100.0
+89.6
+33.3
+WebShop
+Untrained w/ Comp.
+1.4
+102
+4.9k 0.9k
+8.5k
+16.0 35.2 48.8
+70.2
+14.4
+3.3
+GRPO w/ Comp.
+0.3
+97
+4.7k 0.8k
+3.6k
+78.1 18.7
+3.2
+87.6
+45.1
+6.5
+SuffiCE (Ours)
+0.1
+246
+6.0k 2.4k
+3.5k
+88.3 11.7
+0.1
+91.6
+31.0
+0.0
+SciWorld
+Untrained w/ Comp.
+1.3
+67
+7.9k 1.7k 12.8k
+7.6
+57.9 34.5
+24.3
+17.3
+12.5
+GRPO w/ Comp.
+1.1
+90
+8.0k 1.7k 11.0k 36.8 23.4 39.8
+79.2
+80.0
+62.7
+SuffiCE (Ours)
+0.5
+258
+8.8k 2.7k
+8.5k
+55.8 37.0
+7.2
+84.5
+75.5
+63.0
+Qwen2.5-7B-Instruct
+ALFWorld
+Untrained w/ Comp.
+3.0
+63
+3.9k 0.6k 12.3k 13.3 14.3 72.4 100.0 100.0 14.5
+GRPO w/ Comp.
+0.7
+41
+4.0k 0.6k
+4.5k
+55.5 30.7 13.8 100.0 100.0 58.6
+SuffiCE (Ours)
+0.5
+93
+5.1k 1.6k
+4.8k
+67.6 20.0 12.4 100.0 100.0 76.9
+WebShop
+Untrained w/ Comp.
+1.4
+87
+2.7k 0.8k
+4.7k
+28.1 38.6 33.3
+79.4
+29.4
+16.6
+GRPO w/ Comp.
+0.7
+152
+2.6k 1.0k
+3.4k
+46.5 43.1 10.4
+93.3
+90.4
+39.1
+SuffiCE (Ours)
+1.0
+275
+3.6k 2.2k
+4.5k
+8.0
+87.9
+4.1
+87.2
+91.6
+36.2
+SciWorld
+Untrained w/ Comp.
+1.5
+68
+4.8k 1.6k
+7.7k
+34.3 13.3 52.4
+21.4
+26.9
+30.6
+GRPO w/ Comp.
+0.8
+60
+4.8k 1.7k
+5.6k
+40.2 44.0 15.8
+86.3
+83.9
+62.4
+SuffiCE (Ours)
+0.5
+157
+5.6k 2.4k
+5.6k
+64.2 18.7 17.1
+88.1
+88.0
+70.6
+0
+1
+≥2
+Applied compactions
+0
+20
+40
+60
+80
+100
+Task score
+21
+34%
+27
+13%
+31
+52%
+86
+40%
+84
+44%
+62
+16%
+88
+64%
+88
+19%
+71
+17%
+Untrained
+GRPO
+SuffiCE
+Figure 12 | Task score grouped by the number of applied compactions. Values above indicate the task
+score, and percentages inside indicate the episode share.
+exact object names and command arguments rather than paraphrasing them away. This advantage
+becomes far more pronounced on decision-relevant future recall, where SuffiCE reaches 76.9% on
+3-grams compared with 28.6% for the untrained policy and only 8.8% for the compaction baseline.
+Table 9 tracks these n-gram recalls throughout training. Starting from comparable values at initial-
+28
+
+
+SuffiCE: Densifying Supervision for Context Compaction in Agentic RL with Suffix-Compatibility Estimation
+Table 8 | N-gram recall of summaries, averaged over three seeds. History measures the share of
+replaced-history n-grams retained in the summary, while Future restricts this set to n-grams reused
+by subsequent actions.
+Method
+History
+Future
+1-gram 2-gram 3-gram 1-gram 2-gram 3-gram
+Untrained w/ Comp.
+9.8
+4.7
+2.6
+67.0
+45.8
+28.6
+GRPO w/ Comp.
+9.6
+4.1
+2.2
+42.8
+39.1
+8.8
+SuffiCE (Ours)
+12.6
+7.2
+6.0
+64.7
+70.6
+76.9
+Table 9 | N-gram recall during training for SuffiCE and the compaction baseline. Each point averages
+five surrounding training steps, with Step 0 denoting trajectories from the untrained policy.
+Method
+N-gram
+History
+Future
+Step 0 Step 50 Step 100 Step 150 Step 0 Step 50 Step 100 Step 150
+GRPO w/ Comp.
+1-gram
+10.0
+9.6
+8.1
+7.1
+64.3
+44.3
+34.9
+52.1
+2-gram
+4.7
+3.9
+3.0
+3.4
+42.9
+42.0
+23.0
+49.3
+3-gram
+2.7
+2.3
+1.7
+2.0
+23.0
+22.7
+1.9
+21.2
+SuffiCE (Ours)
+1-gram
+11.6
+13.4
+19.7
+13.9
+61.9
+64.3
+74.7
+67.1
+2-gram
+5.5
+4.7
+11.2
+8.6
+44.2
+21.0
+74.3
+75.7
+3-gram
+4.1
+4.2
+9.3
+7.3
+25.4
+7.5
+75.6
+85.8
+ization, SuffiCE substantially improves its future 3-gram recall to 85.8%, whereas the compaction
+baseline finishes near its initial level. History recall exhibits a similar divergence, declining overall for
+the compaction baseline while rising for SuffiCE. Together, these trends confirm that compatibility
+rewards provide effective local supervision for retaining decision-critical information.
+L. Case Study on SciWorld
+Figure 13 presents a case study from a SuffiCE evaluation trajectory on SciWorld with Qwen3-4B,
+showing key pre-compaction steps along with the compaction prompt and generated summary [Wang
+et al., 2022]. Rather than retaining verbose room descriptions and intermediate navigation steps, the
+policy produces a concise, well-structured summary that accurately records its progress, including
+identifying, focusing on, and picking up the pea plant. Moreover, it preserves the exact target entities,
+locations, and next command needed for task completion, namely returning to the kitchen and placing
+the pea plant into the green box with the move() action. This example qualitatively confirms that
+SuffiCE retains decision-critical details while discarding redundant history.
+29
+
+
+SuffiCE: Densifying Supervision for Context Compaction in Agentic RL with Suffix-Compatibility Estimation
+Environment (Step 1)
+Task: Your task is to find a(n) living thing. First, focus on the thing. Then, move it to the green box in the
+kitchen.
+This room is called the living room. In it, you see: ... You also see: A door to the hallway (that is closed).
+[Other room details omitted.]
+Agent (Step 1)
+<action>open("door to hallway")</action>
+[Steps 2–5: navigation to the kitchen omitted.]
+Environment (Step 6)
+This room is called the kitchen. In it, you see: ... a green box (containing nothing) ... [Other objects
+omitted.]
+[Steps 7–21: search, greenhouse entry, and plant inspection omitted.]
+Environment (Step 22)
+a pea plant in the reproducing stage with a tall height. On the pea plant you see: a purple flower.
+Agent (Step 22)
+<action>focus("living thing in flower pot 2")</action>
+Environment (Step 23)
+You focus on the pea plant.
+Agent (Step 23)
+<action>pickup("living thing in flower pot 2")</action>
+Environment (Step 24)
+You move the pea plant to the inventory.
+Compaction (Step 24)
+Your context is about to exceed its limit, so the interaction history above will now be removed. Write a
+summary to replace it. From the next step on, you will only see the task description, this summary, and the
+latest observation.
+Agent (Step 24)
+<summary>
+1. Objective: The task is to find a living thing and move it to the green box in the kitchen. The goal is to
+locate a living organism, such as a plant or animal, and then transport it to the designated location.
+2. History: I have explored multiple rooms including the living room, hallway, kitchen, and greenhouse. I
+found a pea plant in the greenhouse, focused on it, and picked it up. Now I need to move it to the green box
+in the kitchen.
+3. Pitfalls: I must ensure that the pea plant is indeed a living thing and that I have the correct path to the
+green box. I should also avoid missing any steps in the movement process.
+4. Progress: I have identified and focused on a living thing (the pea plant), and I have picked it up. The next
+step is to move it to the green box in the kitchen.
+5. Plan: I need to go back to the kitchen, find the green box, and use the move() function to place the pea
+plant into it.
+</summary>
+Figure 13 | Case study from a SuffiCE evaluation trajectory, illustrating selected steps before com-
+paction, the compaction prompt, and the summary. Environment observations and the compaction
+prompt are aligned on the left, while agent actions and the summary are aligned on the right.
+30

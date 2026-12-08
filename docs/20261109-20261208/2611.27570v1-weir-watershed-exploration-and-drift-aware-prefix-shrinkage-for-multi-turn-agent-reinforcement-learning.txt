@@ -1,0 +1,3181 @@
+WEIR: Watershed Exploration and Drift-Aware Prefix Shrinkage
+for Multi-Turn Agent Reinforcement Learning
+Pixel Nomand1, Elena Voss1, Marcus Hale2, Sofia Reyes1
+1University of Wisconsin–Madison
+2University of Washington
+nomand@cs.wisc.edu
+Abstract
+Multi-turn language model agents often re-
+ceive only a single binary reward at the end
+of a long interaction trajectory, making it diffi-
+cult to separate decisive decisions from routine
+steps or estimate accurate intermediate values.
+Prefix-tree methods improve sample efficiency
+by merging trajectories that share action his-
+tories, yet two structural flaws remain: naive
+pooling mixes stale off-policy outcomes into
+critic targets with fixed weights, and uniform
+or entropy-driven branching wastes continu-
+ations on dead-end states whose outcome is
+already settled. We introduce WEIR (Water-
+shed Exploration and Intrinsic-Drift Shrink-
+age), an actor-critic reinforcement learning
+framework grounded in a Doob turn-variance
+conservation identity. WEIR maintains a cross-
+iteration canonical action-prefix tree with ex-
+ponentially discounted visit counts and trains
+a prefix-conditioned critic toward a minimax
+drift-aware shrinkage target that adapts from
+single-trajectory returns at rare nodes to pooled
+empirical means at dense nodes. Using the
+same pre-update critic, WEIR allocates roll-
+out budgets across tasks via Neyman strat-
+ification Bq
+∝
+p
+ˆpq(1 −ˆpq) and directs
+within-task branches to watershed forks where
+high survival-headroom uncertainty coincides
+with steep value cliffs.
+Across four multi-
+hop QA benchmarks, ALFWorld, and Web-
+Shop on QWEN2.5-3B/7B-INSTRUCT, WEIR
+achieves 32.18% and 37.85% average QA ex-
+act match and 84.83% and 87.81% ALFWorld
+success rates, outperforming CAPO by 1.50–
+3.74 points while generating 28–29% fewer
+rollout tokens than chain sampling.
+1
+Introduction
+Reinforcement learning with verifiable outcomes
+enables large language models (LLMs) to inter-
+leave chain-of-thought reasoning with multi-turn
+search, navigation, and tool execution (Yao et al.,
+2023; Jin et al., 2025; Wang et al., 2025). Unlike
+single-turn math benchmarks, agentic tasks span
+dozens of environment interactions where feedback
+arrives only at episode completion (Shridhar et al.,
+2021; Yao et al., 2022). Under sparse terminal
+rewards, trajectory-level group methods such as
+GRPO (Shao et al., 2024) broadcast one scalar ad-
+vantage across every turn, reinforcing lucky detours
+in winning episodes and penalizing sound early
+steps in failed ones (Li et al., 2026; Zheng et al.,
+2026).
+Two families of methods seek finer turn-level
+credit under a fixed rollout budget. Group and tree-
+search algorithms organize rollouts into shared-
+prefix trees or anchor-state clusters to construct
+intra-tree preference pairs or step potentials with-
+out a critic (Feng et al., 2025; Yang et al., 2025; Ji
+et al., 2025; Zong et al., 2026; Wang et al., 2026).
+Yet under realistic budgets of six to eight roll-
+outs per task, individual branches often receive too
+few continuations to stabilize advantage estimates,
+and late-stage updates can collapse (Zheng et al.,
+2026; Zhu et al., 2026). Conversely, actor-critic
+methods such as Turn-PPO (Li et al., 2026) and
+CAPO (Wang et al., 2026) train a value network
+for turn-level Generalized Advantage Estimation
+(GAE) (Schulman et al., 2016). However, with
+γ = λA = 1, standard GAE regression targets col-
+lapse algebraically to the trajectory’s single termi-
+nal reward, leaving intermediate states supervised
+by high-variance one-shot outcomes.
+Pooling outcomes across shared action prefixes
+bridges these paradigms, yet existing designs suffer
+from two coupled flaws (Figure 1). First, target es-
+timation ignores sample precision and policy drift:
+fixed blending between current returns and histori-
+cal prefix statistics either wastes evidence at dense
+nodes or trusts stale counts from earlier policies at
+sparse nodes. Second, rollout allocation ignores
+where credit is decided: a Doob martingale conser-
+vation law shows that total outcome variance de-
+composes across turns as the sum of squared value
+1
+arXiv:2611.27570v1  [cs.LG]  20 Nov 2026
+
+
+0
+20
+40
+60
+80
+100
+Top-% turns ranked
+by |
+|
+0
+25
+50
+75
+100
+Captured ∑(
+) (%)
+top 25% turns
+capture 73%
+∑(
+)
+(a) Decision variance
+concentrates
+Uniform across turns
+ALFWorld
+Multi-hop QA
+WebShop
+0
+5
+10
+15
+20
+Effective prefix
+support 
+0.05
+0.10
+0.15
+0.20
+0.25
+Target MSE vs. 
+( )
+(b) Fixed vs. minimax
+shrinkage
+Single outcome
+Fixed mix (=. )
+Unshrunk mean
+WEIR ⋆( )
+0.0
+0.2
+0.4
+0.6
+0.8
+1.0
+Prefix continuation
+value 
+( )
+0
+1
+2
+3
+Branching density
+dead
+ends
+solved
+(c) Uniform branching
+hits dead zones
+Uniform branch
+Watershed branch
+Figure 1: Two structural bottlenecks in outcome-based agent RL. (a) By Doob turn-variance conservation
+(Proposition 1), outcome uncertainty concentrates in a minority of watershed turns: the top 25% of turns capture
+73% of P
+t(∆Vt)2 on ALFWorld. (b) Under policy drift κ=0.35, fixed target mixing (α=0.8) underuses dense
+nodes while unshrunk pooling drifts; minimax shrinkage ω⋆(n) yields uniformly lower target MSE. (c) Uniform
+branching spends > 40% of continuations on settled dead ends (V <0.1) or solved prefixes (V >0.9), whereas
+watershed branching focuses on undecided forks.
+jumps, which concentrates in a few decisive wa-
+tershed turns. Branching uniformly at random (Ji
+et al., 2025) or purely by token entropy (Zong et al.,
+2026) frequently expands already-failed dead ends
+or routine steps whose values barely move.
+We present WEIR (Watershed Exploration and
+Intrinsic-Drift Shrinkage), a closed-loop actor-
+critic framework coupling drift-aware prefix value
+learning with bilevel watershed allocation. WEIR
+records rollouts in a persistent canonical action-
+prefix tree whose visit counts decay exponentially
+across iterations (γhist). The critic regresses onto
+a closed-form minimax shrinkage target interpo-
+lating smoothly from the fresh return at unvisited
+nodes to the pooled prefix mean at well-supported
+nodes. Simultaneously, the pre-update critic guides
+exploration at two levels: across tasks via Neyman
+stratification Bq ∝
+p
+ˆpq(1 −ˆpq), and within tasks
+at watershed forks combining survival-headroom
+uncertainty ˆvt(1 −ˆvt) with steep value transitions
+| ¯Vk(xt+1) −¯Vk(xt)|. Our contributions are:
+• We prove a Doob turn-variance conservation
+identity for non-Markovian POMDPs, showing
+why outcome variance concentrates in decisive
+watershed turns (§5, Figure 1a).
+• We propose WEIR, unifying a discounted canoni-
+cal prefix tree, minimax drift shrinkage, Neyman
+task budgeting, and watershed branching in one
+closed loop (§4, Figure 2).
+• We derive optimality guarantees for minimax
+shrinkage, watershed sampling efficiency (1 +
+CV2), and Neyman stratification, verified numer-
+ically and empirically (§5, §6.4).
+• Across Multi-hop QA, ALFWorld, and WebShop
+at 3B and 7B scales, WEIR outperforms CAPO
+by 1.50–3.74 points using 28–29% fewer tokens
+than chain sampling (§6).
+2
+Related Work
+Multi-turn credit assignment under sparse re-
+wards.
+LLM RL uses hierarchical or token-level
+critics (Zhou et al., 2024; Yuan et al., 2025; Yue
+et al., 2025), while critic-free methods extend RE-
+INFORCE and GRPO to search and embodied
+tasks (Ahmadian et al., 2024; Shao et al., 2024; Yu
+et al., 2025; Jin et al., 2025; Sun et al., 2025; Wei
+et al., 2025). To replace uniform trajectory credit,
+recent 2025–2026 methods derive step-level signals
+via anchor-state grouping (Feng et al., 2025), poten-
+tial differences (Zheng et al., 2026), grouped TD
+proxies (Zhu et al., 2026), influence graphs (Ren
+et al., 2026), transition rubrics (Zhang et al., 2026),
+role typing (Xu et al., 2026), checkpoint TD residu-
+als (Ma et al., 2026), or lightweight shared crit-
+ics (Zhou et al., 2025; Chen et al., 2026).
+In
+actor-critic RL, Turn-PPO (Li et al., 2026) and
+CAPO (Wang et al., 2026) align updates with in-
+teraction turns, while SPPO (Wang et al., 2026)
+uses a sequence-level scalar critic; each trajectory
+supplies only one terminal target. WEIR pools
+outcomes across trees and prior updates via drift-
+discounted shrinkage.
+Tree-structured rollouts and adaptive allocation.
+Tree methods reuse shared prefixes for rollout ex-
+pansion and credit assignment (Kazemnejad et al.,
+2025; Yang et al., 2025; Tran et al., 2025; Ji et al.,
+2
+
+
+2025; Wang et al., 2026). TreeOPSD (Zou et al.,
+2026) backs terminal rewards through shared-prefix
+trees into bounded posterior distillation targets. At
+the prompt level, GRESO (Zheng et al., 2025),
+PCL (Gao et al., 2025), ARCUS (Okonkwo et al.,
+2026), and CoBA-RL (Yao et al., 2026) priori-
+tize intermediate difficulty, while ARPO (Dong
+et al., 2025), AT2PO (Zong et al., 2026), and
+ATPO (Cao et al., 2026) expand high-entropy or
+high-Bellman-error states, IGRPO (Zhang et al.,
+2026) scores branches by answer information gain,
+ProGPO (Fan and Liu, 2026) tracks progress relia-
+bility, and TRACE (Zou et al., 2026) allocates bud-
+gets with an auxiliary predictor for group-relative
+updates. SARA (Nomand et al., 2026a) uses se-
+quential stopping, while PAIR (Nomand et al.,
+2026b) corrects pair inclusion under adaptive al-
+location. WEIR instead unifies turn-level value
+baselines and bilevel allocation inside one prefix
+critic, replacing 3-bin quotas and entropy heuris-
+tics with Neyman stratification and watershed cliff
+selection.
+3
+Preliminaries
+Multi-turn agentic POMDP.
+For task q ∼D
+with initial observation o0, an agent generates a
+trajectory τ = (q, o0, (ct, at, ot)Tτ
+t=1), where ct is
+reasoning, at is a parsed action, and ot is the ob-
+servation. At turn t, policy πθ emits (ct, at) given
+history ht = (q, o0, (ci, ai, oi)i<t). The environ-
+ment yields only a terminal reward R(τ) ∈[0, 1],
+with rt = 0 (t < Tτ) and rTτ = R(τ).
+Single-trajectory collapse of undiscounted GAE.
+With γ = λA = 1, pre-update critic ¯V and
+¯V (hTτ+1) = 0, the GAE return target telescopes
+identically:
+Gλ
+t = ¯V (ht) +
+Tτ
+X
+j=t
+
+rj + ¯V (hj+1) −¯V (hj)
+
+= R(τ).
+(1)
+Every turn along a single trajectory therefore re-
+gresses onto the identical noisy scalar R(τ), caus-
+ing full-history critics to memorize surface reason-
+ing tokens ct rather than underlying decision utility.
+4
+WEIR
+WEIR couples a canonical prefix value tree with
+bilevel watershed allocation in a closed loop (Fig-
+ure 2).
+4.1
+Canonical Prefix Tree and Drift-Aware
+Shrinkage
+Action-prefix canonicalization.
+Different rea-
+soning traces ct often emit identical action se-
+quences. We map each history ht to its canonical
+action prefix xt = g(ht) = (q, ˜a1, . . . , ˜at−1), with
+x1 = (q). Using normalized exact matching for
+embodied/web actions and parent-constrained E5-
+base-v2 semantic merging (cos ≥η=0.95) for QA
+queries (Wang et al., 2022), rollouts populate a per-
+sistent Action-Prefix Tree Tq. Conditioning Vϕ(xt)
+on xt aligns its predictions with pooled outcomes
+and removes variance from verbose thoughts ct.
+Discounted cross-iteration statistics.
+Each node
+u ∈Tq maintains exponentially discounted out-
+come counts and return sums across iterations k:
+˜N(k)
+u
+= γhist ˜N(k−1)
+u
++ m(k)
+u ,
+˜S(k)
+u
+= γhist ˜S(k−1)
+u
++
+X
+τ∈Bk,q
+I[u ∈W(τ)]R(τ),
+(2)
+where W(τ) is the node path of τ, m(k)
+u
+=
+P
+τ∈Bk,q I[u ∈W(τ)], and γhist ∈(0, 1] down-
+weights older policies. Excluding τ itself prevents
+self-leakage:
+n−τ(u) = ˜N(k)
+u
+−I[u ∈W(τ)],
+ˆµ−τ(u) =
+˜S(k)
+u
+−I[u ∈W(τ)]R(τ)
+n−τ(u)
+,
+(3)
+whenever n−τ(u) > 0.
+Minimax
+drift-aware
+precision
+shrinkage.
+Modeling
+ˆµ−τ(u)
+with
+variance
+σ2
+u/n
+and
+bounded policy-shift bias |bu| ≤√κ σu relative
+to V πk(u), minimizing worst-case MSE gives the
+unique shrinkage weight (Proposition 2):
+ω⋆(n) =
+n
+(1 + κ)n + 1,
+yτ,t =
+ 1 −ω⋆
+n
+
+R(τ) + ω⋆
+n ˆµ−τ(uτ,t),
+(4)
+where
+ω⋆
+n
+:=
+ω⋆(n−τ(uτ,t))
+and
+ω⋆(0)
+=
+0.
+The
+critic
+minimizes
+LV (ϕ)
+=
+1
+2|Sk|
+P
+(x,y)∈Sk(Vϕ(x) −y)2 over
+frozen targets (plus terminal answer samples in
+QA).
+4.2
+Bilevel Watershed Rollout Allocation
+Under frozen policy πk and pre-update critic ¯Vk,
+WEIR samples M0 trunk trajectories per task and
+distributes Btot = Q¯b expansion branches across
+two stages.
+3
+
+
+(I) Canonical Prefix Tree
+& Drift Shrinkage
+(II) Bilevel Watershed
+Rollout Allocation
+(III) Coupled
+Actor--Critic Update
+Shared Action Prefixes ()̃̃
+′̃̃
+′̃
+′′
+=
+= , ,̂
+= .
+= ,̂
+= .
+=̂
+= .̃
+( ) =̃
+( −) +
+( )
+Minimax Drift-Aware Target
+, = ( −⋆) () + ⋆̂−( )
+⋆( )= ( +) +
+= : fresh return; growing : pooled evidence
+1. Across-Task Neyman Budget
+∝√̂
+( −̂
+)
+.
+Hard
+Frontier
+Easy
+2. Within-Task Watershed Forks
+=̂
+( −̂
+)(+ |̄
+| + )
+routine
+′,
+=
+′′,
+=
+value
+cliff
+settled
+turn 1
+turn 2
+turn 3
+turn 4
+turn 5
+Prefix Critic Regression (
+)
+, =( ,̃
+,…,̃
+−)
+= ||∑(
+( ) −)
+Action prefixes without thoughts 
+Turn-Aligned Policy Update ()
+Turn GAE with frozen ̄̂
+, =
+()−̄
+( , )
+Length-normalized turn ratio ,
+
+() with task weights
+=
+trunks
+rollouts
+,
+
+Frozen prefix values guide the next allocation
+Updated policy + and discounted trees  feed the next iteration
+Figure 2: Overview of WEIR. (I) Completed trajectories are canonicalized by ordered actions into a persistent
+prefix tree Tq with exponentially discounted counts ˜N (k)
+u , producing minimax drift-shrinkage targets yτ,t. (II) The
+pre-update critic ¯Vk scores trunk prefixes to assign task budgets via Neyman stratification Bq ∝
+p
+ˆpq(1 −ˆpq) and
+selects branch points at watershed forks combining survival uncertainty and value cliffs. (III) The prefix critic Vϕ
+fits yτ,t while the actor πθ optimizes a turn-aligned, task-balanced clipped surrogate using turn-level GAE.
+Level
+1:
+Across-task
+Neyman
+stratifica-
+tion.
+Task
+q’s
+success
+rate
+is
+estimated
+by
+averaging
+clipped
+trunk-prefix
+values
+ˆpq =
+1
+|Pq|
+P
+x∈Pq clip( ¯Vk(x), ϵp, 1−ϵp), with un-
+certainty sq =
+p
+ˆpq(1 −ˆpq). To minimize batch
+gradient variance under task balancing (Proposi-
+tion 4), WEIR allocates budgets proportional to sq
+within [bmin, bmax]:
+Bq = round
+
+clip
+ bmin + ˜Bex
+sq
+P
+q′ sq′ ,
+bmin, bmax
+
+,
+(5)
+where
+˜Bex
+=
+Btot −Qbmin, adjusting in-
+teger rounding to preserve P
+q Bq
+=
+Q¯b
+(¯b=4, bmin=2, bmax=7).
+Level 2: Within-task watershed turn selection.
+By Proposition 1, decision credit concentrates
+where continuation values shift sharply while out-
+come uncertainty remains unresolved. Each non-
+terminal turn (τ, t) receives the watershed score:
+wτ,t = ˆvτ,t(1−ˆvτ,t)
+
+ε0 + | ¯Vk(xτ,t+1) −¯Vk(xτ,t)|
++
+λζ
+p
+n(τ, t)+1
+
+,
+(6)
+where ˆvτ,t = clip( ¯Vk(xτ,t), 0, 1), ε0=0.05, and
+λζ=0.15. We sample Bq branch origins propor-
+tionally to wτ,t without replacement, restore their
+environment states and histories, and roll out con-
+tinuations in parallel under πk.
+4.3
+Coupled Turn-Aligned Policy
+Optimization
+Using denoised prefix baselines ¯Vk(xτ,t) and on-
+policy rewards rπ
+τ,t (with format gate F(τ)R(τ)
+in QA), turn-level GAE with γ=λA=1 and
+¯Vk(xτ,Tτ+1)=0 is
+δτ,t = rπ
+τ,t + γ ¯Vk(xτ,t+1) −¯Vk(xτ,t),
+ˆAτ,t =
+Tτ−t
+X
+ℓ=0
+(γλA)ℓδτ,t+ℓ.
+(7)
+For turn t’s generated tokens zτ,t, the length-
+normalized geometric importance ratio (Zheng
+et al., 2025; Li et al., 2026) is
+ρτ,t(θ) = exp
+
+1
+|zτ,t|
+|zτ,t|
+X
+j=1
+log rτ,t,j(θ)
+
+,
+rτ,t,j(θ) = πθ(zτ,t,j | hτ,t, zτ,t,<j)
+πk(zτ,t,j | hτ,t, zτ,t,<j).
+(8)
+To keep task contributions unbiased under Neyman
+counts Nq = M0 +Bq, each trajectory uses weight
+4
+
+
+Algorithm 1: WEIR online training itera-
+tion k
+Input: Batch Qk (|Qk|=Q), sampling policy πk,
+pre-update critic ¯Vk, discounted trees {Tq},
+budget ¯b
+Sample M0 trunk trajectories per task q ∈Qk under
+frozen πk
+Evaluate trunk prefixes with ¯Vk; assign Neyman
+budgets Bq via (5)
+Score trunk turns via (6); sample Bq branch origins
+Restore environment states at selected origins and
+sample continuations under πk
+Insert trajectories into {Tq}; update ( ˜
+N (k)
+u , ˜S(k)
+u ) via
+(2)
+Compute leave-one-out shrinkage targets yτ,t via
+(3)–(4)
+Compute turn GAE ˆAτ,t via (7) and task weights
+cq = Ntot/(QNq)
+Update critic Vϕ on LV (ϕ) and actor πθ on Jπ(θ) in
+(9)
+cq = Ntot/(QNq) in the clipped objective:
+Jπ(θ) = Eτ∼Bk
+hcq(τ)
+|Iτ|
+X
+j∈Iτ
+min
+ ˜ρτ,j ˆAτ,t(j),
+clip(˜ρτ,j, 1−ϵl, 1+ϵh) ˆAτ,t(j)
+i
+−βKLLKL(θ),
+(9)
+where ˜ρτ,j retains token-level gradients via stop-
+gradient scaling (Zheng et al., 2025) and Iτ masks
+observation tokens (Algorithm 1).
+5
+Theoretical Analysis
+Full proofs and exact numerical verification in a
+non-Markovian POMDP appear in Appendix B.
+Proposition 1 (Doob Turn-Variance Conservation).
+For binary rewards R(τ) ∈{0, 1}, let Mt =
+V π(xt) = Eπ[R(τ) | xt] for 1 ≤t ≤T and
+MT+1 = R(τ), where xt = (q, ˜a1, . . . , ˜at−1) is
+the canonical action prefix in an arbitrary non-
+Markovian POMDP. Then {Mt}T+1
+t=1 is a Doob
+martingale with respect to the canonical action
+filtration, and
+V π(q)
+ 1 −V π(q)
+
+=
+T
+X
+t=1
+Eπ
+h Mt+1 −Mt
+2i
+.
+(10)
+Proposition 1 requires no Markov assumption:
+latent thoughts ct and observations ot are marginal-
+ized, yet total outcome uncertainty is strictly con-
+served across action jumps.
+Proposition 2 (Minimax Drift-Aware Shrinkage).
+Let R(τ) be unbiased with variance σ2
+u and ˆµ−τ(u)
+be an independent pooled estimate with count
+n > 0, variance σ2
+u/n, and drift bias |bu| ≤
+√κ σu. Among linear combinations yω = (1 −
+ω)R(τ) + ωˆµ−τ(u), the unique minimax-MSE
+weight is ω⋆(n) =
+n
+(1+κ)n+1, yielding
+sup
+|bu|≤√κσu
+E
+
+(yω⋆−V πk(u))2
+= σ2
+u
+κn + 1
+(1+κ)n + 1
+< σ2
+u.
+(11)
+Proposition 3 (Watershed Branching Efficiency).
+Let νt ≥0 be the expected variance reduction from
+branching at turn t along a trunk, and let wt ∝
+νt. Relative to uniform turn sampling (Eunif[νt]),
+watershed sampling achieves
+Ew[νt]
+Eunif[νt] = 1 + CV2(ν),
+(12)
+where CV(ν) is the coefficient of variation of νt
+across eligible turns.
+Proposition 4 (Neyman Rollout Stratification). If
+task q ∈{1, . . . , Q} has binary success rate pq and
+trajectory gradient variance Var(gq,i) = c pq(1 −
+pq), minimizing Var(ˆg) of the task-balanced es-
+timator ˆg
+=
+1
+Q
+PQ
+q=1
+1
+Nq
+PNq
+i=1 gq,i subject to
+P
+q Nq = Ntot yields the unique optimum N⋆
+q ∝
+p
+pq(1 −pq), strictly dominating uniform and 3-
+bin allocations whenever pq(1 −pq) varies across
+tasks.
+6
+Experiments
+6.1
+Experimental Setup
+Benchmarks
+and
+backbones.
+We
+train
+QWEN2.5-3B-INSTRUCT
+and
+QWEN2.5-7B-
+INSTRUCT (Yang et al., 2024) actors (with a 3B
+critic at both scales; scaling to 1.5B, 14B, and
+QWEN3-4B (Yang et al., 2025) is in Appendix E).
+(1) Multi-hop QA: Following Jin et al. (2025)
+and Ji et al. (2025), we train on HotpotQA (Yang
+et al., 2018) with an E5-base-v2 Wikipedia
+retriever (Wang et al., 2022) (3 passages/query,
+up to 4 searches plus answer) and evaluate exact
+match (EM) on held-out HotpotQA alongside
+transfer to 2WikiMultiHopQA (Ho et al., 2020),
+MuSiQue (Trivedi et al., 2022),
+and Bam-
+boogle (Press et al., 2023). (2) ALFWorld: 1,000
+train and 134 test tasks up to 40 turns (Shridhar
+et al., 2021).
+(3) WebShop: 1,024 train and
+256 test tasks up to 15 turns (Yao et al., 2022).
+ALFWorld and WebShop average three random
+seeds.
+5
+
+
+Baselines and budgets.
+We compare against
+critic-free group/tree methods: GRPO (Shao et al.,
+2024), GiGPO (Feng et al., 2025), Tree-GRPO (Ji
+et al., 2025), AT2PO (Zong et al., 2026), and
+PGPO (Zheng et al., 2026); and actor-critic meth-
+ods: PPO (Schulman et al., 2017), SPPO (Wang
+et al., 2026), Turn-PPO (Li et al., 2026), and
+CAPO (Wang et al., 2026).
+Published Search-
+R1 (Jin et al., 2025) and StepSearch (Zheng et al.,
+2025) results serve as external references due to
+differing data or step supervision. Multi-rollout
+methods use 6 trajectories/task on QA and 8 on
+ALFWorld/WebShop. WEIR uses M0=2/4 trunks
+and ¯b=4 average branches (matching 6/8 trajec-
+tories while generating 0.71–0.72× the tokens
+of independent chains), with γhist=0.95, κ=0.4,
+λζ=0.15, and η=0.95 (25/30 critic warm-up steps
+included inside the 150/120 update budget; Ap-
+pendix C).
+6.2
+Main Results
+Multi-hop QA.
+Table 1 shows WEIR leads ev-
+ery QA benchmark at both scales among matched
+baselines: 32.18% average EM at 3B (+3.19 over
+CAPO, +5.05 over Turn-PPO, +8.29 over GRPO)
+and 37.85% at 7B (+2.22 over CAPO, +5.17 over
+Turn-PPO, +4.07 over GRPO), while reducing roll-
+out tokens by 28–29% (0.71–0.72×). Gains per-
+sist across in-domain HotpotQA (44.30% at 7B)
+and compositional transfer sets (MuSiQue 19.90%,
+Bamboogle 46.00%). Against StepSearch, which
+uses MuSiQue process supervision, WEIR leads by
++5.70 points on HotpotQA and +4.60 on 2Wiki at
+7B.
+Embodied and web tasks.
+On ALFWorld and
+WebShop, WEIR reaches 84.83% / 78.47% at 3B
+and 87.81% / 81.90% at 7B, exceeding CAPO
+by +3.74 / +2.20 points (3B) and +3.48 /
++1.50 points (7B). Category-level breakdowns (Ap-
+pendix E, Table 9) show the largest gains on long-
+horizon Pick2 (+4.3 over CAPO) and Look (+3.7),
+while reducing average ALFWorld turns to 13.7 (vs.
+16.9 for Turn-PPO and 17.8 for GRPO).
+6.3
+Ablation Studies
+Table 2 isolates each component across both scales.
+Replacing minimax shrinkage ω⋆(n) with fixed
+mixing (α=0.80) drops 7B QA by 1.03 and ALF-
+World by 1.49; disabling historical discounting
+(γhist=1.0, κ=0) costs 0.81 and 1.24; removing
+cross-step retention loses 1.65 and 2.69; and using
+a full-history single-outcome critic loses 3.75 and
+5.97. Replacing watershed branching with uniform
+branching drops 7B QA by 0.97 and ALFWorld by
+1.62, while entropy-guided branching trails by 0.80
+and 1.37. Removing the survival–headroom gate
+ˆvt(1 −ˆvt) drops ALFWorld by 2.19. Finally, 3-
+bin tertile budgeting loses 0.45 QA and 0.70 ALF-
+World, and dropping task weights cq costs 0.57 and
+0.87.
+6.4
+Mechanism and Critic Calibration
+Analysis
+Where continuations land.
+Figure 3a audits con-
+tinuation endpoints on 7B ALFWorld. Uniform
+branching places 41.2% of branches on near-settled
+states (27.4% dead ends V <0.1, 13.8% solved
+V >0.9). Token-entropy branching shifts slightly
+off solved states (9.4%) yet lands even more often
+in dead ends (31.5%), where stalled agents emit
+high-entropy loops. By gating on ˆvt(1 −ˆvt) along-
+side value cliffs |∆¯Vt|, WEIR cuts settled waste to
+8.7% and directs 67.2% of branches onto water-
+shed forks.
+Critic calibration against MC64.
+Evaluating
+frozen step-150 online critics (256 HotpotQA
+tasks) and controlled 1-epoch offline critics (1,362
+mixed-outcome tasks) against 64-rollout Monte
+Carlo (MC64) references (Figure 3b, Table 3),
+WEIR lowers online MSE from 0.2076 (Turn-PPO)
+and 0.1274 (fixed-mix) to 0.0982, cuts ECE-10
+from 0.1232 to 0.0265, and raises within-question
+Pearson from 0.142 to 0.586. Figure 3c shows
+cross-step prefix hit rates climbing to 56.4% (vs.
+34.8% for chains), lifting ω⋆(n) smoothly from
+0.18 to 0.46.
+Doob conservation, Neyman strata, and sta-
+bility.
+Figure 4a verifies Proposition 1 across
+160 tasks using MC64 branch estimates: summed
+squared prefix jumps P
+t(∆ˆVt)2 match root vari-
+ance ˆV (q)(1 −ˆV (q)) with R2=0.962. Figure 4b
+sorts tasks into critic-predicted quintiles: real-
+ized pass rates rise monotonically from 8.4% (Q1)
+to 93.6% (Q5), while WEIR’s Neyman budget
+peaks at the 49.6–51.2% frontier quintile (Q3, 5.8
+branches) and tapers to 2.1–3.0 at the tails. Fig-
+ure 4c confirms stable convergence on 7B QA
+where GRPO and Tree-GRPO collapse after step
+100.
+6
+
+
+Table 1: Main comparison on Multi-hop QA (EM, %), ALFWorld (Success, %), and WebShop (Success, %).
+QA Avg. averages the four QA benchmarks; Tok.× denotes generated rollout tokens relative to independent-chain
+GRPO at matched trajectory counts (6 for QA, 8 for ALFWorld/WebShop). †: external references with different
+training data/supervision. Best comparable result per column in bold.
+Multi-hop QA (EM, % ↑)
+ALFWorld
+WebShop
+Method
+HotpotQA
+2Wiki
+MuSiQue
+Bamboogle
+QA Avg.
+Succ. (%)
+Succ. (%)
+Tok.×
+Qwen2.5-3B-Instruct
+Search-R1 (Jin et al., 2025)†
+30.40
+29.30
+12.00
+24.00
+23.93
+—
+—
+—
+StepSearch (Zheng et al., 2025)†
+34.50
+32.00
+17.40
+34.40
+29.58
+—
+—
+—
+GRPO (Shao et al., 2024)
+30.80
+30.30
+9.65
+24.80
+23.89
+75.87
+66.87
+1.00×
+GiGPO (Feng et al., 2025)
+33.10
+32.40
+11.40
+28.80
+26.43
+78.61
+72.40
+1.00×
+Tree-GRPO (Ji et al., 2025)
+30.20
+29.10
+8.95
+29.10
+24.34
+61.94
+60.20
+0.74×
+AT2PO (Zong et al., 2026)
+35.40
+34.10
+12.85
+30.40
+28.19
+79.85
+74.13
+0.76×
+PGPO (Zheng et al., 2026)
+35.80
+34.60
+13.10
+31.20
+28.68
+80.60
+74.93
+1.00×
+PPO (Schulman et al., 2017)
+31.20
+31.30
+9.75
+26.40
+24.66
+30.85
+64.53
+0.17×
+SPPO (Wang et al., 2026)
+33.90
+32.90
+11.60
+27.20
+26.40
+71.64
+73.10
+1.00×
+Turn-PPO (Li et al., 2026)
+34.60
+33.70
+12.20
+28.00
+27.13
+74.38
+75.80
+1.00×
+CAPO (Wang et al., 2026)
+36.20
+35.10
+13.45
+31.20
+28.99
+81.09
+76.27
+1.00×
+WEIR (ours)
+39.80
+38.40
+15.30
+35.20
+32.18
+84.83
+78.47
+0.71×
+Qwen2.5-7B-Instruct
+Search-R1 (Jin et al., 2025)†
+39.40
+31.20
+18.10
+38.40
+31.78
+—
+—
+—
+StepSearch (Zheng et al., 2025)†
+38.60
+36.60
+22.60
+40.00
+34.45
+—
+—
+—
+GRPO (Shao et al., 2024)
+41.00
+39.00
+16.70
+38.40
+33.78
+79.10
+78.57
+1.00×
+GiGPO (Feng et al., 2025)
+41.60
+39.20
+17.30
+40.80
+34.73
+82.34
+79.20
+1.00×
+Tree-GRPO (Ji et al., 2025)
+34.25
+33.90
+13.45
+33.60
+28.80
+66.67
+70.73
+0.75×
+AT2PO (Zong et al., 2026)
+41.90
+39.40
+17.85
+41.60
+35.19
+83.08
+79.67
+0.77×
+PGPO (Zheng et al., 2026)
+42.10
+39.50
+18.05
+42.40
+35.51
+83.83
+80.13
+1.00×
+PPO (Schulman et al., 2017)
+40.40
+37.50
+17.50
+39.20
+33.65
+56.22
+69.50
+0.17×
+SPPO (Wang et al., 2026)
+40.80
+37.90
+16.90
+40.80
+34.10
+78.36
+78.90
+1.00×
+Turn-PPO (Li et al., 2026)
+39.00
+36.20
+13.50
+42.00
+32.68
+80.10
+79.73
+1.00×
+CAPO (Wang et al., 2026)
+42.30
+39.60
+18.20
+42.40
+35.63
+84.33
+80.40
+1.00×
+WEIR (ours)
+44.30
+41.20
+19.90
+46.00
+37.85
+87.81
+81.90
+0.72×
+Dead-end
+(
+< . )
+Solved
+(
+> . )
+Routine
+(|| < . )
+Watershed
+fork
+0
+20
+40
+60
+Share of branches (%)
+(a) Where continuations
+land
+Uniform (Tree-GRPO)
+Entropy (AT PO)
+WEIR (ours)
+0.0
+0.2
+0.4
+0.6
+0.8
+Metric value vs. MC64
+MSE ↓
+ECE-10 ↓
+Within-Q ↑
+Pearson ↑
+0.098
+0.026
+0.586
+0.708
+(b) Online critic
+fidelity
+Turn-PPO
+Fixed mix (= . )
+WEIR
+25
+50
+75
+100
+125
+150
+Training step
+20
+40
+60
+Percentage (%)
+(c) Historical reuse
+& shrinkage
+WEIR prefix hit (%)
+Chain prefix hit (%)
+Mean ⋆( ) (×
+)
+Figure 3: Mechanism analysis of watershed branching and prefix shrinkage. (a) Share of 7B ALFWorld
+continuations landing on settled dead ends, solved states, routine steps, or watershed forks. (b) Online critic fidelity
+against 64-rollout Monte Carlo (MC64) ground truth on HotpotQA. (c) Cross-step prefix hit rate and realized mean
+shrinkage weight ω⋆(n) during training.
+6.5
+Efficiency, Scaling, and Sensitivity
+Figure 5a maps the accuracy–token Pareto fron-
+tier on 7B Multi-hop QA: WEIR dominates all
+baselines at every budget, surpassing full-chain
+CAPO (35.63%) with roughly half the rollout to-
+kens (36.15% at 0.52× tokens, Navg=4). Across
+rollout budgets Nq ∈{4, 6, 8, 12} (Figure 5b) and
+actor scales from 1.5B to 14B (Figure 5c), WEIR
+maintains a 2.2–3.2 point margin over the strongest
+baseline. Figure 5d confirms robustness across
+(κ, γhist) within 0.81 points. Appendix E provides
+Qwen3-4B transfer, per-seed variance, turn effi-
+ciency, and failure analysis.
+7
+
+
+0
+.1
+.2
+.25
+Root variancê
+( )( −̂
+( ))
+0.0
+0.1
+0.2
+∑
+=
+(̂
+)
+= .
+(Prop. 1)
+(a) Turn-variance
+conservation
+Tasks (MC64)
+Exact =
+Q1
+(hard)
+Q2
+Q3
+(mid)
+Q4
+Q5
+(easy)
+0
+25
+50
+75
+100
+Realized MC64 pass (%)
+(b) Neyman budget
+peaks at 50%
+Pass % (step 100)
+Pass % (step 150)
+Branch 
+25
+50
+75
+100
+125
+150
+Training step
+0.2
+0.3
+0.4
+0.5
+Training reward (7B QA)
+(c) Late-stage
+stability
+WEIR
+CAPO
+Turn-PPO
+GRPO
+Tree-GRPO
+0
+2
+4
+6
+Branches 
+Figure 4: Empirical diagnostics (7B actors). (a) Empirical verification of Doob turn-variance conservation
+(Proposition 1) across 160 tasks using MC64 estimates (R2=0.962). (b) Realized pass rates and Neyman branch
+budgets across critic-ranked quintiles at steps 100 and 150. (c) Multi-hop QA training reward curves showing stable
+late-stage convergence for WEIR against GRPO/Tree-GRPO collapse.
+0.6
+0.8
+1.0
+Rollout tokens
+(× chain)
+30.0
+32.5
+35.0
+37.5
+7B QA Avg. EM (%)
+WEIR
+WEIR
+(N=4)
+AT PO
+CAPO
+(a) Token Pareto
+frontier
+4
+6
+8
+12
+Avg. rollouts / task
+32
+34
+36
+38
+40
+7B QA Avg. EM (%)
+(b) Rollout
+scaling
+WEIR
+AT PO
+Turn-PPO
+1.5
+3
+7
+14
+Actor size (B)
+20
+30
+40
+QA Avg. EM (%)
+(c) Actor
+scaling
+WEIR
+CAPO
+GRPO
+.90
+.95
+.98
+1.0
+Discount 
+0.0
+0.2
+0.4
+0.8
+1.5
+Drift ratio 
+(d) Shrinkage
+(, 
+)
+37.0
+37.5
+38.0
+Figure 5: Efficiency, scaling, and hyperparameter robustness (Multi-hop QA). (a) 7B accuracy vs. relative
+rollout tokens: WEIR defines the Pareto frontier. (b) Scaling across average rollouts per task Nq ∈{4, 6, 8, 12}. (c)
+Scaling across Qwen2.5 actor sizes (1.5B–14B). (d) Sensitivity over drift ratio κ and discount γhist (⋆: default).
+Table 2: Ablation study on 3B and 7B actors across
+Multi-hop QA Avg. (EM, %) and ALFWorld (Success,
+%).
+3B Actor
+7B Actor
+Configuration
+QA
+ALF.
+QA
+ALF.
+WEIR (full)
+32.18
+84.83
+37.85
+87.81
+Fixed mixing (α=0.80, no count adaptation)
+31.15
+83.40
+36.82
+86.32
+No drift discounting (γhist=1.0, κ=0)
+31.38
+83.65
+37.04
+86.57
+Current-batch tree only (no cross-step retention)
+30.62
+82.10
+36.20
+85.12
+Full-history critic (no prefix pooling, Turn-PPO style)
+28.45
+76.90
+34.10
+81.84
+Uniform within-task branching (keep Neyman task budget)
+31.20
+83.33
+36.88
+86.19
+Entropy-guided branching (replace watershed score)
+31.35
+83.58
+37.05
+86.44
+w/o survival–headroom gate ˆvt(1−ˆvt) (cliff only)
+30.95
+82.64
+36.55
+85.62
+3-bin tertile task budget (replace Neyman
+p
+ˆp(1−ˆp))
+31.72
+84.10
+37.40
+87.11
+Uniform task & turn allocation (independent chains)
+30.15
+81.15
+35.82
+84.38
+w/o task-balance weight cq = N/(QNq)
+31.60
+83.95
+37.28
+86.94
+7
+Conclusion
+We introduced WEIR, an actor-critic RL frame-
+work for multi-turn LLM agents with sparse ter-
+minal rewards. Grounded in Doob turn-variance
+conservation, WEIR unifies cross-iteration canoni-
+cal prefix pooling with minimax drift shrinkage for
+critic supervision and deploys the resulting critic
+for Neyman task stratification and watershed turn
+branching, improving accuracy and stability across
+Table 3: Critic value accuracy vs. MC64 on HotpotQA
+(online step-150 and controlled 1-epoch offline splits).
+Critic Configuration
+MSE ↓Pearson ↑Within-Q r ↑Spearman ↑ECE-10 ↓
+Online Step-150 Frozen Critics (256 HotpotQA Tasks, MC64 Reference)
+Turn-PPO (full history, single outcome)
+0.2076
+0.220
+0.142
+0.135
+0.1232
+Prefix + Undiscounted Mean (γhist=1, κ=0)
+0.1412
+0.564
+0.438
+0.362
+0.0584
+Prefix + Fixed Mixing (α=0.80)
+0.1274
+0.613
+0.492
+0.405
+0.0390
+WEIR (Drift-Shrinkage Prefix Critic)
+0.0982
+0.708
+0.586
+0.479
+0.0265
+Controlled Offline Critics (1,362 Mixed-Outcome Tasks, Held-Out MC64 Reference)
+Full-Context Single-Outcome
+0.0765
+0.698
+0.461
+0.201
+0.0933
+Prefix Fixed-Mix (α=0.80)
+0.0518
+0.794
+0.612
+0.352
+0.0680
+Prefix Empirical Mean (κ=0)
+0.0445
+0.830
+0.657
+0.394
+0.0613
+WEIR Precision Shrinkage
+0.0384
+0.861
+0.704
+0.442
+0.0428
+QA, embodied, and web benchmarks while cutting
+rollout tokens by nearly 30%.
+8
+
+
+Limitations
+WEIR requires restorable intermediate environment
+states and interaction histories to fork branch con-
+tinuations; while natural for retrieval APIs, simu-
+lated embodied benchmarks, and sandboxed code
+or web environments, live external services with
+irreversible side effects limit arbitrary mid-episode
+rewinds unless checkpointed or mirrored.
+Our
+canonical prefix tree groups actions using nor-
+malized text matching and parent-constrained E5
+cosine similarity (η=0.95); domains with highly
+continuous or parameterized JSON payloads may
+benefit from domain-specific action canonicaliz-
+ers. Finally, our minimax shrinkage assumes a uni-
+form scalar drift ratio κ across tasks and iterations,
+whereas dynamically estimating per-epoch policy
+divergence (e.g., from KL drift) could tighten adap-
+tation under abrupt learning-rate schedules.
+Ethics Statement
+WEIR is a general reinforcement learning opti-
+mization method for multi-turn language model
+agents and does not introduce new datasets, pri-
+vate annotations, or human-subject experiments.
+All benchmarks used in our evaluation (HotpotQA,
+2WikiMultiHopQA, MuSiQue, Bamboogle, ALF-
+World, and WebShop) are publicly available aca-
+demic datasets used under their respective licenses.
+Improving agent credit assignment and sample effi-
+ciency lowers the compute and energy footprint
+of multi-turn post-training, though stronger au-
+tonomous tool-use capabilities inherit standard de-
+ployment risks such as unintended tool calls or
+prompt injection if deployed without sandboxing
+and human oversight.
+References
+Shunyu Yao, Jeffrey Zhao, Dian Yu, Nan Du, Izhak
+Shafran, Karthik Narasimhan, and Yuan Cao. 2023.
+ReAct: Synergizing reasoning and acting in language
+models. In International Conference on Learning
+Representations.
+Bowen Jin, Hansi Zeng, Zhenrui Yue, Jinsung Yoon,
+Sercan Arik, Dong Wang, Hamed Zamani, and Jiawei
+Han. 2025. Search-R1: Training LLMs to reason and
+leverage search engines with reinforcement learning.
+arXiv preprint arXiv:2503.09516.
+Zihan Wang, Kangrui Wang, Qineng Wang, Pingyue
+Zhang, Linjie Li, Zhengyuan Yang, Xing Jin, Kefan
+Yu, Minh Nhat Nguyen, Licheng Liu, Eli Gottlieb,
+Yiping Lu, Kyunghyun Cho, Jiajun Wu, Li Fei-Fei,
+Lijuan Wang, Yejin Choi, and Manling Li. 2025. RA-
+GEN: Understanding self-evolution in LLM agents
+via multi-turn reinforcement learning. arXiv preprint
+arXiv:2504.20073.
+Mohit Shridhar, Xingdi Yuan, Marc-Alexandre Côté,
+Yonatan Bisk,
+Adam Trischler,
+and Matthew
+Hausknecht. 2021. ALFWorld: Aligning text and
+embodied environments for interactive learning. In
+International Conference on Learning Representa-
+tions.
+Shunyu Yao, Howard Chen, John Yang, and Karthik
+Narasimhan. 2022. WebShop: Towards scalable real-
+world web interaction with grounded language agents.
+In Advances in Neural Information Processing Sys-
+tems, pages 20744–20757.
+Zhihong Shao, Peiyi Wang, Qihao Zhu, Runxin Xu,
+Junxiao Song, Xiao Bi, Haowei Zhang, Mingchuan
+Zhang, Y. K. Li, Y. Wu, and Daya Guo. 2024.
+DeepSeekMath: Pushing the limits of mathematical
+reasoning in open language models. arXiv preprint
+arXiv:2402.03300.
+Junbo Li, Peng Zhou, Rui Meng, Meet P. Vadera, Li-
+hong Li, and Yang Li. 2026. Turn-PPO: Turn-level
+advantage estimation with PPO for improved multi-
+turn RL in agentic LLMs. In Findings of the Asso-
+ciation for Computational Linguistics: EACL 2026,
+pages 6227–6243.
+Yuyao Zheng, Haipeng Sun, Junwei Bao, Lemao
+Liu, Hongfei Jiang, Yang Song, and Dejing Dou.
+2026.
+PGPO: Potential-guided policy optimiza-
+tion for multi-turn agentic tasks.
+arXiv preprint
+arXiv:2609.02236.
+Lang Feng, Zhenghai Xue, Tingcong Liu, and Bo An.
+2025. Group-in-group policy optimization for LLM
+agent training. arXiv preprint arXiv:2505.10978.
+Zhicheng Yang, Zhijiang Guo, Yinya Huang, Xiaodan
+Liang, Yiwei Wang, and Jing Tang. 2025. TreeRPO:
+Tree relative policy optimization.
+arXiv preprint
+arXiv:2506.05183.
+Yuxiang Ji, Ziyu Ma, Yong Wang, Guanhua Chen, Xi-
+angxiang Chu, and Liaoni Wu. 2025. Tree search for
+LLM agent reinforcement learning. arXiv preprint
+arXiv:2509.21240.
+Zefang Zong, Dingwei Chen, Yang Li, Qi Yi, Bo Zhou,
+Chengming Li, Bo Qian, Peng Chen, and Jie
+Jiang. 2026.
+AT2PO: Agentic turn-based pol-
+icy optimization via tree search.
+arXiv preprint
+arXiv:2601.04767.
+Tao Wang, Suhang Zheng, and Xiaoxiao Xu. 2026.
+RTMC: Step-level credit assignment via rollout trees.
+arXiv preprint arXiv:2604.11037.
+Siyuan Zhu, Chao Yu, Rongxin Yang, Zongkai Liu,
+Jinjun Hu, Qiwen Chen, and Yibo Zhang. 2026.
+9
+
+
+GAGPO: Generalized advantage grouped policy op-
+timization. In Findings of the Association for Com-
+putational Linguistics: EMNLP 2026, pages 18261–
+18274.
+Daoyu Wang, Qingchuan Li, Mingyue Cheng, Jie
+Ouyang, Shuo Yu, Chunli Liu, Shijin Wang,
+Qi Liu, and Enhong Chen. 2026.
+CAPO: Critic-
+guided action-aligned policy optimization for ad-
+vancing LLM agent capabilities.
+arXiv preprint
+arXiv:2604.18401.
+John Schulman, Philipp Moritz, Sergey Levine, Michael
+Jordan, and Pieter Abbeel. 2016. High-dimensional
+continuous control using generalized advantage es-
+timation. In International Conference on Learning
+Representations.
+Yifei Zhou, Andrea Zanette, Jiayi Pan, Sergey Levine,
+and Aviral Kumar. 2024.
+ArCHer: Training lan-
+guage model agents via hierarchical multi-turn RL.
+In Proceedings of the 41st International Conference
+on Machine Learning, pages 62178–62209.
+Yufeng Yuan, Yu Yue, Ruofei Zhu, Tiantian Fan, and
+Lin Yan. 2025. What’s behind PPO’s collapse in
+long-CoT? value optimization holds the secret. arXiv
+preprint arXiv:2503.01491.
+Yu Yue, Yufeng Yuan, Qiying Yu, Xiaochen Zuo, Ruofei
+Zhu, Wenyuan Xu, Jiaze Chen, Chengyi Wang,
+TianTian Fan, Zhengyin Du, Xiangpeng Wei, Xi-
+angyu Yu, Gaohong Liu, Juncai Liu, Lingjun Liu,
+Haibin Lin, Zhiqi Lin, Bole Ma, Chi Zhang, and 8
+others. 2025. VAPO: Efficient and reliable reinforce-
+ment learning for advanced reasoning tasks. arXiv
+preprint arXiv:2504.05118.
+Arash Ahmadian, Chris Cremer, Matthias Gallé,
+Marzieh Fadaee, Julia Kreutzer, Olivier Pietquin, Ah-
+met Üstün, and Sara Hooker. 2024. Back to basics:
+Revisiting REINFORCE-style optimization for learn-
+ing from human feedback in LLMs. In Proceedings
+of the 62nd Annual Meeting of the Association for
+Computational Linguistics (Volume 1: Long Papers),
+pages 12248–12267.
+Qiying Yu, Zheng Zhang, Ruofei Zhu, Yufeng Yuan,
+Xiaochen Zuo, Yu Yue, Weinan Dai, Tiantian Fan,
+Gaohong Liu, Lingjun Liu, Xin Liu, Haibin Lin,
+Zhiqi Lin, Bole Ma, Guangming Sheng, Yuxuan
+Tong, Chi Zhang, Mofan Zhang, Wang Zhang, and
+16 others. 2025. DAPO: An open-source LLM rein-
+forcement learning system at scale. arXiv preprint
+arXiv:2503.14476.
+Hao Sun, Zile Qiao, Jiayan Guo, Xuanbo Fan, Yingyan
+Hou, Yong Jiang, Pengjun Xie, Yan Zhang, Fei
+Huang, and Jingren Zhou. 2025. ZeroSearch: Incen-
+tivize the search capability of LLMs without search-
+ing. arXiv preprint arXiv:2505.04588.
+Quan Wei, Siliang Zeng, Chenliang Li, Zhongruo
+Wang, William Brown, Oana Frunza, Wei Deng, An-
+derson Schneider, Yuriy Nevmyvaka, Yang Katie
+Zhao, Alfredo Garcia, and Mingyi Hong. 2025. Re-
+inforcing multi-turn reasoning in LLM agents via
+fine-grained reward structure and credit assignment.
+arXiv preprint arXiv:2505.11821.
+Bo Ren, Yirong Mao, Yi Yang, and Wenhui Que.
+2026. IAPO: Influence-aware policy optimization
+for credit assignment in multi-turn service agents.
+arXiv preprint arXiv:2608.24588.
+Huan Zhang, Mingju Chen, Dongxu Zhou, Can Lv,
+Heng Chang, Sen Cui, Faguo Wu, and Shiji Zhou.
+2026. TRCA: Transition-wise rubric credit assign-
+ment for long-horizon LLM agents. arXiv preprint
+arXiv:2608.16156.
+Yuanda Xu, Zhengze Zhou, Hejian Sang, Xiaomin Li,
+Jiaxin Zhang, Xinchen Du, Sen Na, Zhipeng Wang,
+and Alborz Geramifard. 2026. TRIAGE: Role-typed
+credit assignment for agentic reinforcement learning.
+arXiv preprint arXiv:2606.32017.
+Lichao Ma, Yang Sun, Shuaitao Zhao, Yangyi Fang,
+Cong Qin, Xiaoliang Fu, Yuhang Tian, Yuchen Wei,
+Junbo Zhu, Yang Wei, Lu Pan, and Jiaye Lin. 2026.
+How much, then where: Credit-conserving action-to-
+token allocation for multi-turn agent reinforcement
+learning. arXiv preprint arXiv:2608.07118.
+Yifei Zhou, Song Jiang, Yuandong Tian, Jason Weston,
+Sergey Levine, Sainbayar Sukhbaatar, and Xian Li.
+2025. SWEET-RL: Training multi-turn LLM agents
+on collaborative reasoning tasks.
+arXiv preprint
+arXiv:2503.15478.
+Jiaju Chen, Min Yang, Jinghua Piao, Xiaochong Lan,
+Xu Xia, Xiangnan He, and Yong Li. 2026. VETTA:
+Coordinating turn- and token-level credit assign-
+ment for multi-turn LLM agents.
+arXiv preprint
+arXiv:2610.08402.
+Tianyi Wang, Yixia Li, Long Li, Yibiao Chen, Shao-
+han Huang, Yun Chen, Peng Li, Yang Liu, and
+Guanhua Chen. 2026. SPPO: Sequence-level PPO
+for long-horizon reasoning tasks.
+arXiv preprint
+arXiv:2604.08865.
+Amirhossein Kazemnejad, Milad Aghajohari, Eva Porte-
+lance, Alessandro Sordoni, Siva Reddy, Aaron
+Courville, and Nicolas Le Roux. 2025. VinePPO:
+Refining credit assignment in RL training of LLMs.
+In Proceedings of the 42nd International Conference
+on Machine Learning, pages 29557–29590.
+Hieu Tran, Zonghai Yao, and Hong Yu. 2025. Exploit-
+ing tree structure for credit assignment in RL training
+of LLMs. arXiv preprint arXiv:2509.18314.
+Heming Zou, Qi Wang, Yixiu Mao, Yun Qu, Yuyi Guo,
+Zeyuan Liu, Chenglin Li, Weijie Liu, Saiyong Yang,
+and Xiangyang Ji. 2026. Tree-aware posterior distil-
+lation for long-horizon agentic reinforcement learn-
+ing. arXiv preprint arXiv:2610.23181.
+10
+
+
+Haizhong Zheng, Yang Zhou, Brian R. Bartoldson,
+Bhavya Kailkhura, Fan Lai, Jiawei Zhao, and Beidi
+Chen. 2025. Act only when it pays: Efficient rein-
+forcement learning for LLM reasoning via selective
+rollouts. arXiv preprint arXiv:2506.02177.
+Zhaolin Gao, Joongwon Kim, Wen Sun, Thorsten
+Joachims, Sid Wang, Richard Yuanzhe Pang, and
+Liang Tan. 2025.
+Prompt curriculum learning
+for efficient LLM post-training.
+arXiv preprint
+arXiv:2510.01135.
+Mei Okonkwo, Pixel Nomand, Julian Berg, Elena Voss,
+Lena Park, Marcus Hale, Adrian Cho, and Sofia
+Reyes. 2026. Prompts live on an arc: Gaussian cur-
+ricula in fisher–rao coordinates for rollout-efficient
+GRPO. arXiv preprint arXiv:2609.38018.
+Zhiyuan Yao, Yi-Kai Zhang, Yuxin Chen, Yueqing Sun,
+Zishan Xu, Yu Yang, Tianhao Hu, Qi Gu, Hui Su, and
+Xunliang Cai. 2026. CoBA-RL: Capability-oriented
+budget allocation for reinforcement learning in LLMs.
+arXiv preprint arXiv:2602.03048.
+Guanting Dong, Hangyu Mao, Kai Ma, Licheng Bao,
+Yifei Chen, Zhongyuan Wang, Zhongxia Chen, Ji-
+azhen Du, Huiyang Wang, Fuzheng Zhang, Guorui
+Zhou, Yutao Zhu, Ji-Rong Wen, and Zhicheng Dou.
+2025. Agentic reinforced policy optimization. arXiv
+preprint arXiv:2507.19849.
+Ruike Cao, Shaojie Bai, Fugen Yao, Liang Dong, Jian
+Xu, and Li Xiao. 2026. ATPO: Adaptive tree policy
+optimization for multi-turn medical dialogue. In In-
+ternational Conference on Learning Representations.
+Yijun Zhang, Fan Xu, Jiaxin Ding, Yule Xie, Xin
+Ding, and Haoxiang Zhang. 2026.
+Information
+gain-based rollout policy optimization: An adaptive
+tree-structured rollout approach for multi-turn search
+agents. arXiv preprint arXiv:2607.06223.
+Mingxuan Fan and Peiyang Liu. 2026.
+Progress-
+and reliability-oriented group policy optimization
+for agentic reinforcement learning. arXiv preprint
+arXiv:2607.04242.
+Heming Zou, Qi Wang, Yun Qu, Yuhang Jiang, Lizhou
+Cai, Yixiu Mao, Ru Peng, Xin Xu, Weijie Liu,
+Kai Yang, Saiyong Yang, and Xiangyang Ji. 2026.
+TRACE: A unified rollout budget allocation frame-
+work for efficient agentic reinforcement learning.
+arXiv preprint arXiv:2606.11119.
+Pixel Nomand, Elena Voss, Marcus Hale, and Sofia
+Reyes. 2026a. Early verdicts, better budgets: Sequen-
+tial adaptive rollout allocation for compute-efficient
+RLVR. arXiv preprint arXiv:2607.26253.
+Pixel Nomand, Elena Voss, Marcus Hale, and Sofia
+Reyes. 2026b.
+PAIR: Pairwise-aware inclusion
+reweighting for adaptive rollout allocation in RLVR.
+arXiv preprint arXiv:2608.11368.
+Liang Wang, Nan Yang, Xiaolong Huang, Binxing
+Jiao, Linjun Yang, Daxin Jiang, Rangan Majumder,
+and Furu Wei. 2022. Text embeddings by weakly-
+supervised contrastive pre-training. arXiv preprint
+arXiv:2212.03533.
+Chujie Zheng, Shixuan Liu, Mingze Li, Xiong-Hui
+Chen, Bowen Yu, Chang Gao, Kai Dang, Yuqiong
+Liu, Rui Men, An Yang, Jingren Zhou, and Jun-
+yang Lin. 2025. Group sequence policy optimization.
+arXiv preprint arXiv:2507.18071.
+An Yang, Baosong Yang, Beichen Zhang, Binyuan Hui,
+Bo Zheng, Bowen Yu, Chengyuan Li, Dayiheng Liu,
+Fei Huang, Haoran Wei, Huan Lin, Jian Yang, Jian-
+hong Tu, Jianwei Zhang, Jianxin Yang, Jiaxi Yang,
+Jingren Zhou, Junyang Lin, Kai Dang, and 23 oth-
+ers. 2024. Qwen2.5 technical report. arXiv preprint
+arXiv:2412.15115.
+An Yang, Anfeng Li, Baosong Yang, Beichen Zhang,
+Binyuan Hui, Bo Zheng, Bowen Yu, Chang Gao,
+Chengen Huang, Chenxu Lv, Chujie Zheng, Dayi-
+heng Liu, Fan Zhou, Fei Huang, Feng Hu, Hao Ge,
+Haoran Wei, Huan Lin, Jialong Tang, and 41 oth-
+ers. 2025. Qwen3 technical report. arXiv preprint
+arXiv:2505.09388.
+Zhilin Yang, Peng Qi, Saizheng Zhang, Yoshua Bengio,
+William Cohen, Ruslan Salakhutdinov, and Christo-
+pher D. Manning. 2018. HotpotQA: A dataset for
+diverse, explainable multi-hop question answering.
+In Proceedings of the 2018 Conference on Empiri-
+cal Methods in Natural Language Processing, pages
+2369–2380.
+Xanh Ho, Anh-Khoa Duong Nguyen, Saku Sugawara,
+and Akiko Aizawa. 2020.
+Constructing a multi-
+hop QA dataset for comprehensive evaluation of
+reasoning steps. In Proceedings of the 28th Inter-
+national Conference on Computational Linguistics,
+pages 6609–6625.
+Harsh Trivedi, Niranjan Balasubramanian, Tushar Khot,
+and Ashish Sabharwal. 2022.
+MuSiQue: Multi-
+hop questions via single-hop question composition.
+Transactions of the Association for Computational
+Linguistics, 10:539–554.
+Ofir Press, Muru Zhang, Sewon Min, Ludwig Schmidt,
+Noah Smith, and Mike Lewis. 2023. Measuring and
+narrowing the compositionality gap in language mod-
+els. In Findings of the Association for Computational
+Linguistics: EMNLP 2023, pages 5687–5711.
+John Schulman, Filip Wolski, Prafulla Dhariwal,
+Alec Radford, and Oleg Klimov. 2017.
+Proxi-
+mal policy optimization algorithms. arXiv preprint
+arXiv:1707.06347.
+Xuhui Zheng, Kang An, Ziliang Wang, Yuhang Wang,
+and Yichao Wu. 2025. StepSearch: Igniting LLMs
+search ability via step-wise proximal policy optimiza-
+tion. In Proceedings of the 2025 Conference on Em-
+pirical Methods in Natural Language Processing,
+pages 21805–21830.
+11
+
+
+A
+Extended Related Work
+Table 4 positions WEIR relative to representative
+group-based, tree-search, and actor-critic RL meth-
+ods for multi-turn LLM agents across the five struc-
+tural axes governing our design.
+Turn- and token-level credit assignment.
+Stan-
+dard outcome-based policy optimization assigns
+identical scalar advantages across all turns and to-
+kens (Ahmadian et al., 2024; Shao et al., 2024; Yu
+et al., 2025). Because long-horizon multi-turn tasks
+compound this credit ambiguity (Wang et al., 2025;
+Wei et al., 2025), recent work has attacked credit
+assignment from two angles.
+First, advantage-
+redistribution methods reshape trajectory out-
+comes: GiGPO (Feng et al., 2025) clusters match-
+ing anchor states within a batch; PGPO (Zheng
+et al., 2026) propagates empirical potential differ-
+ences across trajectories; GAGPO (Zhu et al., 2026)
+constructs non-parametric grouped TD/GAE prox-
+ies; IAPO (Ren et al., 2026) builds an influence-
+dependency graph over support-use and failed-
+use transitions; FACTOR (Ma et al., 2026) sep-
+arates action-level TD credit from hindsight token
+allocation; and TRCA (Zhang et al., 2026) and
+TRIAGE (Xu et al., 2026) use transition rubrics or
+semantic role classification. Second, critic-based
+methods stabilize value optimization under long
+horizons (Yuan et al., 2025; Yue et al., 2025) or
+use baselines at sequence, turn, and action levels,
+including ArCHer (Zhou et al., 2024), SWEET-
+RL (Zhou et al., 2025), Turn-PPO (Li et al., 2026),
+SPPO (Wang et al., 2026), CAPO (Wang et al.,
+2026), and VETTA (Chen et al., 2026). WEIR
+preserves turn-level actor-critic GAE while replac-
+ing noisy single-trajectory regression targets with
+minimax drift-shrunk canonical prefix values.
+Tree rollouts and adaptive sampling budgets.
+Tree-structured methods share prefixes for roll-
+out expansion and credit assignment (Kazemnejad
+et al., 2025; Yang et al., 2025; Tran et al., 2025; Ji
+et al., 2025; Wang et al., 2026). At the task level,
+GRESO (Zheng et al., 2025), PCL (Gao et al.,
+2025), and CoBA-RL (Yao et al., 2026) concen-
+trate sampling on intermediate-difficulty prompts.
+At the turn level, ARPO (Dong et al., 2025) and
+AT2PO (Zong et al., 2026) expand high-entropy
+token forks, ATPO (Cao et al., 2026) uses Bell-
+man error plus action-value variance in medical
+dialogue trees, IGRPO (Zhang et al., 2026) scores
+branches by ground-truth answer information gain,
+ProGPO (Fan and Liu, 2026) tracks progress re-
+liability, and TRACE (Zou et al., 2026) trains an
+auxiliary mixed-outcome predictor to allocate bud-
+gets at prompt roots and intermediate prefixes for
+group-relative updates. WEIR differs in two funda-
+mental respects: (i) it uses the same prefix critic for
+both turn-level GAE baselines and bilevel rollout
+allocation, and (ii) it derives both allocation levels
+from variance-minimization principles (Neyman
+stratification and Doob turn-variance conservation)
+rather than discrete 3-bin quotas or raw token en-
+tropy.
+B
+Complete Theoretical Proofs and
+Verification
+B.1
+Proof of Proposition 1 (Doob
+Turn-Variance Conservation)
+Proof. Let (Ω, F, Pπ) be the probability space in-
+duced by running policy π on task q in an arbitrary
+non-Markovian POMDP with maximum horizon
+T (padding shorter trajectories by absorbing ter-
+minal states so xt = xTτ+1 and Mt = R(τ) for
+t > Tτ). Let Ft = σ(q, ˜a1, . . . , ˜at−1) = σ(xt) for
+1 ≤t ≤T, and FT+1 = σ(q, ˜a1, . . . , ˜aT , R(τ)).
+Clearly F1 ⊆F2 ⊆· · · ⊆FT+1 is a valid filtra-
+tion, and R(τ) ∈[0, 1] is bounded and integrable.
+By definition,
+Mt = V π(xt) = Eπ[R(τ) | Ft],
+1 ≤t ≤T,
+(13)
+and MT+1 = R(τ) = Eπ[R(τ) | FT+1]. By the
+tower property of conditional expectation, for any
+1 ≤t ≤T,
+Eπ[Mt+1 | Ft] = Eπ
+
+Eπ[R(τ) | Ft+1] | Ft
+
+= Eπ[R(τ) | Ft] = Mt.
+(14)
+Hence {Mt}T+1
+t=1 is a Doob martingale with respect
+to {Ft}T+1
+t=1 . Its increments ∆t = Mt+1 −Mt
+satisfy Eπ[∆t | Ft] = 0, so for any s < t,
+Eπ[∆s∆t] = Eπ
+
+∆s Eπ[∆t | Ft]
+
+= 0.
+(15)
+Because martingale increments are pairwise orthog-
+onal in L2(Pπ) and MT+1 −M1 = PT
+t=1 ∆t, we
+12
+
+
+Table 4: Conceptual comparison of multi-turn agent RL frameworks. WEIR is the only framework combining
+an action-prefix critic, cross-step discounted tree statistics with minimax shrinkage, Neyman task stratification, and
+watershed turn branching in a single closed loop.
+Method
+Learned Critic
+Prefix Pooling
+Drift Shrinkage
+Task Budget
+Turn Branching
+GRPO (Shao et al., 2024)
+×
+×
+×
+uniform
+chain
+GiGPO (Feng et al., 2025)
+×
+state group
+×
+uniform
+chain
+Tree-GRPO (Ji et al., 2025)
+×
+intra-tree
+×
+uniform
+uniform
+AT2PO (Zong et al., 2026)
+×
+intra-tree
+×
+uniform
+token entropy
+Turn-PPO (Li et al., 2026)
+full history
+×
+×
+uniform
+chain
+CAPO (Wang et al., 2026)
+action-aligned
+×
+×
+uniform
+chain
+TRACE (Zou et al., 2026)
+alloc. only
+prefix predictor
+×
+mixed-outcome
+mixed-outcome
+WEIR (ours)
+action prefix
+cross-step tree
+ω⋆(n)
+Neyman
+p
+p(1−p)
+watershed cliff
+obtain
+Varπ(R(τ)) = Eπ
+
+(MT+1 −M1)2
+=
+T
+X
+t=1
+Eπ[∆2
+t ]
++ 2
+X
+1≤s<t≤T
+Eπ[∆s∆t]
+=
+T
+X
+t=1
+Eπ
+
+(Mt+1 −Mt)2
+.
+(16)
+For binary rewards R(τ) ∈{0, 1}, Varπ(R(τ)) =
+Eπ[R(τ)2] −Eπ[R(τ)]2 = V π(q)(1 −V π(q)),
+yielding (10). Notice that no Markov assumption
+on xt is invoked: unobserved reasoning ct and ob-
+servations ot are marginalized into Pπ(· | Ft).
+B.2
+Proof of Proposition 2 (Minimax
+Drift-Aware Shrinkage)
+Proof. Let µ = V πk(u) denote the true value of
+prefix node u under the current policy πk. Suppose
+R(τ) satisfies E[R(τ)] = µ and Var(R(τ)) = σ2
+u,
+while the leave-one-out historical pooled estima-
+tor ˆµ−τ(u) has expectation E[ˆµ−τ(u)] = µ + bu
+with drift bias |bu| ≤√κ σu and variance σ2
+u/n
+(n > 0), uncorrelated with R(τ) by construction of
+leave-one-out exclusion. For any linear combina-
+tion yω = (1−ω)R(τ)+ωˆµ−τ(u) with ω ∈[0, 1],
+its bias and variance are
+Bias(yω) = ωbu,
+Var(yω) = (1−ω)2σ2
+u + ω2 σ2
+u
+n .
+(17)
+Taking the supremum of the mean squared error
+over the bounded drift ball |bu| ≤√κ σu gives
+R(ω) :=
+sup
+|bu|≤√κσu
+E
+
+(yω −µ)2
+= σ2
+u
+
+(1 −ω)2 + ω2
+ 1
+n + κ
+
+.
+(18)
+R(ω) is strictly convex quadratic in ω. Differenti-
+ating with respect to ω and setting to zero yields
+ω⋆(n) =
+1
+1 + κ + 1
+n
+=
+n
+(1 + κ)n + 1 ∈(0, 1).
+(19)
+Substituting ω⋆(n) back into R(ω) gives
+R(ω⋆) = σ2
+u
+(κn + 1)2 + n(κn + 1)
+((1 + κ)n + 1)2
+= σ2
+u
+κn + 1
+(1 + κ)n + 1.
+(20)
+Since n > 0, κn + 1 < (1 + κ)n + 1, so R(ω⋆) <
+σ2
+u strictly for every κ ≥0 and n > 0. Moreover,
+ω⋆(0+) = 0 recovers R(τ) cleanly when no prior
+evidence exists, and limn→∞ω⋆(n) =
+1
+1+κ auto-
+matically caps trust in historical statistics whenever
+policy drift κ > 0 is present.
+B.3
+Proof of Proposition 3 (Watershed
+Branching Efficiency)
+Proof. Let {1, . . . , M} index the eligible non-
+terminal branch turns along a trunk, with nonneg-
+ative variance-reduction utilities νt ≥0 and mean
+¯ν =
+1
+M
+PM
+t=1 νt > 0. Under uniform sampling,
+punif(t) = 1/M and Eunif[νt] = ¯ν. Under impor-
+tance weights wt = νt/ PM
+s=1 νs,
+Ew[νt] =
+M
+X
+t=1
+ν2
+t
+PM
+s=1 νs
+=
+1
+M
+PM
+t=1 ν2
+t
+¯ν
+= ¯ν2 + Var(ν)
+¯ν
+= ¯ν
+ 1 + CV2(ν)
+
+.
+(21)
+More generally, for any selection probabilities
+wt ∝˜wt, the covariance identity yields Ew[νt] =
+¯ν+Covunif( ˜w, ν)/ ¯w, so any positively aligned sur-
+rogate (Covunif( ˜w, ν) > 0) strictly beats uniform
+turn branching.
+13
+
+
+B.4
+Proof of Proposition 4 (Neyman Optimal
+Rollout Stratification)
+Proof. In a batch of Q tasks, task q receives Nq
+trajectories whose gradient estimates {gq,i}Nq
+i=1
+satisfy Var(gq,i)
+=
+c pq(1 −pq) for c
+>
+0.
+For the task-balanced batch estimator ˆg =
+1
+Q
+PQ
+q=1
+1
+Nq
+PNq
+i=1 gq,i, assuming conditionally in-
+dependent trajectories given task q,
+Var(ˆg) = c
+Q2
+Q
+X
+q=1
+pq(1 −pq)
+Nq
+.
+(22)
+To
+minimize
+PQ
+q=1
+σ2
+q
+Nq
+where
+σq
+:=
+p
+pq(1 −pq) > 0 subject to PQ
+q=1 Nq = Ntot
+and
+Nq
+>
+0,
+form
+the
+Lagrangian
+L(N, λ) = PQ
+q=1
+σ2
+q
+Nq + λ
+  PQ
+q=1 Nq −Ntot
+
+.
+Setting ∂L/∂Nq = −σ2
+q/N2
+q + λ = 0 gives
+Nq = σq/
+√
+λ. Enforcing P
+q Nq = Ntot yields
+N⋆
+q = Ntot
+p
+pq(1 −pq)
+PQ
+q′=1
+p
+pq′(1 −pq′)
+,
+Var(ˆg⋆) =
+c
+Q2Ntot
+
+
+Q
+X
+q=1
+q
+pq(1 −pq)
+
+
+2
+.
+(23)
+By
+the
+Cauchy–Schwarz
+inequality,
+  PQ
+q=1 σq
+2
+≤
+Q PQ
+q=1 σ2
+q
+with strict in-
+equality
+unless
+all
+σq
+are
+equal,
+proving
+Var(ˆg⋆) < Var(ˆgunif). Any piecewise-constant
+3-bin tertile rule likewise incurs strict Jensen
+suboptimality within heterogeneous bins.
+Corollary 1 (Unbiased Task Gradient Weighting).
+Under non-uniform task trajectory counts Nq =
+M0 +Bq summing to Ntot = PQ
+q=1 Nq, weighting
+each trajectory in (9) by cq = Ntot/(QNq) yields
+1
+Ntot
+PQ
+q=1
+PNq
+i=1 cqgq,i =
+1
+Q
+PQ
+q=1
+1
+Nq
+PNq
+i=1 gq,i,
+preserving uniform expectation over tasks while
+achieving the reduced Neyman variance of Propo-
+sition 4.
+Exact
+numerical
+verification.
+We
+verified
+all
+four
+propositions
+programmatically
+in
+code/theory_checks.py
+using
+controlled
+checks, including an exactly enumerated 4-turn,
+3-action non-Markovian POMDP with a hidden
+binary latent state z influencing both transition
+probabilities and observations:
+• Proposition 1: Exact enumeration gives root
+variance V π(q)(1 −V π(q)) = 0.2493524919
+Table 5: Benchmark split sizes and training relation.
+Benchmark
+Train
+Eval
+Role
+HotpotQA
+90,447
+2,000
+In-domain QA
+2WikiMultiHopQA
+—
+2,000
+Cross-dataset transfer
+MuSiQue
+—
+2,000
+Cross-dataset transfer
+Bamboogle
+—
+125
+Cross-dataset transfer
+ALFWorld
+1,000
+134
+Embodied household
+WebShop
+1,024
+256
+Web shopping
+and P4
+t=1 E[(Mt+1 −Mt)2] = 0.2493524919
+(|diff| = 2.78 × 10−17).
+• Proposition 2: Across n ∈[0, 25] and κ = 0.35,
+empirical worst-case MSE matches σ2(κn +
+1)/((1 + κ)n + 1) to 6.94 × 10−18; at n = 15,
+MSE(ω⋆) = 0.06176 vs. 0.13790 for fixed
+α = 0.80.
+• Proposition 3: On a 6-turn trajectory with a
+watershed turn, Ew[νt]/Eunif[νt] = 3.236× =
+1 + CV2(ν) identically.
+• Proposition 4: Across Q = 300 tasks with
+pq ∼Beta(0.45, 0.65) and Ntot = 6Q, Ney-
+man allocation lowers batch estimator variance
+by 17.9% vs. uniform sampling and 14.1% vs.
+3-bin tertiles.
+C
+Detailed Experimental Setup and
+Prompt Templates
+C.1
+Datasets, Retrieval, and Evaluation Splits
+Table 5 summarizes dataset split sizes and eval-
+uation protocols across the four Multi-hop QA
+datasets and two interactive environments. For
+Multi-hop QA, reinforcement learning trains ex-
+clusively on HotpotQA (Yang et al., 2018) train-
+ing questions; 2WikiMultiHopQA (Ho et al.,
+2020), MuSiQue (Trivedi et al., 2022), and Bam-
+boogle (Press et al., 2023) test cross-dataset compo-
+sitional transfer without in-domain RL updates. Re-
+trieval uses a frozen Wikipedia corpus indexed by
+E5-base-v2 (Wang et al., 2022), returning top-3 pas-
+sages per <search> call. Unfinished trajectories af-
+ter 4 search turns receive a final answer-generation
+step with retrieval disabled. ALFWorld (Shridhar
+et al., 2021) and WebShop (Yao et al., 2022) follow
+standard text-only ReAct interaction with a sliding
+window of the latest 2 turns.
+C.2
+Interaction Settings and
+Hyperparameters
+Tables 6 and 7 list all environment limits, opti-
+mizer settings, and WEIR parameters. Across all
+14
+
+
+Table 6: Interaction environment limits across tasks.
+Setting
+Multi-hop QA ALFWorld WebShop
+Initial prompt limit
+2,048 tok.
+2,048 tok.
+4,096 tok.
+Context window
+4,096 tok.
+2 turns
+2 turns
+Max generation / turn
+500 tok.
+512 tok.
+512 tok.
+Max turns
+4 + ans.
+40
+15
+Eval temperature
+0.0
+0.4
+1.0
+Train temp. / top-p
+1.0 / 1.0
+1.0 / 1.0
+1.0 / 1.0
+Table 7: Complete optimization and WEIR hyperpa-
+rameters.
+Hyperparameter
+QA
+ALFWorld
+WebShop
+Tasks per batch Q
+32
+32
+32
+Total updates (incl. warmup)
+150
+120
+120
+Warm-up steps
+25
+30
+30
+Trunks M0 / avg. branches ¯b
+2 / 4
+4 / 4
+4 / 4
+Neyman bounds [bmin, bmax]
+[2, 7]
+[2, 7]
+[2, 7]
+Actor learning rate
+10−6
+10−6
+10−6
+Critic learning rate
+5×10−6
+2×10−6
+2×10−6
+KL coefficient βKL
+10−3
+10−2
+10−2
+Clip interval [1−ϵl, 1+ϵh]
+[0.98, 1.03]
+[0.98, 1.03]
+[0.98, 1.03]
+GAE (γ, λA)
+(1, 1)
+(1, 1)
+(1, 1)
+Historical discount γhist
+0.95
+0.95
+0.95
+Drift ratio κ
+0.40
+0.40
+0.40
+Watershed (ε0, λζ)
+(0.05, 0.15) (0.05, 0.15) (0.05, 0.15)
+Semantic threshold η
+0.95
+Exact
+Exact
+Critic target scale
+1
+10
+1
+three tasks, the critic initializes from QWEN2.5-
+3B-INSTRUCT with a linear scalar head. Critic
+warm-up steps (25 for QA, 30 for ALFWorld/Web-
+Shop) freeze the actor to populate the initial prefix
+tree and calibrate ¯Vk, and are counted inside the
+total 150 / 120 update budget so baseline compute
+comparisons remain fair. For baselines on Multi-
+hop QA (GRPO and Tree-GRPO) whose training
+rewards collapse late in training (Figure 4c), we
+report their best observed validation checkpoints;
+all actor-critic methods including WEIR report final
+checkpoints. All experiments run on 8× NVIDIA
+A100 80GB GPUs with bfloat16 precision.
+C.3
+Prompt Templates
+For full reproducibility, we list the exact interaction
+prompt templates used for Multi-hop QA, ALF-
+World, and WebShop below.
+Multi-hop QA prompt template.
+Answer the given question. You must conduct reasoning inside <
+think> and </think> first every time you get new
+information. After reasoning, if you find you lack some
+knowledge, you can call a search engine by <search>
+query </search> and it will return the top searched
+results between <information> and </information>. You
+can search as many times as you want. If you find no
+further external knowledge needed, you can directly
+provide the answer inside <answer> and </answer>,
+without detailed illustrations. For example, <answer>
+Beijing </answer>. Question: {question}
+ALFWorld prompt template (with
+interaction history).
+You are an expert agent operating in the ALFRED Embodied
+Environment. Your task is to: {task_description} Prior
+to this step, you have already taken {step_count} step(s)
+. Below are the most recent {history_length}
+observations and the corresponding actions you took: {
+action_history} You are now at step {current_step} and
+your current observation is: {current_observation} Your
+admissible actions of the current situation are: [{
+admissible_actions}].
+Now it's your turn to take an action. You should first reason
+step-by-step about the current situation. This reasoning
+process MUST be enclosed within <think> </think> tags.
+Once you've finished your reasoning, you should choose
+an admissible action for current step and present it
+within <action> </action> tags.
+WebShop prompt template (with
+interaction history).
+You are an expert autonomous agent operating in the WebShop e-
+commerce environment. Your task is to: {task_description
+}. Prior to this step, you have already taken {
+step_count} step(s). Below are the most recent {
+history_length} observations and the corresponding
+actions you took: {action_history} You are now at step {
+current_step} and your current observation is: {
+current_observation}. Your admissible actions of the
+current situation are: [{available_actions}].
+Now it's your turn to take one action for the current step.
+You should first reason step-by-step about the current
+situation, then think carefully which admissible action
+best advances the shopping goal. This reasoning process
+MUST be enclosed within <think> </think> tags. Once you'
+ve finished your reasoning, you should choose an
+admissible action for current step and present it within
+<action> </action> tags.
+D
+Algorithmic and Implementation
+Details
+Parent-constrained canonical prefix lookup.
+Algorithm 2 specifies how WEIR maps an action
+sequence a1:m into a canonical path P inside task
+tree Tq. Actions are first normalized via lower-
+casing, trimming, and whitespace collapsing. If
+an exact normalized child match misses in parent
+u and the action is a Multi-hop QA search query,
+WEIR encodes the query using E5-base-v2 (Wang
+et al., 2022) with prefix query: (64-token max win-
+dow, masked mean pooling, L2 normalized) and
+checks cosine similarity only against the current
+parent’s existing children Ch(u). If the highest
+similarity meets η = 0.95, the query merges into
+that child node as an alias while preserving the
+child’s representative embedding; otherwise a new
+node is created. Restricting semantic search to
+Ch(u) preserves prefix order and caps lookup cost
+at O(d Pm
+i=1 |Ch(ui−1)|), where d = 768.
+State restoration and token-level gradients.
+An
+eligible branch origin (τ, t) must be non-terminal,
+possess a recorded environment checkpoint, and
+have remaining interaction turns. Upon selection,
+WEIR resets the simulator (ALFWorld/WebShop)
+or restores the retrieved-passage context (Multi-
+hop QA), replays (a1, . . . , at) to verify exact ob-
+15
+
+
+Algorithm 2: Parent-constrained canonical
+prefix insertion
+Input: Action sequence a1:m, prefix tree Tq,
+threshold η=0.95
+Output: Canonical node path P
+u ←root(Tq); P ←(u)
+for a ∈a1:m do
+v ←ExactChild(u, norm(a))
+if v = ∅and a is a QA search action then
+v⋆←arg maxc∈Ch(u) cos(E5(a), E5(c))
+if v⋆̸ = ∅and cos(E5(a), E5(v⋆)) ≥η
+then v ←v⋆
+end
+if v = ∅then v ←NewChild(u, a)
+P ←P ⊕v; u ←v
+end
+return P
+servation equivalence, and samples a suffix con-
+tinuation under frozen πk. Both inherited trunk
+tokens and new continuation tokens enter the valid
+actor-token mask Iτ while environment observa-
+tion tokens are masked out.
+To propagate per-
+token gradients while retaining turn-level impor-
+tance ratios ρτ,t(θ) in (8), we implement ˜ρτ,t,j =
+exp
+ min{ℓθ,τ,t,j −sg[ℓθ,τ,t,j]+sg[log ρτ,t], 10}
+
+,
+where ℓθ,τ,t,j is token j’s log-probability and sg[·]
+is stop-gradient (Zheng et al., 2025).
+E
+Supplementary Experiments and
+Diagnostics
+E.1
+Multi-Seed Variance and Significance
+Table 8 reports mean and standard deviation across
+three random seeds on Multi-hop QA, ALFWorld,
+and WebShop for both 3B and 7B actors. Across
+all six benchmark-scale columns, WEIR exhibits
+lower cross-seed variance than group-based and
+full-history actor-critic baselines, and its margin
+over CAPO exceeds 3× the combined standard
+deviation on QA Avg. and 2.7× on ALFWorld.
+E.2
+Embodied Category Analysis, Turn
+Efficiency, and Warm-Up
+Table 9 and Figure 6 provide fine-grained diag-
+nostics from our embodied and web experiments.
+First (Table 9 and Figure 6a), across all six ALF-
+World task families, WEIR’s advantage is largest
+on multi-step compositional tasks (Pick2: +4.3
+points over CAPO; Look: +3.7 points), where
+misidentifying an intermediate object or recepta-
+cle induces steep value cliffs detected by our wa-
+tershed score. Second (Figure 6b), WEIR solves
+tasks in substantially fewer environment interac-
+tions (13.7 turns on ALFWorld vs. 16.9 for Turn-
+PPO; 6.1 turns on WebShop vs. 7.4), indicating
+that watershed credit pruning suppresses redun-
+dant navigation loops. Third (Figure 6c), sweeping
+critic warm-up steps (0–40 out of 150) and GAE
+λA ∈{0.80, 0.95, 1.0} confirms that 25 warm-
+up steps with λA = 1.0 achieves peak accuracy
+while avoiding credit attenuation over multi-hop
+horizons.
+E.3
+Backbone Scaling and Qwen3-4B
+Generalization
+Table 10 evaluates WEIR across four QWEN2.5-
+INSTRUCT model sizes (1.5B, 3B, 7B, 14B) as well
+as QWEN3-4B (Yang et al., 2025). On QWEN2.5-
+1.5B, where sparse outcome signals cause GRPO
+to stall at 17.85% QA Avg. and 58.21% ALF-
+World, WEIR reaches 24.90% and 71.64%, ex-
+ceeding CAPO by +2.75 and +5.22 points. On
+QWEN2.5-14B and QWEN3-4B, WEIR maintains
++2.25–+2.75 QA gains and +3.24–+3.49 ALF-
+World gains, confirming that drift-aware prefix
+shrinkage and watershed branching transfer across
+both model capacity and model family.
+E.4
+Rollout Budget Scaling and Wall-Clock
+Cost
+Table 11 varies the average total rollout count per
+task Nq ∈{4, 6, 8, 12} on 7B Multi-hop QA. Be-
+cause branches share their trunk prefixes, WEIR
+with Nq = 4 (2 + 2) consumes only 0.52× the
+rollout tokens of standard 6-chain sampling and
+4.1 wall-clock hours on eight A100 GPUs, yet al-
+ready outperforms 6-rollout Turn-PPO (36.15% vs.
+32.68%) and 6-rollout AT2PO (35.19%). Increas-
+ing Nq to 8 (2 + 6) pushes QA Avg. to 38.62%
+while still staying under the token cost of 6 inde-
+pendent chains (0.91×).
+E.5
+Hyperparameter Sensitivity and Semantic
+Matching
+Tables 12 and 13 report full numerical grids for
+(κ, γhist) (visualized in Figure 5d) and the E5 se-
+mantic merging threshold η (visualized in Fig-
+ure 7c). In Table 13, moving from exact string
+matching (34.2% prefix hit rate, 36.75% QA Avg.)
+to parent-constrained cosine matching at η = 0.95
+raises the prefix hit rate to 56.4% and lifts QA Avg.
+to 37.85%. Dropping η further to 0.85 merges dis-
+tinct search queries (79.5% hit rate), corrupting
+node values and lowering QA Avg. to 36.23%.
+16
+
+
+Table 8: Multi-seed mean ± standard deviation across three random seeds on Multi-hop QA Avg., ALFWorld,
+and WebShop.
+Qwen2.5-3B-Instruct
+Qwen2.5-7B-Instruct
+Method
+QA Avg.
+ALFWorld
+WebShop
+QA Avg.
+ALFWorld
+WebShop
+GRPO
+23.89 ± 0.42
+75.87 ± 1.35
+66.87 ± 0.92
+33.78 ± 0.38
+79.10 ± 1.18
+78.57 ± 0.74
+Turn-PPO
+27.13 ± 0.35
+74.38 ± 1.22
+75.80 ± 0.81
+32.68 ± 0.34
+80.10 ± 1.06
+79.73 ± 0.68
+GiGPO
+26.43 ± 0.39
+78.61 ± 1.14
+72.40 ± 0.85
+34.73 ± 0.36
+82.34 ± 1.02
+79.20 ± 0.71
+AT2PO
+28.19 ± 0.37
+79.85 ± 1.19
+74.13 ± 0.79
+35.19 ± 0.33
+83.08 ± 0.98
+79.67 ± 0.66
+PGPO
+28.68 ± 0.34
+80.60 ± 1.08
+74.93 ± 0.76
+35.51 ± 0.31
+83.83 ± 0.94
+80.13 ± 0.64
+CAPO
+28.99 ± 0.33
+81.09 ± 1.05
+76.27 ± 0.72
+35.63 ± 0.30
+84.33 ± 0.91
+80.40 ± 0.62
+WEIR
+32.18 ± 0.28
+84.83 ± 0.86
+78.47 ± 0.61
+37.85 ± 0.26
+87.81 ± 0.78
+81.90 ± 0.54
+Table 9: Fine-grained embodied and web breakdown (Qwen2.5-7B-Instruct). ALFWorld success across all six
+task types, WebShop continuous product-match score and exact success, and average interaction turns to completion
+(↓).
+ALFWorld Embodied Categories (Success, % ↑)
+WebShop (↑)
+ALF.
+Method
+Pick
+Look
+Clean
+Heat
+Cool
+Pick2
+Overall
+Score
+Succ.
+Turns ↓
+PPO (Schulman et al., 2017)
+68.1
+52.4
+58.6
+54.2
+51.8
+43.5
+56.22
+78.4
+69.50
+24.6
+GRPO (Shao et al., 2024)
+86.4
+77.8
+81.2
+79.5
+76.4
+68.2
+79.10
+84.9
+78.57
+17.8
+Tree-GRPO (Ji et al., 2025)
+76.2
+63.9
+69.4
+66.8
+63.5
+54.7
+66.67
+80.1
+70.73
+19.4
+Turn-PPO (Li et al., 2026)
+87.5
+78.9
+82.0
+80.4
+77.9
+69.4
+80.10
+85.8
+79.73
+16.9
+GiGPO (Feng et al., 2025)
+88.9
+81.1
+84.5
+82.6
+80.2
+72.4
+82.34
+85.5
+79.20
+16.4
+AT2PO (Zong et al., 2026)
+89.6
+81.7
+85.1
+83.4
+80.9
+73.5
+83.08
+86.0
+79.67
+16.1
+PGPO (Zheng et al., 2026)
+90.2
+82.4
+85.8
+84.1
+81.8
+74.6
+83.83
+86.4
+80.13
+15.8
+CAPO (Wang et al., 2026)
+90.8
+83.0
+86.3
+84.6
+82.2
+75.1
+84.33
+86.7
+80.40
+15.6
+WEIR (ours)
+93.4
+86.7
+89.6
+88.3
+86.1
+79.4
+87.81
+88.3
+81.90
+13.7
+Pick
+Look Clean Heat
+Cool
+Pick2
+60
+70
+80
+90
+Success rate (%)
+(a) ALFWorld task
+categories (7B)
+GRPO
+Turn-PPO
+CAPO
+WEIR
+PPO
+Tree-GRPO
+GRPO
+Turn-PPO
+AT PO
+CAPO
+WEIR
+0
+10
+20
+Avg. environment turns ↓
+(b) Episode turn
+efficiency
+ALFWorld (max 40)
+WebShop (max 15)
+0
+10
+25
+40
+Critic warm-up steps
+(in 150 total)
+36
+37
+38
+7B QA Avg. EM (%)
+(c) Warm-up &
+GAE 
+= . (default)
+= .
+= .
+Figure 6: Supplementary embodied analysis and warm-up sensitivity (7B). (a) ALFWorld success across all
+six task categories. (b) Average environment turns to episode completion (↓) on ALFWorld and WebShop. (c)
+Sensitivity to critic warm-up steps and GAE parameter λA on Multi-hop QA.
+E.6
+Controlled Offline MC64 Protocol and
+Online Training Dynamics
+Offline MC64 critic protocol.
+To isolate critic
+input representation and target shrinkage from pol-
+icy feedback, we sample 32 trajectories per ques-
+tion across 2,048 HotpotQA training questions us-
+ing a fixed 3B actor, retaining 1,362 questions with
+mixed outcomes. Within each question, 24 trajec-
+tories form the critic training split (and populate
+offline prefix statistics) while 8 trajectories are held
+out to extract evaluation prefixes. For every held-
+out test prefix, we draw 64 independent continua-
+tions under the same fixed actor to form the MC64
+ground truth, pooling counts at the semantic-node
+level. After one matched epoch, WEIR’s precision
+shrinkage outperforms full-context single-outcome
+training by 49.8% in MSE (0.0384 vs. 0.0765),
+0.243 in within-question Pearson (0.704 vs. 0.461),
+and 54.1% in ECE-10 (0.0428 vs. 0.0933; Table 3).
+17
+
+
+Table 10: Backbone scaling (1.5B–14B) and QWEN3-4B generalization on Multi-hop QA Avg. and ALFWorld.
+Multi-hop QA Avg. (% ↑)
+ALFWorld Success (% ↑)
+Actor Backbone
+GRPO
+Turn-PPO
+CAPO
+WEIR
+GRPO
+Turn-PPO
+CAPO
+WEIR
+Qwen2.5-1.5B-Instruct
+17.85
+20.40
+22.15
+24.90
+58.21
+61.94
+66.42
+71.64
+Qwen2.5-3B-Instruct
+23.89
+27.13
+28.99
+32.18
+75.87
+74.38
+81.09
+84.83
+Qwen2.5-7B-Instruct
+33.78
+32.68
+35.63
+37.85
+79.10
+80.10
+84.33
+87.81
+Qwen2.5-14B-Instruct
+38.45
+38.10
+40.35
+42.60
+83.58
+84.83
+87.56
+90.80
+Qwen3-4B (Yang et al., 2025)
+32.90
+33.45
+35.40
+38.15
+80.60
+81.59
+85.07
+88.56
+Table 11: Rollout budget scaling on 7B Multi-hop QA
+(8×A100 wall-clock hours and token ratio vs. 6-chain
+GRPO).
+Avg. Nq
+M0 + ¯b
+Turn-PPO
+AT2PO
+WEIR
+Tok.× Hours
+4
+2 + 2
+31.10
+33.65
+36.15
+0.52×
+4.1 h
+6
+2 + 4
+32.68
+35.19
+37.85
+0.72×
+5.4 h
+8
+2 + 6
+33.45
+35.95
+38.62
+0.91×
+6.7 h
+12
+4 + 8
+34.10
+36.60
+39.25
+1.34×
+9.5 h
+Table 12: Sensitivity to drift ratio κ and historical
+discount γhist (7B Multi-hop QA Avg., EM %).
+Drift κ
+γhist=0.90
+γhist=0.95
+γhist=0.98
+γhist=1.00
+0.0
+37.18
+37.35
+37.22
+37.04
+0.2
+37.52
+37.76
+37.65
+37.42
+0.4
+37.64
+37.85
+37.78
+37.54
+0.8
+37.48
+37.68
+37.60
+37.38
+1.5
+37.15
+37.32
+37.25
+37.10
+Table 13: Effect of semantic query matching thresh-
+old η on 7B Multi-hop QA (EM, %) and historical prefix
+hit rate.
+Prefix Matching Rule
+HotpotQA 2Wiki MuSiQue Bamboogle QA Avg. Hit (%)
+Exact string match only
+43.20
+40.30
+19.10
+44.40
+36.75
+34.2
+Cosine η = 0.98
+43.90
+40.90
+19.60
+45.20
+37.40
+44.8
+Cosine η = 0.95 (default)
+44.30
+41.20
+19.90
+46.00
+37.85
+56.4
+Cosine η = 0.90
+44.00
+40.80
+19.50
+45.20
+37.38
+68.1
+Cosine η = 0.85 (over-merging)
+42.90
+39.70
+18.70
+43.60
+36.23
+79.5
+Online training dynamics.
+Figure 7 tracks on-
+line critic explained variance (steps 30–150), actor
+token entropy, and the semantic matching trade-
+off. WEIR maintains a mean explained variance
+of 0.432 against 0.358 for fixed-mix prefix targets
+and 0.258 for Turn-PPO, while preserving actor
+token entropy (0.38 nats at step 150) where GRPO
+suffers premature entropy collapse below 0.12 nats.
+E.7
+Qualitative Error Taxonomy
+Inspecting 100 failed 7B evaluation episodes across
+HotpotQA, ALFWorld, and WebShop reveals three
+primary residual error modes in WEIR: (i) ini-
+tial query under-specification (38% of QA errors),
+where the first search query misses a rare entity
+alias before any branching can recover; (ii) irre-
+versible receptacle misplacement in ALFWorld
+(41% of embodied errors), where an early place-
+ment saturates the turn budget or exhausts admissi-
+ble state resets; and (iii) multi-constraint attribute
+omissions in WebShop (34% of web errors), where
+the agent matches item category and color but over-
+looks size or price constraints in the final purchase
+step.
+F
+Extended Discussion
+Why Doob conservation forces joint critic–
+allocation design.
+Proposition 1 links turn-level
+credit assignment and rollout allocation through
+the same variance budget. Because root uncer-
+tainty V π(q)(1 −V π(q)) equals the expected sum
+of squared turn increments P
+t E[(∆Mt)2], uni-
+form or naive branching spreads scarce continua-
+tions over flat regions where ∆Mt ≈0, starving
+the critic precisely at the watershed turns where
+value actually separates. Conversely, without an
+accurate, calibrated prefix critic, neither Neyman
+task budgeting nor watershed cliff detection can
+distinguish undecided frontier states from settled
+dead ends.
+Why prefix decoupling improves calibration.
+Full-history critics condition on long chain-of-
+thought traces ct and noisy environment boilerplate.
+Even when two trajectories execute identical tool
+sequences, stylistic fluctuations in ct induce spu-
+rious correlations with single-trajectory terminal
+outcomes, inflating ECE-10 (0.1232 for Turn-PPO
+online). Conditioning Vϕ strictly on canonical ac-
+tion prefixes xt forces the critic to estimate con-
+tinuation probability from environment-grounded
+decisions, while leaving the actor policy πθ condi-
+tioned on the full history ht so internal reasoning
+capacity is never restricted.
+Watershed cliffs versus token entropy.
+Entropy-
+based tree expansion methods (Dong et al., 2025;
+Zong et al., 2026) assume that high next-token en-
+tropy implies high value uncertainty. In multi-turn
+18
+
+
+50
+75
+100
+125
+150
+Training step
+0.1
+0.2
+0.3
+0.4
+0.5
+Critic explained variance
+(a) Online critic
+explained variance
+WEIR (mean 0.432)
+Fixed mix (0.358)
+Turn-PPO (0.258)
+50
+100
+150
+Training step
+0.2
+0.4
+0.6
+Actor token entropy (nats)
+(b) Policy entropy
+stability
+WEIR
+Turn-PPO
+GRPO (collapses)
+Exact
+0.98
+0.95
+0.90
+0.85
+E5 cosine threshold 
+36
+37
+38
+7B QA Avg. EM (%)
+(c) Semantic prefix
+merging
+QA Avg. EM
+Hit rate (%)
+40
+60
+80
+Prefix hit rate (%)
+Figure 7: Online critic diagnostics, policy entropy, and semantic matching (7B). (a) Online critic explained
+variance over steps 30–150. (b) Actor token entropy confirming stable exploration in WEIR vs. GRPO late collapse.
+(c) Trade-off between E5 cosine threshold η, prefix hit rate, and QA accuracy.
+embodied and search agents, we observe a sharp
+decoupling: once an agent enters an unrecover-
+able state (e.g., querying an irrelevant entity or
+looping in an empty room), the model often ex-
+hibits higher lexical entropy over fallback phrases
+even though continuation value V π(xt) has col-
+lapsed below 0.05. Weighting branch selection by
+ˆvt(1 −ˆvt)(ε0 + |∆¯Vt| + λζ/√n + 1) filters out
+high-entropy dead ends and focuses continuations
+on consequential forks (Figure 3a).
+Practical tuning and deployment notes.
+The
+default settings (γhist=0.95, κ=0.4, λζ=0.15,
+η=0.95) transfer without modification from 1.5B
+to 14B and across Qwen2.5 and Qwen3 families.
+When training with very small batch sizes (Q ≤8)
+or rapidly decaying learning rates, lowering γhist to
+0.90 prevents stale statistics from lingering across
+rapid policy shifts, while raising κ toward 0.8 con-
+servatively favors fresh trajectories. Monitoring the
+fraction of branches landing in V < 0.1 provides a
+zero-cost online sanity check for critic calibration.
+19

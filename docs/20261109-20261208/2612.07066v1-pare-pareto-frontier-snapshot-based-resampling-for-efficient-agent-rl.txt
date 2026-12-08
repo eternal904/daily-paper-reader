@@ -1,0 +1,523 @@
+PaRe: Pareto Frontier Snapshot-Based Resampling for Efficient Agent RL
+Xi Chen
+Shuai Yang
+Renxi Liu
+Chen Tang
+Zhaomou Song
+Xian Wang
+Xing Li
+Xiaoguang Li
+Weizhe Lin*
+Yaoyuan Wang
+Huawei Technologies Co., Ltd.
+*Corresponding author: linweizhe1@huawei.com
+Abstract
+Agent reinforcement learning (RL) for long-
+horizon, multi-turn tool-using agents incurs
+substantial inference and tool-execution costs.
+However, not all intermediate steps are equally
+consequential to the quality of the final tra-
+jectory. Uniformly allocating rollout compu-
+tation across entire trajectories can therefore
+spend substantial resources on steps that pro-
+vide limited opportunities for improving agent
+capabilities.
+We present PaRe, a criterion-
+entropy-weighted snapshot resampling method
+that identifies frontier states near the model’s
+capability boundary and directs further reason-
+ing and training toward them. PaRe identi-
+fies promising resampling points using entropy-
+weighted criterion residuals and resumes explo-
+ration from the selected workspace snapshots.
+Experiments on ClawGym with the Qwen3-4B
+agent demonstrate that PaRe achieves higher
+Average@3 and Best-of-3 scores than GRPO
+after 100 training steps. Relative to GRPO,
+PaRe reduces wall-clock time by 8.3% and
+training tokens by 12.5%.
+1
+Introduction
+Long-horizon,
+tool-using agents solve tasks
+through repeated reasoning and interaction with
+external environments, including file manipulation,
+command execution, and workspace inspection.
+Frameworks such as ReAct establish this interac-
+tion paradigm, while environments such as Claw-
+Gym and WebArena support evaluation on realistic
+tool-use tasks (Yao et al., 2023; Bai et al., 2026;
+Zhou et al., 2024). As task horizons grow, rollout
+computation is increasingly spent on routine inter-
+actions and repeatedly executing prefixes that have
+already reached similar workspace states.
+Recent RL methods improve language-model rea-
+soning through outcome-based optimization and
+group-relative updates (Shao et al., 2024; Yu et al.,
+2025). Agent-specific methods further explore turn-
+level optimization and tool-integrated training for
+multi-turn interactions (Dong et al., 2026; Ding
+et al., 2026). However, trajectory-level updates as-
+sign a shared advantage to generated tokens within
+a trajectory, despite substantial differences in the in-
+formation and task progress contributed by individ-
+ual turns. Meanwhile, tree-based rollout methods
+explore structured sampling and prefix sharing to
+allocate computation across intermediate states (He
+et al., 2026; Ji et al., 2026; Zhang et al., 2026; Zou
+et al., 2026; Li et al., 2026). AgentCollab instead
+focuses on inference-time collaboration through
+self-evaluation across models with different rea-
+soning capacities (Gao et al., 2026). Unlike these
+approaches, we investigate how to allocate RL roll-
+out computation by identifying promising points
+near the model’s capability frontier and resampling
+before trajectories substantially diverge.
+We propose PaRe, a criterion-entropy-weighted
+snapshot resampling method for multi-turn agent
+RL. PaRe identifies promising intermediate states
+near the model’s capability frontier and redirects
+rollout computation toward exploring alternative
+continuations from these states. By reusing existing
+workspace states and optimizing only newly gener-
+ated suffixes, PaRe reduces redundant interactions
+while focusing training on potentially informative
+trajectory segments.
+2
+Background
+Multi-turn workspace agents.
+A workspace
+agent interacts with an environment through a se-
+quence of tool calls. Let a trajectory for task x be
+τ = (o1, a1, . . . , oT , aT ), where observations and
+actions may update a persistent workspace wt. A
+snapshot st records the workspace state after turn t.
+Restoring st reuses the effects of preceding inter-
+actions without replaying the prefix. A fresh agent
+session resumes from the restored workspace, with
+the original prefix provided as context for generat-
+ing the subsequent suffix.
+arXiv:2612.07066v1  [cs.AI]  4 Dec 2026
+
+
+Group-relative policy optimization.
+For each
+task, group-relative methods estimate advantages
+by comparing the rewards of multiple sampled
+trajectories. Group Relative Policy Optimization
+(GRPO) uses group-level reward statistics to nor-
+malize outcome rewards for policy optimization
+(Shao et al., 2024). In a simplified form,
+Ai = Ri −mean(R1, . . . , RG)
+std(R1, . . . , RG) + ϵ
+,
+(1)
+where Ri is the outcome reward of trajectory i and
+G is the group size. The resulting advantage is used
+to optimize the generated policy tokens.
+3
+PaRe
+3.1
+Overview
+PaRe operates on groups of trajectories sampled
+for the same task. During an initial full rollout, the
+agent records workspace snapshots and criterion-
+level progress scores at each turn across all trajecto-
+ries in the group. Terminal criterion scores from the
+group are used to estimate criterion entropy. PaRe
+combines criterion entropy with the discrepancies
+between intermediate criterion scores and their cor-
+responding terminal scores, and selects a single
+snapshot from the entire group for resampling.
+3.2
+Criterion-Entropy-Weighted Residual
+Suppose a task has K evaluation criteria.
+Let
+rik ∈[0, 1] be the terminal score of criterion k
+for trajectory i, and let citk ∈[0, 1] denote the
+corresponding criterion progress score recorded at
+snapshot turn t. We estimate the criterion entropy
+from the empirical distribution of terminal scores
+across trajectories in the same task group. After
+discretizing scores into B bins, let pkb be the frac-
+tion of trajectories whose score for criterion k falls
+in bin b. The normalized empirical entropy is
+Hk = −
+1
+log B
+B
+X
+b=1
+pkb log(pkb + ϵ).
+(2)
+A higher Hk indicates greater variation in the
+group’s terminal outcomes for criterion k. Cri-
+terion entropy measures differences in terminal
+outcomes across trajectories. PaRe combines crite-
+rion entropy with intermediate criterion residuals to
+identify promising resampling points where further
+exploration may be useful.
+The criterion residual at snapshot sit is
+ditk = |rik −citk|,
+Dit =
+K
+X
+k=1
+Hkditk.
+(3)
+Thus, discrepancies on criteria with more variable
+terminal outcomes contribute more to the snap-
+shot score. Let S denote the set of all snapshots
+collected across the initial trajectories in the task
+group. The maximum weighted residual across the
+group is
+Dmax = max
+sit∈S Dit.
+(4)
+Given a threshold ρ, PaRe forms the candidate set
+C = {sit ∈S | Dit ≥ρDmax}
+(5)
+and selects the latest candidate snapshot:
+s⋆= arg max
+sit∈C t,
+ρ = 0.95.
+(6)
+This selection rule favors snapshots that are late
+in the trajectory while maintaining a high entropy-
+weighted criterion residual. We refer to the selected
+state as a frontier snapshot. Its entropy-weighted
+residual identifies a promising resampling point
+near the model’s capability boundary, where subse-
+quent exploration can focus on alternative continu-
+ations.
+3.3
+Suffix Resampling and Loss Masking
+After selecting the single snapshot s⋆, PaRe re-
+stores its corresponding workspace and initializes a
+fresh agent session. The original prefix associated
+with the selected snapshot is retained as context,
+and the agent samples a new suffix
+˜τi = (ot⋆+1, at⋆+1, . . . , o ˜T , a ˜T )
+(7)
+conditioned on the prefix and the restored
+workspace. The newly sampled suffix receives a ter-
+minal task reward. Group-relative advantages are
+computed from the newly sampled suffix outcomes
+for the task group. Specifically, eight independent
+suffixes are sampled from the selected snapshot to
+form the group for advantage computation. Only
+tokens generated in the new suffix enter the policy
+objective:
+LPaRe = −Ei
+" X
+t∈˜τi
+min
+
+ωit(θ)Ai,
+¯ωit(θ)Ai
+#
+(8)
+where
+¯ωit(θ) = clip (ωit(θ), 1 −η, 1 + η) .
+(9)
+
+
+Figure 1: PaRe method overview. We record intermediate workspace snapshots during initial full rollouts, score all
+snapshots using criterion-entropy-weighted residuals, select a single frontier snapshot, restore its workspace, and
+resample a new suffix for suffix-only optimization. The reused prefix tokens are masked out from the policy loss.
+Here, ωit(θ) is the policy probability ratio, ¯ωit(θ) is
+its clipped version, and η is the clipping parameter.
+Tokens belonging to the reused prefix are masked
+out from the policy loss, as shown in Figure 1.
+4
+Experiments
+4.1
+Setup
+We evaluate PaRe on ClawGym using Qwen3-
+4B-Instruct-2507 initialized with the lightweight
+ClawGym-Light-4B SFT checkpoint.
+Training
+runs for 100 optimization steps. Each step pro-
+cesses eight task groups with eight trajectories per
+group. The paired schedule alternates a full-rollout
+step and a snapshot-resampling step on the same
+batch of eight tasks; across 50 pairs, this covers
+400 task instances and 6,400 trajectories. If a se-
+lected snapshot is unavailable or all of its recorded
+intermediate criterion progress scores are zero, the
+procedure falls back to the initial workspace. The
+GRPO baseline uses full rollouts for 2 epochs to
+achieve the same overall rollout count.
+We evaluate on 200 ClawGym-Bench tasks. Each
+checkpoint is evaluated with three independent roll-
+outs per task at temperature 0.7. A rollout exceed-
+ing 900 seconds receives reward zero; other infras-
+tructure failures are retried up to three times.
+4.2
+Effect of Lightweight SFT
+Table 1 reports the initial checkpoint results.
+Lightweight SFT improves both evaluation met-
+Checkpoint
+Average@3
+Best-of-3
+Qwen3-4B-Instruct-2507
+0.267
+0.344
+ClawGym-Light-4B
+0.285
+0.416
+Table 1: Evaluation before RL training.
+Method
+Average@3
+Best-of-3
+ClawGym-Light-4B
+0.285
+0.416
+GRPO-100
+0.302
+0.418
+PaRe-100
+0.313
+0.427
+Table 2: Main results on ClawGym-Bench tasks.
+rics over the base instruction checkpoint, providing
+the starting point for the RL experiments.
+4.3
+Main Results
+Table 2 compares PaRe with the SFT initializa-
+tion and full-rollout GRPO. After 100 optimiza-
+tion steps, PaRe obtains 0.313 Average@3 and
+0.427 Best-of-3, improving over GRPO by 0.011
+and 0.009, respectively. These results indicate that
+snapshot resampling can improve task performance
+while reducing the amount of regenerated content.
+4.4
+Rollout Cost
+We compare the cost of full-rollout and snapshot-
+resampling training steps. Compared with GRPO,
+PaRe reduces average wall-clock time by 8.3% and
+the number of submitted tokens by 12.5%. The
+reduction comes from continuing from restored
+workspace states rather than regenerating the com-
+
+
+Condition
+Reward
+Crit. Ent.
+Rollout Time (%)
+Full
+0.443
+0.226
+–
+Random
+0.498
+0.118
+-18.4
+TokEnt
+0.440
+0.160
+-16.7
+PaRe
+0.522
+0.201
+-18.8
+Table 3: Inference snapshot diagnostic on rollout tasks.
+Time reports the mean relative change in execution time
+compared with Full; PaRe Frontier also has the largest
+median reduction (20.9%).
+plete interaction prefix.
+4.5
+Snapshot-Selection Diagnostics
+We conduct two complementary comparisons to
+examine the snapshot-selection rule.
+Inference diagnostic.
+Using the SFT checkpoint
+without further training, we evaluate four condi-
+tions on rollout tasks. Full starts from an empty
+workspace. PaRe Frontier restores the entropy-
+weighted frontier snapshot from the corresponding
+full trajectory. Random uniformly samples a his-
+torical snapshot from full trajectory, while TokEnt
+selects the turn with the highest token entropy. As
+shown in Table 3, among the snapshot-selection
+methods, PaRe Frontier achieves the highest reward
+and criterion entropy, while also reducing inference
+time. Random and TokEnt reduce time but do not
+match the PaRe reward and criterion entropy in this
+diagnostic. In particular, token-level uncertainty
+does not necessarily identify workspace states with
+high unresolved task-criterion discrepancy.
+RL training comparison.
+We further compare
+previous snapshot-selection strategies for RL train-
+ing. As shown in Table 4, Random selection (Ji
+et al., 2026) obtains lower scores than the SFT
+initialization, while TokEnt (He et al., 2026) re-
+mains slightly below full-rollout GRPO. Although
+Random achieves a relatively high reward in the
+inference diagnostic, this appears to result from
+occasionally selecting a snapshot from which a
+high-reward completion is relatively easy to obtain;
+the subsequent suffixes show limited divergence
+and therefore provide a weak training signal. PaRe-
+100 achieves the best results among these methods.
+This comparison suggests that selecting arbitrary
+historical snapshots or selecting solely by token
+entropy is insufficient for preserving the training
+benefit of full rollouts in this setting.
+Method
+Average@3
+Best-of-3
+GRPO-100
+0.302
+0.418
+Random-100
+0.274
+0.403
+TokEnt-100
+0.298
+0.413
+PaRe-100
+0.313
+0.427
+Table 4: RL training comparison of snapshot-selection
+strategies.
+5
+Related Work
+RL objectives for multi-turn agents.
+DeepSeek-
+Math and DAPO establish group-relative, outcome-
+based optimization for language-model RL (Shao
+et al., 2024; Yu et al., 2025). Recent agent-oriented
+methods, including ARPO and GTPO, explore pol-
+icy optimization for tool use and turn-level interac-
+tions (Dong et al., 2026; Ding et al., 2026). Agent-
+Collab instead focuses on inference-time model
+collaboration (Gao et al., 2026). PaRe comple-
+ments these approaches by changing rollout data
+collection through workspace snapshot resampling
+and suffix-only optimization.
+Tree-structured rollout and branching.
+Recent
+methods such as Tree-GRPO, IGRPO, TRACE,
+BPO, PATR, and SPARK explore shared-prefix
+sampling, state-level branching, and adaptive roll-
+out allocation (Ji et al., 2026; Zhang et al., 2026;
+Zou et al., 2026; He et al., 2026; Li et al., 2026; Wu
+et al., 2026). These methods primarily organize ex-
+ploration through shared prefixes, branching struc-
+tures, or adaptive allocation. PaRe instead selects
+a single snapshot from the initial trajectory group
+using terminal criterion entropy combined with in-
+termediate criterion residuals. PaRe’s distinction
+lies in its criterion-entropy-weighted selection of
+the resampling point, rather than constructing a
+general rollout tree.
+6
+Conclusion
+We presented PaRe, a snapshot-based resampling
+method for multi-turn agent RL. PaRe selects inter-
+mediate workspace states using criterion-entropy-
+weighted residuals. On ClawGym, PaRe improves
+Average@3 and Best-of-3 over GRPO while re-
+ducing execution time and training tokens. The
+diagnostic and training comparisons further indi-
+cate that criterion-aware snapshot selection is more
+effective than random or token-entropy-based se-
+lection.
+
+
+Limitations
+This work has two main limitations: First, PaRe
+relies on task-level criterion evaluation signals for
+snapshot selection. For tasks without well-defined
+evaluation criteria or with sparse criterion feedback,
+how to construct effective measures of outcome
+differentiation remains an open question. Second,
+this work primarily uses Workspace Snapshots to
+restore historical file states. For complex Agent
+tasks involving changes to external environment
+states or irreversible interactions, ensuring consis-
+tent state restoration and extending the applicability
+of snapshot-based resampling remain important di-
+rections for future work.
+References
+Fei Bai, Huatong Song, Shuang Sun, Daixuan Cheng,
+Yike Yang, Chuan Hao, Renyuan Li, Feng Chang,
+Yuan Wei, Ran Tao, Bryan Dai, Jian Yang, and
+Wayne Xin Zhao. 2026. Clawgym: A scalable frame-
+work for building effective claw agents. arXiv preprint
+arXiv:2604.26904.
+Yifeng Ding, Hung Le, Songyang Han, Kangrui Ruan,
+Zhenghui Jin, Varun Kumar, Zijian Wang, and Anoop
+Deoras. 2026. Empowering multi-turn tool-integrated
+agentic reasoning with group turn policy optimization.
+In Proceedings of the 64th Annual Meeting of the As-
+sociation for Computational Linguistics, pages 42409–
+42423.
+Guanting Dong, Hangyu Mao, Kai Ma, Licheng Bao,
+Yifei Chen, Zhongyuan Wang, Zhongxia Chen, Jiazhen
+Du, Huiyang Wang, Fuzheng Zhang, Guorui Zhou, Yu-
+tao Zhu, Ji-Rong Wen, and Zhicheng Dou. 2026. Agen-
+tic reinforced policy optimization. In International Con-
+ference on Learning Representations.
+Wenbo Gao, Renxi Liu, Xian Wang, Guo Fang, Shuai
+Yang, Xi Chen, Hui-Ling Zhen, Hanting Chen, Weizhe
+Lin, Xiaosong Li, and Yaoyuan Wang. 2026. Agent-
+collab: A self-evaluation-driven collaboration paradigm
+for efficient LLM agents. In Proceedings of the 2026
+Conference on Empirical Methods in Natural Language
+Processing, pages 54555–54570.
+Bowei He, Yankai Chen, Xiaokun Zhang, and Xue Liu.
+2026. Branching policy optimization: Sandbox-native
+language agent reinforcement learning. arXiv preprint
+arXiv:2607.14171.
+Yuxiang Ji, Ziyu Ma, Yong Wang, Guanhua Chen, Xi-
+angxiang Chu, and Liaoning Wu. 2026. Tree search
+for LLM agent reinforcement learning. In International
+Conference on Learning Representations.
+Xintong Li, Sha Li, Yuwei Zhang, Changlong Yu, Rong-
+mei Lin, Hongye Jin, Shuyi Guan, Xin Liu, Linwei Li,
+Qingyu Yin, and Jingbo Shang. 2026. Process reward
+informed tree rollout for effective multi-turn rl. arXiv
+preprint arXiv:2607.15610.
+Zhihong Shao, Peiyi Wang, Qihao Zhu, Runxin Xu,
+Junxiao Song, Xiao Bi, Haowei Zhang, Mingchuan
+Li, Minghua Zhang, Y. K. Li, Y. Wu, M. Gao, et al.
+2024. Deepseekmath: Pushing the limits of mathemati-
+cal reasoning in open language models. arXiv preprint
+arXiv:2402.03300.
+Jinyang Wu, Shuo Yang, Yuhao Shen, Shuai Zhang,
+Zhengqi Wen, and Jianhua Tao. 2026. SPARK: Strate-
+gic policy-aware exploration via dynamic branching for
+long-horizon agentic learning. In Proceedings of the
+64th Annual Meeting of the Association for Computa-
+tional Linguistics.
+Shunyu Yao, Jeffrey Zhao, Dian Yu, Nan Du, Izhak
+Shafran, Karthik Narasimhan, and Yuan Cao. 2023. Re-
+act: Synergizing reasoning and acting in language mod-
+els. In International Conference on Learning Represen-
+tations.
+Qiying Yu, Zheng Zhang, Ruofei Zhu, Yufeng Yuan,
+Xiaochen Zuo, Yu Yue, Weinan Dai, Tiantian Fan, Gao-
+hong Liu, Juncai Liu, et al. 2025. DAPO: An open-
+source LLM reinforcement learning system at scale. In
+Advances in Neural Information Processing Systems.
+Yijun Zhang, Fan Xu, Jiaxin Ding, Yule Xie, Shiqing
+Gao, Xin Ding, Haoxiang Zhang, Luoyi Fu, and Xin-
+bing Wang. 2026. Information gain-based rollout pol-
+icy optimization: An adaptive tree-structured rollout
+approach for multi-turn LLM agents. arXiv preprint
+arXiv:2607.06223.
+Shuyan Zhou, Frank F. Xu, Hao Zhu, Xuhui Zhou,
+Robert Lo, Abishek Sridhar, Xianyi Cheng, Tianyue
+Ou, Yonatan Bisk, Daniel Fried, Uri Alon, and Graham
+Neubig. 2024. Webarena: A realistic web environment
+for building autonomous agents. In International Con-
+ference on Learning Representations.
+Heming Zou, Qi Wang, Yun Qu, Yuhang Jiang, Lizhou
+Cai, Yixiu Mao, Ru Peng, Xin Xu, Weijie Liu, Kai
+Yang, Saiyong Yang, and Xiangyang Ji. 2026. TRACE:
+A unified rollout budget allocation framework for ef-
+ficient agentic reinforcement learning. arXiv preprint
+arXiv:2606.11119.

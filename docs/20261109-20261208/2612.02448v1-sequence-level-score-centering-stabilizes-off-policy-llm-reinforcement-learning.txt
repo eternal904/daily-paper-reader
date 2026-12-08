@@ -1,0 +1,7768 @@
+arXiv:2612.02448v1  [cs.LG]  1 Dec 2026
+1
+Sequence-Level Score Centering Stabilizes
+Off-Policy LLM Reinforcement Learning
+Ruixiang Zhang
+Apple
+ruixiangz@apple.com
+Numerical differences between rollout and training engines introduce drift into language model reinforcement learn‐
+ing (RL) policy gradients. Score centering (SC) cancels this drift at the token level, where each step independently
+subtracts the expected score under the sampler. Sequence-level RL methods instead weight an entire response by
+one bounded importance ratio, enabling mixture-of-experts (MoE) training without routing replay, yet token-level SC
+leaves substantial drift because each token also shifts that sequence ratio. We introduce sequence-level score
+centering (SeqSC), which cancels this drift for sequence-level RL by subtracting each token’s expected weighted
+score. Replacing post-hoc bounds with optional stopping on a mean-one running ratio keeps those expected weights
+in closed form at every prefix, making centering exact for any policy and sampler. Applied to three sequence-level RL
+methods (Seq-TIS, GSPO, and TOPR), SeqSC trains Qwen3 models from 4B to 30B with zero collapses under quan‐
+tized, noisy, and stale samplers. Across fifteen mismatch settings, it improves mean evaluation accuracy over SC by
+14.6 points for Seq-TIS, 12.7 points for GSPO, and 6.6 points for TOPR. On Qwen3-30B-A3B without routing replay,
+SeqSC achieves the highest evaluation accuracy and reduces the training steps needed to match SC by roughly half
+at no extra per-step cost, enabling fast, stable MoE RL post-training.
+FIGURE 1
+(a)  Evaluation accuracy on Qwen3-0.6B
+under weight noise (
+; 
+ standard
+error; solid GSPO, dashed TOPR), where
+token-level SC collapses and SeqSC trains
+stably.
+(b)  Mean evaluation accuracy across
+fifteen mismatch settings for Seq-TIS,
+GSPO, and TOPR alone, with SC, and with
+SeqSC (gains over + SC in parentheses).
+(c)  Mean training accuracy on Qwen3-30B-
+A3B without routing replay (INT4 KV),
+reaching GSPO + SC’s final accuracy in 55%
+of the training steps.
+ABSTRACT
+SeqSC stabilizes sequence-level RL, improves evaluation accuracy, and reduces 30B MoE training steps.
+a
+SeqSC prevents training collapse
+0.6B, noise 0.01
+0%
+20%
+40%
+60%
+80%
+0
+100
+200
+300
+Training step
+GSPO + SeqSC (solid)
+TOPR + SeqSC (dashed)
+TOPR + SC (dashed)
+20% collapse
+GSPO + SC (solid)
+73% collapse
+Evaluation accuracy
+b
+SeqSC improves evaluation accuracy
+0.6B to 30B, 15 settings
+0%
+50%
+100%
+Evaluation accuracy (15 settings)
+Seq-TIS
+alone
+60.0%
++ SC
+57.3%
++ SeqSC
+71.9% (+14.6)
+GSPO
+alone
+24.5%
++ SC
+60.1%
++ SeqSC
+72.8% (+12.7)
+TOPR
+alone
+30.6%
++ SC
+66.8%
++ SeqSC
+73.4% (+6.6)
+c
+SeqSC reduces MoE training steps
+30B MoE, INT4 KV
+0%
+5%
+10%
+15%
+20%
+25%
+30%
+35%
+0
+400
+800
+Training step
+55% of
+the steps
+GSPO + SeqSC
+GSPO + SC
+Training accuracy
+base method alone
++ SC
++ SeqSC
+σ = 0.01 ±1
+
+
+SEQSC
+Introduction
+2
+Reinforcement learning (RL) post-training of large language models (LLMs) separates rollout generation from
+gradient computation: an inference engine samples responses at high throughput, while a training engine eval‐
+uates log-probabilities and updates model parameters. In practice, the two engines never produce identical to‐
+ken distributions. Differences arise from quantized weights or low-precision KV caches (Liu et al., 2025b; Qiu
+et al., 2026; Xi et al., 2026), kernel and precision mismatches (Liu et al., 2025a; Qi et al., 2025), divergent ex‐
+pert routing in mixture-of-experts (MoE) models  (Ma et  al., 2026), and asynchronous policy staleness  (Fu
+et al., 2025; Piché et al., 2025). Even small training-inference mismatch can destabilize policy optimization.
+Marek & Ryabinin (2026) traced this instability to drift, a reward-independent bias in the expected policy gra‐
+dient that pushes the trained policy toward or away from the sampler, and showed that score centering (SC)
+removes this drift completely when tokens carry no weight or independent per-token importance weights.
+Large-scale RL systems, however, increasingly weight responses at the sequence level. Because rewards are
+assigned to complete responses rather than individual tokens, sequence-level methods weight every token in
+a rollout by a single bounded function of the sequence importance ratio. Group Sequence Policy Optimization
+(GSPO) masks rollouts whose geometric-mean importance ratio leaves a narrow band, stabilizing Qwen3 and
+large MoE RL training without the memory and communication overhead of routing replay (Zheng et al., 2025b;
+Yang et al., 2025). Likewise, Tapered Off-Policy REINFORCE (TOPR) and sequence-level truncated importance
+sampling (Seq-TIS) clip the sequence importance ratio at an upper bound (Le Roux et al., 2025; verl contributors,
+2026), and DeepSeek-V3.2 filters off-policy negative responses using a sequence-level threshold (DeepSeek-
+AI, 2025).
+Applying token-level score centering to these sequence-level methods leaves substantial drift. When every to‐
+ken in a response shares one sequence-level weight, choosing a token at step  affects both its own score
+ and the final weight of the response. Canceling drift at step  therefore requires each candi‐
+date token’s expected final weight over all future continuations, whereas token-level SC treats the response
+weight as fixed and misses its correlation with the token score. Under mild sampler noise on Qwen3-0.6B
+(Figure 1a), this remaining drift causes GSPO + SC and TOPR + SC to collapse at rates of 73% and 20%, where‐
+as exact token-level SC trains without collapse.
+Our key observation is that sequence-level bounds retain closed-form expected weights at every prefix when
+post-hoc bounding at the end of generation is replaced with sequential optional stopping. An unclipped se‐
+quence importance ratio is a product of mean-one token factors under the sampler, forming a martingale along
+the response: given any prefix and candidate next token, the expected final ratio over all future continuations
+equals the updated prefix ratio. Bounding the completed ratio after generation breaks this property because
+later tokens can cross the bound and alter earlier tokens’ weights retroactively. If we instead track a mean-one
+running ratio along the response and stop updating it the first time it leaves the bound, either masking out-of-
+bound suffixes at zero or clipping them at the stopped ratio, optional stopping (Wald, 1945; Williams, 1991)
+keeps every candidate token’s expected weight in closed form at the prefix.
+Based on this principle, we introduce sequence-level score centering (SeqSC), which cancels drift for se‐
+quence-level RL by subtracting each token’s expected weighted score in closed form. Each sequence-level RL
+method maps directly to its SeqSC counterpart using its own ratio scale, bound, and boundary behavior. In
+Theorem 1, we prove that SeqSC eliminates drift for every policy, every sampler, and any source of mismatch
+while recovering standard SC at the token level. SeqSC reads the same top- sampler log-probabilities logged
+for SC and adds no extra per-step cost, keeping step time within 1% of SC on Qwen3-30B-A3B.
+Applied to three sequence-level RL methods (Seq-TIS, GSPO, and TOPR), SeqSC trains Qwen3 models from
+4B to 30B and every quantized sampler from 0.6B to 30B with zero collapses (Figure 4). Across fifteen mis‐
+match settings (Figure 1b and Table 2), it improves mean evaluation accuracy over SC by 14.6, 12.7, and 6.6
+points for Seq-TIS, GSPO, and TOPR, with TOPR + SeqSC reaching the highest overall accuracy (73.4%). On
+Introduction
+1
+t
+∇
+​log p
+​(y
+​ ∣
+θ
+θ
+t
+y
+​)
+<t
+t
+k
+
+
+SEQSC
+Preliminaries
+3
+Qwen3-30B-A3B without routing replay (Figure 1c and Figure 6), GSPO + SeqSC achieves the best evaluation
+accuracy (54.8%) and reduces the training steps needed to match GSPO + SC by roughly half.
+Suppose we generate a rollout 
+ of length 
+ from an inference sampler  and update
+a language model policy 
+ on a trainer. At token position  after prefix 
+, let 
+ and
+ denote the next-token distributions over vocabulary tokens , 
+ the token
+importance ratio, 
+ the score function, and 
+ the expected score under the
+sampler.
+Core Notation
+Prefix 
+;  token ratio 
+;  sequence ratio 
+;  token score
+;  sampler mean score 
+;  rollout advantage .
+On-policy (
+), the expected score vanishes at every prefix because 
+⁠. Under
+training-inference mismatch (
+), however, tokens are sampled from 
+, where 
+ is generally nonzero. For
+any rollout advantage 
+, conditioning on prefix 
+ splits token ’s expected update over the remaining rollout
+ via the covariance identity:
+(1)
+Only the covariance signal reflects how token choice 
+ affects reward; under a constant advantage 
+ (Marek
+& Ryabinin, 2026), this signal vanishes and an unbiased update has zero expectation, making constant-advan‐
+tage expectation a direct test for mismatch drift. Since 
+ is the negative gradient of the cross-
+entropy 
+, drift pulls 
+ toward  at prefixes with positive expected advantage and pushes it away where
+expected advantage is negative. Centering advantages across a prompt group (as in GRPO (Shao et al., 2024))
+does not cancel this bias because 
+ is generally nonzero once a partial prefix 
+ is fixed (Marek &
+Ryabinin, 2026).
+Score centering (SC) removes this bias by subtracting 
+ from every token’s score so that the centered score
+has zero mean under  at every prefix:
+(2)
+We call a centering rule exact when its expected update vanishes under any constant advantage 
+ for every
+policy 
+ and every sampler . Evaluating 
+ requires only the sampler’s next-token probabilities at each prefix,
+which can be approximated accurately from top- logged probabilities (Appendix B.2).
+All policy-gradient methods we consider take a common importance-weighted and centered form. For a rollout
+ with advantage , the parameter update is
+(3)
+where 
+ is the importance weight on position  and 
+ is its centering term. A base method specifies 
+ and is
+run either alone (
+) or with a centering term 
+; centering is exact whenever 
+at every prefix.
+Preliminaries
+2
+Policy Gradient Drift and Score Centering
+2.1
+y = (y
+​, … , y
+​)
+1
+T
+T ≤L
+q
+p = p
+​θ
+t
+y
+​
+<t
+q
+​(v) =
+t
+q(v ∣y
+​)
+<t
+p
+​(v) =
+t
+p
+​(v ∣
+θ
+y
+​)
+<t
+v r
+​(v) =
+t
+p
+​(v)/q
+​(v)
+t
+t
+s
+​(v) =
+t
+∇
+​log p
+​(v)
+θ
+t
+​ =
+sˉt
+​q
+​(v) s
+​(v)
+∑v
+t
+t
+y
+​ =
+<t
+(y
+​, … , y
+​)
+1
+t−1
+r
+​(v) =
+t
+p
+​(v)/q
+​(v)
+t
+t
+r(y) =
+​r
+​(y
+​)
+∏t=1
+T
+t
+t
+s
+​(v) =
+t
+∇
+​log p
+​(v)
+θ
+t
+​ =
+sˉt
+​q
+​(v)s
+​(v)
+∑v
+t
+t
+A
+q = p
+​p
+​(v) s
+​(v) =
+∑v
+t
+t
+∇
+​
+​p
+​(v) =
+θ ∑v
+t
+0
+q =p
+q
+​t
+​sˉt
+A
+y
+​
+<t
+t
+y
+​ ∼
+≥t
+q
+E
+​[A s
+​(y
+​)
+​y
+​] =
+q
+t
+t
+<t
+​ +
+drift
+​
+E
+​[A ∣y
+​]
+​
+q
+<t sˉt
+​.
+signal
+​
+Cov
+​(A, s
+​(y
+​)
+​y
+​)
+q
+t
+t
+<t
+y
+​t
+A
+​ =
+sˉt
+−∇
+​H(q
+​, p
+​)
+θ
+t
+t
+H(q
+​, p
+​)
+t
+t
+p
+​θ
+q
+E
+​[A ∣
+q
+y
+]
+<t
+y
+​
+<t
+​sˉt
+q
+​t
+E
+​[A (s
+​(y
+​) −
+q
+t
+t
+​)
+​y
+​] =
+sˉt
+<t
+E
+​[A ∣y
+​]
+​ +
+q
+<t (
+​ −
+​)
+sˉt
+sˉt
+Cov
+​(A, s
+​(y
+​)
+​y
+​).
+q
+t
+t
+<t
+A
+p
+​θ
+q
+​sˉt
+k
+Token-Level and Sequence-Level Methods
+2.2
+y
+A
+​ =
+g^
+A
+​( w
+​s
+​(y
+​) −
+t=1
+∑
+T
+t
+t
+t
+c
+​),
+t
+w
+​t
+t
+c
+​t
+w
+​t
+c
+​ =
+t
+0
+c
+​t
+E
+​[w
+​s
+​(y
+​) ∣
+q
+t
+t
+t
+y
+​] =
+<t
+E
+​[c
+​ ∣
+q
+t
+y
+​]
+<t
+
+
+SEQSC
+Why Sequence-Level Weights Break Score Centering
+4
+At the token level, importance weights depend only on the current step, such as 
+ in unweighted REINFORCE
+or 
+ in truncated importance sampling (TIS) (Yao et al., 2025; MiniMax, 2025). In this paper,
+we focus on three sequence-level RL methods, where every token in  shares a single bounded weight built
+from the sequence importance ratio 
+ (Zheng et al., 2025a). Seq-TIS (Le Roux et al., 2025; verl
+contributors, 2026) clips 
+ at  on all rollouts. GSPO (Zheng et al., 2025b) normalizes for length via 
+ and
+masks rollouts (
+) outside 
+ under PPO’s one-sided pessimistic rule (Schulman et al., 2017), checking
+ for 
+ and  for 
+. TOPR (Le Roux et al., 2025) clips 
+ at  on negative-advantage rollouts while
+leaving positive rollouts unweighted (
+ for 
+). Related off-policy and MoE RL methods are surveyed in
+Appendix F.
+Token-level SC leaves covariance drift under sequence-level weights. Standard score centering is exact for
+token-level methods, yet fails when every token in a response shares one sequence-level weight 
+. Applying
+token-level SC directly to a sequence-level method multiplies each centered token score by the realized weight
+, setting 
+ (denoted X + SC for base method X). That centering would cancel drift only if the weight
+were independent of the token chosen at step . Instead, choosing candidate 
+ enters the sequence ra-
+tio 
+ and shifts the expected final weight 
+ averaged over future continuations
+. Because 
+ covaries with the token score 
+, the covariance identity (Proposition 1) shows that
+X + SC leaves nonzero drift under a constant advantage :
+(4)
+This residual drift is large in both exact calculations and LLM training. In a tabular MDP (Figure 2a and Table 4),
+an unclipped sequence ratio 
+ has zero drift on its own, yet naively applying token-level SC creates drift
+nearly as large as unweighted REINFORCE; across bounded sequence-level methods (Seq-TIS, GSPO, and
+TOPR), token-level SC likewise leaves substantial drift. In LLM RL (Figure 1a and Section 5.2), this drift causes
+GSPO + SC and TOPR + SC to collapse at rates of 73% and 20% under mild weight noise (
+) on Qwen3-
+0.6B, whereas exact token-level SC trains without collapse.
+FIGURE 2
+(a)  Normalized drift in a tabular MDP (Appendix A.3): token-
+level SC cancels drift on REINFORCE and TIS, whereas
+sequence-level methods with SC retain large drift.
+(b)  Token-level weights fix 
+ at step , whereas post-
+hoc bounds make 
+ depend on unsampled continuations
+.
+w
+​ =
+t
+1
+w
+​ =
+t
+min(r
+​(y
+​), 2)
+t
+t
+y
+r(y) =
+​r
+​(y
+​)
+∏t=1
+T
+t
+t
+r(y)
+2
+r(y)1/T
+w
+​ =
+t
+0
+[ℓ, h]
+h
+A ≥0
+ℓ
+A < 0
+r(y)
+1
+w
+​ =
+t
+1
+A ≥0
+Why Sequence-Level Weights Break Score Centering
+3
+w(y)
+w(y)
+c
+​ =
+t
+w(y)
+​sˉt
+t
+y
+​ =
+t
+v
+r(y)
+W
+​(v) =
+t
+E
+​[w(y) ∣
+q
+y
+​, y
+​ =
+<t
+t
+v]
+y
+​ ∼
+>t
+q
+W
+​(y
+​)
+t
+t
+s
+​(y
+​)
+t
+t
+A
+A E
+​[w(y) (s
+​(y
+​) −
+q
+t
+t
+​)
+​y
+​] =
+sˉt
+<t
+A Cov
+​(W
+​(y
+​), s
+​(y
+​)).
+q
+​t
+t
+t
+t
+t
+r(y)
+σ = 0.01
+Sequence ratios break token-level SC, and post-hoc bounds prevent prefix centering.
+a
+Remaining drift under token-level SC
+Token-level weights
+Sequence-level weights
+REINFORCE
++ SC
+exact 0
+TIS
++ SC
+exact 0
+Unclipped r(y)
+exact 0
++ SC
+Seq-TIS
++ SC
+GSPO
++ SC
+TOPR
++ SC
+0.0
+0.5
+1.0
+Normalized drift (vs. REINFORCE)
+b
+Why post-hoc bounds block prefix centering
+Token-level wt​
+Sequence-level w(y)
+prefix y<t​
+Wt(v) = g(rt(v))
+known at step t
+bound at T
+prefix y<t​
+candidates v
+Wt(v) depends on unsampled y>t ∼ q
+base method alone
++ SC
+bar: median of 3 configs, whisker: min–max
+W
+​(v)
+t
+t
+W
+​(v)
+t
+y
+​ ∼
+>t
+q
+
+
+SEQSC
+Sequence-Level Score Centering
+5
+Post-hoc sequence bounds block exact prefix centering. Eliminating drift at each prefix in Equation (3) re‐
+quires subtracting each candidate token’s expected weighted score rather than scaling 
+ by 
+:
+(5)
+Whether Equation (5) is tractable depends on whether 
+ can be computed at step  without simulating fu-
+ture tokens. For a token-level weight 
+, later tokens never alter 
+, so 
+ is known
+immediately and Equation (5) reduces to importance-weighted SC, 
+ (Marek & Ryabinin,
+2026). Even for an unclipped sequence ratio 
+, every future token ratio has unit conditional mean under
+the sampler (
+), so the prefix ratio forms a martingale whose future continuations average out to one,
+giving the closed form 
+ (Proposition 1). What breaks this closed form is bounding the ratio
+post hoc after generation finishes (Figure 2b): whether the completed ratio crosses a bound at step  depends
+on future continuations 
+ that are never sampled for unchosen candidates 
+. Making sequence-level
+score centering exact therefore requires enforcing sequence bounds without breaking the martingale property
+of the running ratio.
+Sequence-level score centering (SeqSC) resolves this obstacle by replacing post-hoc bounding at the end of
+generation with sequential optional stopping along the prefix. Scanning a rollout from left to right, SeqSC
+tracks a mean-one running ratio 
+ that preserves the martingale property from Section 3 and halts updates at
+the first position  where 
+ leaves the base method’s bound 
+ (Figure 3). Because stopping a martingale at a
+prefix-determined step preserves its conditional expectation over future continuations, both the realized token
+weight 
+ and each candidate’s expected weight 
+ follow directly at step . Substituting these closed-form
+weights into Equation (5) gives the SeqSC policy gradient below, which we construct in Section 4.1, prove ex‐
+act in Section 4.2, apply to Seq-TIS, GSPO, and TOPR in Section 4.3, and implement as a drop-in policy loss in
+Section 4.4:
+(6)
+Mean-one running ratio. Sequence-level RL methods scale the sequence ratio by an exponent 
+: 
+for unnormalized ratios (as in TOPR and Seq-TIS), 
+ for length-normalized ratios over the fixed maxi‐
+mum rollout length 
+ (since realized length 
+ is unknown at step , as in GSPO), and 
+ for token-level
+methods. At 
+, each token ratio already has unit conditional mean under the sampler (
+), so the
+prefix product 
+ is automatically a martingale. At 
+, however, 
+ has mean 
+;
+dividing each step factor by 
+ restores unit conditional mean for every scale 
+:
+(7)
+initialized at 
+. Because 
+ at every prefix, 
+ forms a mean-one martingale under the sampler
+; at 
+, dividing by 
+ also counteracts the downward KL shift of geometric-mean ratios analyzed in
+Section 6.1 (Proposition 2(c)).
+Optional stopping and closed-form weights. Let 
+ denote the base method’s bound at step , determined
+by prefix 
+ and the sign of . The stopping step is the first position where 
+ leaves 
+:
+(8)
+with 
+ if 
+ stays inside 
+ throughout, and stopped value 
+. By Doob’s optional stop‐
+ping theorem (Williams, 1991), stopping 
+ at  preserves its conditional expectation, 
+ for
+​sˉt
+w(y)
+c
+​ =
+t
+E
+​[w
+​s
+​(y
+​)
+​y
+​] =
+q
+t
+t
+t
+<t
+​q
+​(v) W
+​(v) s
+​(v),
+W
+​(v) =
+v
+∑
+t
+t
+t
+t
+E
+​[w
+​
+​y
+​, y
+​ =
+q
+t
+<t
+t
+v].
+W
+​(v)
+t
+t
+w
+​ =
+t
+g(r
+​(y
+​))
+t
+t
+w
+​t
+W
+​(v) =
+t
+g(r
+​(v))
+t
+c
+​ =
+t
+​q
+​(v) g(r
+​(v)) s
+​(v)
+∑v
+t
+t
+t
+w(y) = r(y)
+E
+​[r
+​] =
+q
+​u
+u
+1
+W (v) =
+t
+r(y
+​) r
+​(v)
+<t
+t
+T
+y
+​ ∼
+>t
+q
+v =y
+​t
+Sequence-Level Score Centering
+4
+M
+​t
+τ
+M
+​t
+B
+​t
+w
+​t
+W
+​(v)
+t
+t
+​
+​ =
+g^SeqSC
+A
+​( w
+​s
+​(y
+​) −
+t=1
+∑
+T
+t
+t
+t
+c
+​),
+c
+​ =
+t
+t
+​q
+​(v) W
+​(v) s
+​(v).
+v
+∑
+t
+t
+t
+Optional Stopping on Running Ratios
+4.1
+a ≥0 a = 1
+a = 1/L
+L
+T
+t
+a = 0
+a = 1
+E
+​[r
+​] =
+q
+​t
+t
+1
+​r
+​(y
+​)
+∏u=1
+t
+u
+u
+0 < a < 1
+r
+​t
+a
+μ
+​ =
+t
+E
+​[r
+​] ≤
+q
+​t
+t
+a
+1
+μ
+​t
+a ≥0
+M
+​ =
+t
+​f
+​(y
+​),
+f
+​(v) =
+u=1
+∏
+t
+u
+u
+t
+​,
+μ
+​ =
+μ
+​t
+r
+​(v)
+t
+a
+t
+E
+​[r
+​] =
+q
+​t
+t
+a
+​q
+​(v)
+p
+​(v) ,
+v
+∑
+t
+1−a
+t
+a
+M
+​ =
+0
+1
+E
+​[f
+​] =
+q
+​t
+t
+1
+M
+​t
+q
+a = 1/L
+μ
+​ ≤
+t
+1
+B
+​t
+t
+y
+​
+<t
+A
+M
+​t
+B
+​t
+τ = min {t ≤T : M
+​ ∈
+t / B
+​},
+t
+τ = T + 1
+M
+​t
+B
+​t
+M
+​ =
+stop
+M
+​
+min(τ,T)
+M
+​t
+τ
+E
+​[M
+​ ∣
+q
+stop
+y
+​] =
+≤t
+M
+​t
+
+
+SEQSC
+Sequence-Level Score Centering
+6
+FIGURE 3
+(a)  Stop-and-mask (GSPO + SeqSC) halts at , sets
+ outside 
+, and masks the suffix (
+).
+(b)  Stop-and-clip (Seq-TIS + SeqSC and TOPR + SeqSC)
+keeps 
+ up to  and holds the suffix at 
+.
+all 
+. Before stopping (
+), selecting candidate  moves the running ratio to 
+, which directly
+yields 
+ in closed form under both boundary rules from Section 2.2:
+(9)
+Under stop-and-mask (Figure 3a), tokens from  onward are masked (
+), while 
+ is still subtracted at
+step  because candidates  that stay inside 
+ retain positive expected weight before 
+ is sampled. Under
+stop-and-clip (Figure  3b), tokens from  onward remain active at 
+, so positions 
+ apply standard
+score centering scaled by 
+ (
+).
+Substituting Equation (9) into Equation (6) cancels drift identically at every prefix under both boundary rules.
+THEOREM 1
+Exactness of SeqSC
+Fix either sign of 
+, and suppose at each step  the ratio scale 
+ and bound 
+ depend only on prefix
+, with rollout length 
+. Under both stop-and-mask and stop-and-clip in Equation (9), the center‐
+ing term 
+ in Equation (6) equals 
+ at every prefix 
+ (
+). Therefore, for every policy
+, every sampler , and every constant advantage  of that sign, 
+.
+Theorem  1 eliminates reward-independent drift from the rollout sum under any source of training-inference
+mismatch, leaving only conditional covariance signals between 
+ and the weighted scores even for general
+signed advantages (Corollary 1 and Proposition 2 in Appendix A). The same estimator also unifies token-level
+and sequence-level centering. Whenever 
+, setting 
+ fixes 
+ (
+, 
+) and
+recovers unweighted token-level SC as a special case; multiplying 
+ by any prefix-dependent token factor
+ (such as per-token TIS clipping 
+) replaces 
+ with 
+ in , preserving ex‐
+actness (Proposition 2(g)) and recovering importance-weighted token-level SC at 
+.
+Optional stopping turns sequence bounds into closed-form expected token weights.
+a
+Stop-and-mask (GSPO + SeqSC)
+Token t
+Active prefix (t < τ)
+Masked suffix (wt = 0)
+upper bound ht​
+lower bound ℓt​
+τ
+prefix y<t​
+Wt(v) = 0 (dropped)
+halt at τ
+Zero weight
+wt = 0,Wt = 0
+Running ratio Mt​
+b
+Stop-and-clip (Seq-TIS + SeqSC, TOPR + SeqSC)
+Token t
+Active prefix (t < τ)
+Active suffix (wt = Mstop)
+upper bound c
+τ
+prefix y<t​
+Wt(v) = Mt−1ft(v) (kept)
+lock at τ
+Held active at Mstop​
+wt = Mstop,Wt = Mτ​
+Active ratio / weight
+Stopped / dropped (0)
+Active suffix
+Masked suffix
+Unstopped
+τ
+W
+​(v) =
+t
+0
+B
+​t
+w
+​ =
+t
+0
+W
+​(v) =
+t
+M
+​f
+​(v)
+t−1 t
+τ
+M
+​
+stop
+t < τ
+t ≤τ
+v
+M
+​f
+​(v)
+t−1 t
+(w
+​, W
+​(v))
+t
+t
+​
+​
+​
+​
+​
+​
+Stop-and-mask:
+Stop-and-clip:
+w
+​t
+w
+​t
+= M
+​1{t < τ},
+stop
+= M
+​,
+stop
+W
+​(v)
+t
+W
+​(v)
+t
+=
+​
+​
+{ M
+​f
+​(v) 1{M
+​f
+​(v) ∈B
+​},
+t−1 t
+t−1 t
+t
+0,
+t ≤τ,
+t > τ,
+=
+​
+​
+{ M
+​f
+​(v),
+t−1 t
+M
+​,
+τ
+t ≤τ,
+t > τ.
+τ
+w
+​ =
+t
+0
+c
+​τ
+τ
+v
+B
+​τ
+y
+​τ
+τ
+M
+​
+stop
+t > τ
+M
+​τ c
+​ =
+t
+M
+​
+​
+τ sˉt
+Exactness Guarantee
+4.2
+A
+t
+a ≥0
+B
+​t
+y
+​
+<t
+T ≤L
+c
+​t
+E
+​[w
+​s
+​(y
+​) ∣
+q
+t
+t
+t
+y
+​]
+<t
+y
+​
+<t t ≤T
+p
+​θ
+q
+A
+E
+​[
+​
+​] =
+y∼q g^SeqSC
+0
+A
+1 ∈B
+​t
+a = 0
+M
+​ ≡
+t
+1 τ = T + 1 w
+​ =
+t
+W
+​(v) =
+t
+1
+w
+​t
+g
+​(y
+​)
+t
+t
+g
+​(v) =
+t
+min(r
+​(v), 2)
+t
+W
+​(v)
+t
+W
+​(v) g
+​(v)
+t
+t
+c
+​t
+a = 0
+
+
+SEQSC
+Sequence-Level Score Centering
+7
+Each base method in Section 2.2 maps directly to its SeqSC counterpart (Table 1) using its own scale , bound
+, and boundary rule.
+TABLE 1
+Base method
+Base weight 
+Scale 
+Prefix bound 
+Boundary rule
+Token clip 
+REINFORCE
+no stop
+TIS
+no stop
+Seq-TIS
+stop-and-clip
+GSPO
+ if 
+, else 
+widened 
+stop-and-mask
+TOPR
+ on 
+ ( on 
+)
+stop-and-clip
+Token-level methods set 
+, where SeqSC reduces to SC; sequence-level methods enforce their bounds via optional
+stopping in Equations (6) and (9) with per-token factor 
+ (GSPO uses PPO’s one-sided band 
+; full comparison in
+Table 5).
+GSPO + SeqSC (stop-and-mask). GSPO + SeqSC uses GSPO’s length-normalized scale (
+) and one-
+sided clipping bounds (
+ for 
+ and 
+ for 
+) under stop-and-mask (Figure  3a).
+Because short prefixes average fewer tokens than completed rollouts and fluctuate more around one, we
+widen the band in log space by one standard deviation (
+) of the remaining log-ratio variance so 
+ nar‐
+rows smoothly toward the target bound along the rollout (Appendix  B.1). This single configuration (
+,
+) is used unchanged across every model and mismatch setting.
+TOPR + SeqSC and Seq-TIS + SeqSC (stop-and-clip). Both methods clip the unnormalized sequence ratio
+(
+): TOPR clips negative-advantage rollouts at 
+ while leaving positive rollouts unweighted (
+), and
+Seq-TIS clips all rollouts at 
+. Under stop-and-clip (Figure 3b), tokens from  onward remain active at 
+.
+To prevent a single high-ratio token from jumping 
+ far past  at step , we cap each step factor at 
+and add back the truncated mean as a prefix-dependent shift so 
+ (Appendix B.1, Equation (13)). Both
+methods also compose with per-token TIS clipping 
+ to bound single-token policy shifts under
+stale samplers (Sections 5.1 and 6.3).
+The same prefix-stopping construction extends directly to any prefix-defined sequence filter, such as DeepSeek-
+V3.2’s negative-rollout log-ratio threshold (DeepSeek-AI, 2025).
+Only the policy loss changes. Algorithm 1 compares one training step of GSPO + SeqSC against standard
+GSPO; TOPR + SeqSC and Seq-TIS + SeqSC follow the same five steps (Algorithms 2 and 3). Steps 1 and 2 are
+unchanged: the inference engine decodes completed responses without early termination or MoE routing re‐
+play, logging the same top- (
+) next-token probabilities used by token-level SC, and the trainer runs its
+standard parallel forward pass. SeqSC modifies only Steps 3 to 5 inside the scalar loss: a prefix scan in place
+of the completed sequence ratio, optional stopping in place of the post-hoc mask, and the centering term.
+Top- tail approximation and cost. Evaluating 
+ and 
+ over the full vocabulary 
+ would require logging
+every sampler probability. Instead, we approximate unlogged tail tokens by rescaling the trainer’s unlogged tail
+mass 
+ by the sampler-to-trainer tail ratio 
+ (Appendix B.2), where 
+ is the sampler’s unlogged tail
+mass. This reduces both 
+ and the centering sum to 
+ vector operations per token alongside the trainer’s
+ log-softmax, matching full-vocabulary centering by 
+ (Table 6) and keeping trainer step time within
+1% of GSPO + SC on Qwen3-30B-A3B (Section 5.4).
+Applying SeqSC to Sequence-Level RL Methods
+4.3
+a
+B
+​t
+One unified rule maps token-level and sequence-level RL methods to SeqSC.
+w
+​t
+a
+B
+​t
+g
+​t
+1
+0
+(0, ∞)
+1
+min(r
+​(y
+​), 2)
+t
+t
+0
+(0, ∞)
+min(r
+​, 2)
+t
+min(r(y), 2)
+1
+(0, 2]
+min(r
+​, 2)
+t
+r(y)1/T
+∈B(A)
+0
+1/L
+[ℓ
+​, h
+​]
+t
+t
+1
+min(r(y), 1)
+A < 0
+1 0
+A ≥0
+(0, 1]
+min(r
+​, 2)
+t
+a = 0
+g
+​t
+B(A)
+a = 1/L
+ℓ= 0.9997
+A < 0
+h = 1.0004
+A ≥0
+z = 1
+B
+​t
+g
+​ ≡
+t
+1
+z = 1
+a = 1
+c = 1
+a = 0
+c = 2
+τ
+M
+​
+stop
+M
+​t
+c
+τ
+c/M
+​
+t−1
+E
+​[f
+​] =
+q
+​t
+t
+1
+g
+​(v) =
+t
+min(r
+​(v), 2)
+t
+Practical Implementation
+4.4
+k k = 128
+k
+μ
+​t
+c
+​t
+V
+​
+​
+pˉt
+β
+​ =
+t
+​
+​/
+​
+​
+qˉt pˉt
+​
+​qˉt
+μ
+​t
+O(k)
+O(V )
+k = 32
+
+
+SEQSC
+Experiments
+8
+ALGORITHM 1
+Rollout ( )
+Sample group 
+, advantages 
+, log top- probabilities  (completed; no MoE routing
+replay)
+Forward (
+)
+For each rollout 
+, one parallel pass gives 
+ and 
+ for all 
+GSPO
+GSPO + SeqSC
+Ratio
+Completed sequence ratio
+Mean-one prefix scan (
+)
+,  
+Bound
+Post-hoc sequence mask
+Prefix optional stopping
+,  
+Loss
+Uncentered surrogate loss
+Centered surrogate loss (
+ in Eq. 9)
+1–2 unchanged
+3–5 GSPO + SeqSC, inside the loss
+Same top- probabilities SC logs (
+)  
+ per token  step time within 1% of GSPO + SC on Qwen3-30B-A3B
+Steps 1 and 2 are unchanged; GSPO + SeqSC changes only Steps 3 to 5, all inside the scalar policy loss (shaded; 
+ de‐
+notes stop-gradient, and 
+ is GSPO’s geometric-mean sequence ratio). GSPO’s band 
+ is one-sided: 
+ for
+ and 
+ for 
+ (Appendix B.1). GSPO + SC keeps GSPO’s Steps 3 and 4 and subtracts 
+ in
+Step 5; with 
+ and stop-and-clip, the same three steps give TOPR + SeqSC and Seq-TIS + SeqSC (Algorithms 2 and 3).
+Steps 3 to 5 of Algorithm 1 fit in one loss function: the minimal JAX snippet below vectorizes them over the 
+logged head tokens on a single rollout, and Appendix B.3 provides the full GSPO + SeqSC implementation with
+padding masks, prefix band widening, and sequence-parallel chunking:
+import jax.numpy as jnp
+from jax.lax import stop_gradient as sg
+def seqsc_mask_loss(train_head_lp, train_tok_lp, samp_head_lp, samp_tok_lp, adv, a, in_bound):
+    T = len(train_tok_lp)
+    p_h, q_h = sg(jnp.exp(train_head_lp)), jnp.exp(samp_head_lp)          # top-k [T, k]
+    q_tail = 1 - q_h.sum(-1, keepdims=True)
+    beta = q_tail / (1 - p_h.sum(-1, keepdims=True))                      # tail ratio
+    mu = (q_h**(1 - a) * p_h**a).sum(-1, keepdims=True) + q_tail * beta**(-a)
+    m = jnp.cumprod(jnp.exp(a * (sg(train_tok_lp) - samp_tok_lp)) / mu[:, 0])  # Step 3: M_t
+    alive = jnp.cumprod(in_bound(m) * 1.0)                                # Step 4: 1{t < tau}
+    reached = jnp.concatenate([jnp.ones(1), alive[:T-1]])[:, None]        # 1{t <= tau}
+    m_prev = jnp.concatenate([jnp.ones(1), m[:T-1]])[:, None]             # M_{t-1}
+    w_fn = lambda r: reached * jnp.where(in_bound(m_prev * r**a / mu), m_prev * r**a / mu, 0.0)
+    corr = (sg(q_h * w_fn(p_h / q_h) - beta * w_fn(1 / beta) * p_h) * train_head_lp).sum(-1)
+    m_stop = jnp.where(alive[-1] > 0, m[-1], m[jnp.argmin(alive)])
+    return -adv * (sg(m_stop * alive) * train_tok_lp - corr).sum()        # Step 5: loss
+We evaluate SeqSC applied to three sequence-level RL methods (Seq-TIS, GSPO, and TOPR) across Qwen3-
+0.6B, Qwen3-4B, Qwen3-8B, and Qwen3-30B-A3B under fifteen training-inference mismatch settings, com‐
+paring each base method with SeqSC directly against the same method run alone and with token-level SC. Our
+experiments test three questions: whether SeqSC stabilizes training under mismatch in Section 5.2, how much
+GSPO + SeqSC changes only the policy loss of a GSPO training step.
+q
+{y
+​}
+​ ∼
+i i=1
+G
+q(⋅∣x)
+A
+​i
+k
+q
+​t
+p
+​θ
+(y, A)
+log p
+​(v)
+t
+r
+​(v) =
+t
+p
+​(v)/q
+​(v)
+t
+t
+t ≤T
+R(y) = (
+​r
+​(y
+​))
+∏t=1
+T
+t
+t
+1/T
+a = 1/L, M
+​ =
+0
+1
+μ
+​ =
+t
+E
+​[r
+​]
+q
+​t
+t
+a
+M
+​ =
+t
+M
+​r
+​(y
+​) /μ
+​
+t−1
+t
+t a
+t
+w
+​ =
+t
+R(y) 1{R(y) ∈B(A)}
+τ = min{t : M
+​ ∈
+t / B
+​}
+t
+w
+​ =
+t
+M
+​1{t <
+stop
+τ}
+L = −A
+​sg[w
+​] log p
+​(y
+​)
+∑t=1
+T
+t
+t
+t
+W
+​t
+L = −A
+​( sg[w
+​] log p
+​(y
+​)
+∑t=1
+T
+t
+t
+t
+−
+​sg[q
+​(v) W
+​(v)] log p
+​(v))
+∑v
+t
+t
+t
+k
+k = 128 ⋅O(k)
+⋅
+sg
+R(y)
+B(A)
+(0, h]
+A ≥0
+[ℓ, 3]
+A < 0
+sg[w
+​]
+​q
+​(v) log p
+​(v)
+t ∑v
+t
+t
+a = 1
+k
+Experiments
+5
+1
+2
+3
+4
+5
+
+
+SEQSC
+Experiments
+9
+it improves evaluation accuracy across base methods and scales in Section 5.3, and whether it enables fast,
+stable MoE RL training without routing replay in Section 5.4.
+Models and tasks. Following Marek & Ryabinin (2026) and scaling their benchmark from two models to four,
+we train dense Qwen3-0.6B, Qwen3-4B, and Qwen3-8B models (Yang et al., 2025) on Countdown (Gandhi
+et al., 2024), and the mixture-of-experts model Qwen3-30B-A3B on the mathematics subset of INTELLECT-
+2 (Prime Intellect Team et al., 2025). All methods share the same group-centered advantages and plain SGD
+optimizer (Mukherjee et al., 2026), taking one gradient step per rollout batch so that only the mismatch cor‐
+rection varies. As in Marek & Ryabinin (2026), Qwen3-30B-A3B is trained without routing replay (Ma et al.,
+2026).
+Mismatch settings. We evaluate three sources of training-inference mismatch: relative Gaussian noise added
+to sampler weights, low-precision inference quantization, and policy staleness from refreshing the bf16 sam‐
+pler every 64 steps (Marek & Ryabinin, 2026). Quantization uses 8-bit integer weights, activations, and KV
+cache on the dense models (int8), and FP8 or INT8 weights and activations with FP4 or INT4 KV caches on
+Qwen3-30B-A3B. Qwen3-0.6B is evaluated under three weight-noise levels (
+), int8 quan‐
+tization, and policy staleness; Qwen3-4B and Qwen3-8B under mild and strong weight noise, int8 quantiza‐
+tion, and policy staleness; and Qwen3-30B-A3B under FP4 and INT4 KV-cache quantization. Together, these
+fifteen settings span more than two orders of magnitude in early-training per-token KL divergence (Table 7).
+Methods and hyperparameters. Each base method in Table 1 uses its published bound. Seq-TIS, GSPO, and
+TOPR are each evaluated alone, with token-level SC, and with SeqSC. Each SeqSC method uses one fixed con‐
+figuration across all mismatch settings of a given model (Appendix C.3): GSPO + SeqSC uses a single configu‐
+ration across all four models, while TOPR + SeqSC omits per-token TIS clipping at 30B and Seq-TIS + SeqSC
+uses stop-and-mask on negative rollouts at 0.6B and 30B.
+Evaluation metrics. We measure evaluation accuracy on held-out prompts using the trained bf16 policy and
+report the final median, which stays informative when baselines destabilize; training accuracy denotes the
+mean accuracy of sampler rollouts during training. Training collapses when mean training accuracy over the fi‐
+nal 5% of steps falls below half of its peak value. Learning curves plot the mean with 
+ standard error shad‐
+ing; full protocol details appear in Appendix C.
+SeqSC eliminates training collapse from 4B to 30B and across every quantized sampler. Across Qwen3-
+4B, Qwen3-8B, and Qwen3-30B-A3B (Figure 4 and Table 8), GSPO and TOPR alone collapse on every model
+(61% and 39% of runs across the three models), whereas all three sequence-level RL methods with SeqSC
+train with zero collapses across every setting. The same holds across all five quantized samplers from 0.6B to
+30B (Table 8): GSPO and TOPR alone collapse in 78% and 67% of runs, yet every method with SeqSC main‐
+tains 0% collapse.
+GSPO + SeqSC achieves the lowest overall collapse rate across sequence-level methods. Pooled across
+all fifteen mismatch settings (Table 8), SeqSC lowers GSPO’s collapse rate from 66% alone and 9.3% with to‐
+ken-level SC to 0.7%. On Qwen3-0.6B (Figure  4), where remaining drift is sharpest, GSPO’s collapse rate
+drops from 68% alone and 15% with SC to 1.2%, eliminating the 73% collapse rate of GSPO + SC at 
+ in
+Figure 1a. Across the learning trajectories in Figure 5e–h, GSPO + SeqSC improves smoothly at every scale,
+whereas GSPO + SC plateaus more than 15 points lower at 0.6B (Figure 5e) and degrades late in training at 8B
+in Figure 5g.
+TOPR + SeqSC trains without collapse across every quantized and stale sampler. In Table 8, SeqSC lowers
+TOPR’s overall collapse rate from 54% alone and 2.8% with SC to 2.1%, achieving 0% collapse across every
+quantized and stale sampler from 0.6B to 30B. On Qwen3-0.6B (Figure 4), TOPR + SeqSC reduces collapse
+Experimental Setup
+5.1
+σ ∈{0.01, 0.02, 0.05}
+±1
+Training Stability Under Mismatch
+5.2
+σ = 0.01
+
+
+SEQSC
+Experiments
+10
+FIGURE 4
+Collapse rates of GSPO and TOPR alone, with SC, and with SeqSC on each Qwen3 model, pooled over that model’s mis‐
+match settings (Seq-TIS rarely collapses because clipping stalls updates under strong mismatch; all methods in Table 8,
+run counts in Appendix C).
+from 61% alone to 3.5% and eliminates the 20% collapse rate of TOPR + SC at 
+ (Figure 1a), while also
+preventing the late-training drop of TOPR + SC at 8B in Figure 5k.
+Stopping keeps Seq-TIS active under strong mismatch where clipping stalls. Unlike GSPO and TOPR, Seq-
+TIS and Seq-TIS + SC appear low-collapse in Table 8 (5.1% and 3.1%, vs. 3.1% with SeqSC) only because under
+strong mismatch their post-hoc clipped ratio 
+ decays near zero and freezes updates (Section 6.1).
+Under strong weight noise at 4B and 8B and under both 4-bit KV caches at 30B, the batch-mean clipped ratio
+falls below 0.02 and stalls evaluation accuracy within 2 points of initialization (Figure 5b,d), whereas SeqSC’s
+stopped ratio maintains an active batch mean between 1.00 and 1.01.
+Under policy staleness, bounded sequence ratios with SeqSC maintain stability. Refreshing the sam-
+pler only every 64 steps allows substantial policy shift between updates: unweighted token-level SC
+(REINFORCE + SC, 
+) cannot bound that shift and reaches a 35% collapse rate under stale samplers
+(Table 10 in Appendix E.1). Bounded sequence ratios combined with SeqSC control policy shift and mismatch
+drift together, keeping stale-sampler collapse rates at 0% for TOPR + SeqSC and Seq-TIS + SeqSC and 2.5%
+for GSPO + SeqSC.
+SeqSC improves GSPO’s evaluation accuracy at every model scale. Across all fifteen mismatch settings in
+Table 2, SeqSC lifts GSPO’s mean evaluation accuracy from 24.5% alone and 60.1% with SC to 72.8%, an aver‐
+age gain of 12.7 points over GSPO + SC, raising model-averaged accuracy by 5.3 to 17.6 points across all four
+scales from 0.6B to 30B. Gains are largest where remaining drift destabilizes GSPO + SC (15.0% to 66.6% at
+ on 0.6B), yet remain substantial even where GSPO + SC trains stably, such as 4B int8 (62.7% to
+85.4%). Across the evaluation trajectories in Figure 5e–h and Figure 9, GSPO + SeqSC consistently outper‐
+forms GSPO + SC.
+SeqSC raises evaluation accuracy for TOPR and Seq-TIS across model scales. In Table 2, combining TOPR
+with SeqSC improves overall mean evaluation accuracy from 30.6% alone and 66.8% with SC to 73.4% (a 6.6-
+point gain over TOPR + SC), improving model-averaged accuracy across 0.6B, 4B, 8B, and 30B. Its largest
+gains appear on Qwen3-0.6B under policy staleness (40.6% to 75.8%) and 
+ weight noise (46.1% to
+67.2%). For Seq-TIS, adding token-level SC lowers mean evaluation accuracy from 60.0% alone to 57.3%, con‐
+sistent with Section 3 where token-level SC injects drift onto sequence ratios. SeqSC removes that drift and
+SeqSC lowers collapse rates across models and eliminates collapse from 4B to 30B.
+0.6B
+Qwen3-0.6B · 5 settings
+0%
+50%
+100%
+68%
+15%
+1.2%
+61%
+4.1%
+3.5%
+4B
+Qwen3-4B · 4 settings
+0%
+50%
+100%
+33%
+0%
+0%
+16%
+0%
+0%
+8B
+Qwen3-8B · 4 settings
+0%
+50%
+100%
+67%
+2.5%
+0%
+37%
+2.5%
+0%
+30B-A3B
+Qwen3-30B-A3B · 2 settings
+0%
+50%
+100%
+100%
+0%
+0%
+100%
+0%
+0%
+GSPO
+alone
++ SC
++ SeqSC
+TOPR
+alone
++ SC
++ SeqSC
+Collapse rate
+base method alone
++ SC
++ SeqSC
+σ = 0.01
+min(r(y), 2)
+a = 0
+Evaluation Accuracy Across Models and Samplers
+5.3
+σ = 0.01
+σ = 0.01
+
+
+SEQSC
+Experiments
+11
+FIGURE 5
+Mean evaluation accuracy over training (
+ standard error) for Seq-TIS (a–d), GSPO (e–h), and TOPR (i–l) alone, with SC,
+and with SeqSC in one representative setting on each Qwen3 model (Table 2).
+outperforms both Seq-TIS baselines in every mismatch setting, lifting accuracy at 4B strong noise from 44.5%
+alone and 48.6% with SC to 76.2% (Figure 5b) and raising overall mean evaluation accuracy to 71.9% (14.6
+points over Seq-TIS + SC).
+Exact centering brings sequence-level RL to the best overall accuracy. In Figure 1b and Table 2, TOPR + SeqSC
+(73.4%) leads in overall mean evaluation accuracy across methods, while GSPO + SeqSC (72.8%) and
+Seq-TIS + SeqSC (71.9%) also surpass the strongest token-level SC baseline, TOPR + SC (66.8%). Across all
+four model scales, SeqSC achieves the highest model-averaged evaluation accuracy. Removing drift also curbs
+late-training degradation for GSPO in Figure 9 (Appendix D.3), shrinking the drop from peak evaluation accuracy
+from 16.1 to 1.5 points under 4B int8 and from 7.5 to 1.8 points under 30B INT4 KV.
+On the 30B MoE model, SeqSC achieves the best evaluation accuracy. Without routing replay on Qwen3-
+30B-A3B, GSPO and TOPR alone collapse in every run under both FP4 and INT4 KV-cache quantization,
+whereas both train stably with SeqSC. In Table 2, GSPO + SeqSC (54.8%) and TOPR + SeqSC (54.6%) achieve
+the highest model-averaged evaluation accuracies, improving over GSPO + SC (49.5%) and TOPR + SC
+(52.5%), while Seq-TIS + SeqSC raises accuracy by 6.7 points over Seq-TIS + SC (53.2% vs. 46.5%). Under
+SeqSC stabilizes training and leads in evaluation accuracy across sequence-level RL methods.
+Seq-TIS
+a
+0%
+20%
+40%
+60%
+80%
+0
+100
+200
+300
+0.6B, noise 0.02
+b
+0%
+30%
+60%
+90%
+0
+100
+200
+300
+4B, strong noise
+c
+0%
+30%
+60%
+90%
+0
+500
+1000
+8B, int8
+d
+0%
+20%
+40%
+60%
+0
+400
+800
+30B, FP4 KV
+GSPO
+e
+0%
+20%
+40%
+60%
+80%
+0
+100
+200
+300
+f
+0%
+30%
+60%
+90%
+0
+100
+200
+300
+g
+0%
+30%
+60%
+90%
+0
+500
+1000
+h
+0%
+20%
+40%
+60%
+0
+400
+800
+TOPR
+i
+0%
+20%
+40%
+60%
+80%
+0
+100
+200
+300
+Training step
+j
+0%
+30%
+60%
+90%
+0
+100
+200
+300
+Training step
+k
+0%
+30%
+60%
+90%
+0
+500
+1000
+Training step
+l
+0%
+20%
+40%
+60%
+0
+400
+800
+Training step
+Evaluation accuracy vs. training step
+base method alone
++ SC
++ SeqSC
+±1
+Mixture-of-Experts Training Without Routing Replay
+5.4
+
+
+SEQSC
+Experiments
+12
+TABLE 2
+Method
+0.01
+0.02
+0.05
+int8
+stale
+average
+mild
+strong
+int8
+stale
+average
+59.9
+59.6
+11.3
+65.1
+68.5
+52.9
+75.0
+44.5
+69.1
+77.5
+66.6
+59.2
+53.0
+30.2
+26.5
+59.3
+45.6
+76.3
+48.6
+58.3
+79.0
+65.6
+66.3
+63.8
+56.5
+68.6
+71.1
+65.3
+78.6
+76.2
+81.5
+85.5
+80.5
+7.1
+4.4
+2.9
+16.4
+57.3
+17.6
+32.6
+10.7
+55.3
+68.8
+41.8
+15.0
+48.5
+59.1
+66.2
+57.3
+49.2
+59.2
+63.9
+62.7
+73.5
+64.8
+66.6
+66.3
+61.1
+70.7
+56.6
+64.3
+79.7
+79.5
+85.4
+85.1
+82.4
+6.5
+5.2
+3.9
+19.7
+68.3
+20.7
+65.8
+4.3
+59.6
+79.5
+52.3
+46.1
+57.0
+58.9
+72.0
+40.6
+54.9
+76.1
+72.9
+82.4
+81.2
+78.1
+67.2
+66.7
+62.4
+64.2
+75.8
+67.2
+80.8
+76.0
+85.3
+85.5
+81.9
+All settings
+Method
+mild
+strong
+int8
+stale
+average
+FP4
+INT4
+average
+average
+73.0
+59.8
+66.0
+78.5
+69.3
+45.8
+46.1
+45.9
+60.0
+74.8
+60.9
+59.4
+81.0
+69.0
+47.5
+45.4
+46.5
+57.3
+78.6
+75.5
+84.1
+85.4
+80.9
+54.0
+52.4
+53.2
+71.9
+21.1
+9.0
+0.4
+71.9
+25.6
+1.5
+7.8
+4.6
+24.5
+69.8
+77.1
+76.8
+74.0
+74.4
+54.1
+44.9
+49.5
+60.1
+79.4
+82.4
+84.6
+84.9
+82.8
+56.5
+53.1
+54.8
+72.8
+48.8
+8.2
+0.2
+79.7
+34.2
+2.0
+6.5
+4.3
+30.6
+76.0
+77.3
+76.8
+79.5
+77.4
+54.5
+50.4
+52.5
+66.8
+79.0
+77.2
+85.1
+86.3
+81.9
+57.0
+52.2
+54.6
+73.4
+Median final evaluation accuracy (%) across all fifteen mismatch settings for Seq-TIS, GSPO, and TOPR alone, with SC,
+and with SeqSC (Qwen3-30B-A3B without routing replay); bold marks the highest accuracy in each column, gray denotes
+baselines without SeqSC, and deltas beside each average show gains over + SC.
+stronger INT4 KV-cache quantization, GSPO + SeqSC lifts evaluation accuracy by 8.2 points over GSPO + SC
+(53.1% vs. 44.9%), and both GSPO + SeqSC (56.5%) and TOPR + SeqSC (57.0%) also lead under FP4 KV
+quantization.
+SeqSC reduces 30B MoE training steps by roughly half at no extra per-step cost. In Figure 6, GSPO + SeqSC
+reaches GSPO + SC’s final training accuracy on Qwen3-30B-A3B in 49% of the steps under FP4 KV and 55%
+under INT4 KV, and TOPR + SeqSC reaches TOPR + SC’s final training accuracy in 45% and 58% of the steps.
+Because SeqSC reads the same top- sampler log-probabilities as SC, trainer step time for GSPO + SeqSC stays
+within 1% of GSPO + SC, translating step reductions directly into wall-clock speedups.
+SeqSC raises evaluation accuracy for every sequence-level RL method from 0.6B to 30B.
+Qwen3-0.6B
+Qwen3-4B
+noise
+noise
+Seq-TIS
+Seq-TIS + SC
+Seq-TIS + SeqSC
++19.7
++14.9
+GSPO
+GSPO + SC
+GSPO + SeqSC
++15.1
++17.6
+TOPR
+TOPR + SC
+TOPR + SeqSC
++12.3
++3.8
+Qwen3-8B
+Qwen3-30B-A3B
+noise
+KV cache
+Seq-TIS
+Seq-TIS + SC
+Seq-TIS + SeqSC
++11.9
++6.7
++14.6
+GSPO
+GSPO + SC
+GSPO + SeqSC
++8.4
++5.3
++12.7
+TOPR
+TOPR + SC
+TOPR + SeqSC
++4.5
++2.1
++6.6
+k
+
+
+SEQSC
+How and Why SeqSC Works
+13
+FIGURE 6
+Mean training accuracy (
+ standard error) on Qwen3-30B-A3B without routing replay for GSPO and TOPR with SC and
+with SeqSC under FP4 (a) and INT4 (b) KV-cache quantization; vertical lines mark when GSPO + SeqSC and GSPO + SC
+reach GSPO + SC’s final accuracy (dotted).
+We now examine three mechanisms behind SeqSC’s stability and accuracy gains: how SeqSC keeps negative
+rollouts and sequence weights active in Section 6.1, how optional stopping and exact centering each contribute
+to stability and zero drift in Section 6.2, and how prefix band widening and per-token clipping further protect
+training under strong noise and staleness in Section 6.3.
+Mean-one normalization preserves negative rollouts under mismatch. Under the sampler 
+, the expected
+log-ratio of a sampled token is strictly negative whenever trainer and sampler disagree: 
+⁠. Averaging token log-ratios across a long response shrinks step-to-step variance while leav-
+ing that negative KL shift intact. On Qwen3-30B-A3B under FP4 KV quantization (Figure 7a, top), early-training
+mismatch averages 0.061 nats per token, pushing GSPO’s length-averaged log-ratio well below its lower bound
+(
+). Because PPO’s one-sided rule checks the lower bound only when 
+, Figure 7a (bot-
+tom) shows that GSPO + SC masks 99 to 100% of tokens on negative rollouts versus under 1% (0.2% on average)
+on positive rollouts. Dividing each step factor by 
+ counteracts that downward shift (Proposition 2(c);
+Appendix E.1): GSPO + SeqSC masks only 14% of negative-rollout tokens and 8 to 10% (9.3% on average) of
+positive-rollout tokens, continuing to learn from incorrect solutions.
+Optional stopping keeps sequence weights active under strong mismatch. For unnormalized sequence ra‐
+tios (
+), 
+ leaves individual factors unchanged, yet the completed product 
+ concentrates near
+ on typical responses of length . In Figure 7b (top), 
+ remains small (0.6 to 2.0 nats) only
+under mild noise (
+ at 0.6B, and mild noise at 4B and 8B); in stronger settings (6.0 to 212 nats),
+completed ratios in Seq-TIS + SC decay toward zero and stall training. Optional stopping avoids this exponen‐
+tial decay by locking the ratio whenever a rollout crosses its upper bound early: 85 to 98% of negative rollouts
+in TOPR + SeqSC reach the bound of 1 within their initial tokens, and 35 to 45% of negative and 24 to 48% of
+positive rollouts in Seq-TIS + SeqSC reach the bound of 2. This keeps Seq-TIS + SeqSC mean weights near one
+Without routing replay, SeqSC reduces 30B MoE training steps by roughly half.
+a
+0%
+10%
+20%
+30%
+40%
+50%
+60%
+0
+200
+400
+600
+800
+Training step
+GSPO: 49% of steps
+Training accuracy
+30B MoE, FP4 KV
+b
+0%
+5%
+10%
+15%
+20%
+25%
+30%
+0
+200
+400
+600
+800
+Training step
+GSPO: 55% of steps
+30B MoE, INT4 KV
+GSPO + SC
+TOPR + SC
+GSPO + SeqSC
+TOPR + SeqSC
+±1
+How and Why SeqSC Works
+6
+SeqSC Keeps Negative Rollouts and Sequence Weights Active
+6.1
+q
+​t
+E
+​[log r
+​(y
+​)] =
+q
+​t
+t
+t
+−KL(q
+​∥p
+​) <
+t
+t
+0
+log 0.9997 ≈−3 × 10−4
+A < 0
+μ
+​ =
+t
+E
+​[r
+​]
+q
+​t
+t
+a
+a = 1
+μ
+​ =
+t
+1
+r(y)
+exp(−KL × T)
+T
+KL × T
+σ ∈{0.01, 0.02}
+
+
+SEQSC
+How and Why SeqSC Works
+14
+FIGURE 7
+(a)  Dividing by 
+ counteracts the 
+ shift in GSPO’s log
+running ratio (
+, top), so GSPO + SeqSC masks only
+14% of Qwen3-30B-A3B negative-rollout tokens versus 99
+to 100% under GSPO + SC (bottom).
+(b)  Optional stopping (
+) keeps Seq-TIS + SeqSC mean
+weights near 
+ across fifteen settings while Seq-TIS + SC
+decays toward zero as 
+ grows (top), rescuing
+accuracy in the four stalled settings (bottom; gains over + SC
+in parentheses).
+across all fifteen settings (Figure  7b, top) and restores accuracy across all four stalled settings (Figure  7b,
+bottom).
+On length-normalized GSPO (
+), optional stopping prevents collapse and exact centering removes
+remaining drift. In Table 3, moving from GSPO + SC to GSPO + SeqSC combines two changes: enforcing the
+band by optional stopping on a mean-one running ratio, and replacing SC’s term with the closed-form centering
+term . Pairing the stopped mean-one ratio with standard token-level SC already lowers normalized drift in the
+tabular MDP (0.13 to 0.25, versus 0.32 to 0.78 under GSPO + SC), prevents collapse at both 
+ and 
+on Qwen3-0.6B (since 
+ keeps single-token variations in 
+ small across candidates ), and masks
+only 7 to 12% of tokens compared with 17 to 41% of whole rollouts under GSPO. Replacing token-level SC with
+SeqSC’s exact centering then eliminates the remaining drift (
+) and further improves median evaluation
+accuracy at both noise levels (Table 3 and Appendix E.1).
+On unnormalized sequence ratios (
+), exact centering is essential to remove the large drift. By con‐
+trast, at 
+, each candidate token’s expected weight 
+ varies across the vocabulary in full proportion to
+ and covaries strongly with 
+. In the tabular MDP at Seq-TIS’s bound of 2 (Appendix A.3), stopping the
+ratio while retaining token-level SC still leaves 0.80 to 0.98 of REINFORCE’s drift, whereas SeqSC’s exact cen‐
+tering eliminates the remaining drift (
+).
+Mean-one normalization preserves GSPO negative rollouts, and stopping keeps weights active.
+a
+Mean-one normalization preserves negative rollouts
+GSPO log running ratio (a = 1/L)
+−KL shift
+(masked on A < 0)
+ ÷ μt: centered
+inside band
+ℓ
+h
+0%
+50%
+100%
+GSPO 30B MoE tokens masked
+Negative (A < 0), FP4
+100%
+14%
+Negative (A < 0), INT4
+99%
+14%
+Positive (A > 0), FP4/INT4
+0.2%
+9.3%
+b
+Optional stopping keeps weights active
+0.0
+0.5
+1.0
+1
+10
+100
+KL × T across 15 settings (nats)
+mild mismatch
+(no stall)
+exponential
+decay
+Seq-TIS + SeqSC (w ≈ 1.00)
+Seq-TIS + SC (w → 0)
+Mean weight
+0%
+40%
+80%
+Seq-TIS evaluation accuracy
+4B, strong noise
+48.6%
+76.2% (+27.6)
+8B, strong noise
+60.9%
+75.5% (+14.6)
+30B, FP4
+47.5%
+54.0% (+6.5)
+30B, INT4
+45.4%
+52.4% (+7.0)
++ SC
++ SeqSC
+μ
+​t
+−KL
+a = 1/L
+a = 1
+1.0
+KL × T
+Optional Stopping Prevents Collapse and Exact Centering Removes Drift
+6.2
+a = 1/L
+c
+​t
+σ = 0.01
+σ = 0.02
+a = 1/L
+W
+​(v)
+t
+v
+< 10−14
+a = 1
+a = 1
+W
+​(v)
+t
+r
+​(v)
+t
+s
+​(v)
+t
+< 10−14
+
+
+SEQSC
+Conclusion
+15
+TABLE 3
+Tabular MDP
+normalized
+evaluation
+collapse
+evaluation
+collapse
+Method
+Change
+drift
+accuracy
+rate
+accuracy
+rate
+GSPO
+–
+0.70 to 1.12
+7.1
+70%
+4.4
+73%
+GSPO + SC
++ SC
+0.32 to 0.78
+15.0
+73%
+48.5
+7%
+Stopped ratio + SC
++ optional stopping
+0.13 to 0.25
+65.3
+0%
+65.7
+0%
+GSPO + SeqSC
++ exact centering
+66.6
+0%
+66.3
+0%
+Stepwise ablation from GSPO to GSPO + SeqSC: tabular MDP drift (Appendix A.3) and Qwen3-0.6B median final evaluation
+accuracy (%) and collapse rate under weight noise 
+ ( mean-one stopped ratio with 
+).
+One standard deviation of prefix band widening prevents premature stopping. Applying GSPO’s narrow
+full-sequence band 
+ unchanged to short prefixes stops rollouts prematurely on normal early-to‐
+ken fluctuations. Under 
+ weight noise on Qwen3-0.6B (Appendix E.2), widening the prefix log-band by
+one standard deviation (
+) improves final training accuracy from 48% (
+) to 65%, and remains robust
+across larger  and wider base bands.
+SeqSC composes cleanly with token-level ratio clipping. Composing per-token TIS clipping 
+ with Equation (6) preserves zero expected drift (Theorem 1 and Proposition 2(g)) while bounding
+single-token policy shifts under stale samplers. On the dense models, adding this token clip to TOPR + SeqSC
+eliminates staleness collapses and lifts evaluation accuracy over TOPR + SC across 0.6B, 4B, and 8B (by up to
+35.2 points at 0.6B, Table 11), with only a small trade-off under noise and quantization. On Qwen3-30B-A3B
+(Appendix C.3), however, per-token clipping lowers accuracy from 54.6% to 52.2%, so TOPR + SeqSC omits it
+there. Seq-TIS + SeqSC retains per-token clipping on every model to curb strong-mismatch collapses (Table 11).
+Default GSPO + SeqSC omits it, and adding it under 64-step staleness at 0.6B (Appendix E.2) lifts evaluation
+accuracy from 56.6% to 75.1%, mirroring how token-level SC pairs with TIS under staleness (Marek & Ryabinin,
+2026).
+Training-inference mismatch introduces reward-independent drift into language model policy gradients, and
+existing score centering cancels that drift only for unweighted or token-level methods. Sequence-level score
+centering (SeqSC) brings exact score centering to sequence-level RL: where SC subtracts the expected score,
+SeqSC subtracts the expected weighted score. By enforcing each base method’s sequence bound sequentially
+via optional stopping, either masking out-of-bound suffixes at zero or clipping them at the stopped ratio,
+SeqSC keeps every candidate token’s expected weight in closed form at each prefix, eliminating drift for any
+policy and sampler at no extra per-step cost.
+Applied to Seq-TIS, GSPO, and TOPR, SeqSC trains Qwen3 models from 4B to 30B and every quantized sam‐
+pler with zero collapses, while improving mean evaluation accuracy over token-level SC across fifteen mis‐
+match settings by 14.6, 12.7, and 6.6 points, respectively. Overall, TOPR + SeqSC achieves the highest evalua‐
+tion accuracy across methods, and on Qwen3-30B-A3B without routing replay GSPO + SeqSC leads in evalua‐
+tion accuracy while reducing the training steps needed to match SC by roughly half. Where RL post-training
+uses token-level weights, standard SC suffices; where it uses sequence-level weights, SeqSC provides its ex‐
+act counterpart.
+On GSPO, optional stopping prevents collapse and exact centering removes remaining drift.
+0.6B, noise 0.01
+0.6B, noise 0.02
+∗
+< 10−14
+σ ∈{0.01, 0.02}
+∗
+z = 1
+Prefix Widening Prevents Premature Stopping and Token Clipping Curbs Staleness
+6.3
+[0.9997, 1.0004]
+σ = 0.05
+z = 1
+z = 0
+z
+g
+​(v) =
+t
+min(r
+​(v), 2)
+t
+Conclusion
+7
+
+
+SEQSC
+References
+16
+DeepSeek-AI. DeepSeek-V3.2: Pushing the frontier of open
+large language models. arXiv preprint arXiv:2512.02556,
+2025. URL https://arxiv.org/abs/2512.02556.
+Yiming Dong, Kun Fu, Haoyu Li, Xinyuan Zhu, Yurou Liu, Lijing
+Shao, Jieping Ye, and Zheng Wang. Probing RLVR train-
+ing instability through the lens of objective-level hacking.
+In Proceedings of the 43rd International Conference on
+Machine Learning, 2026. URL https://openreview.net/forum?
+id=KlGj06E8Wa.
+Lasse Espeholt, Hubert Soyer, Rémi Munos, Karen Simonyan,
+Volodymyr Mnih, Tom Ward, Yotam Doron, Vlad Firoiu, Tim
+Harley, Iain Dunning, Shane Legg, and Koray Kavukcuoglu.
+IMPALA: Scalable distributed deep-RL with importance
+weighted actor-learner architectures. In Proceedings of the
+35th International Conference on Machine Learning (ICML),
+2018.
+FlashInfer contributors. fix(attention): handle extreme nega‐
+tive logits in masked softmax, August 2026. URL https://git
+hub.com/flashinfer-ai/flashinfer/pull/4401.
+Wei Fu, Jiaxuan Gao, Xujie Shen, Chen Zhu, Zhiyu Mei, Chuyi
+He, Shusheng Xu, Guo Wei, Jun Mei, Jiashu Wang, Tongkai
+Yang, Binhang Yuan, and Yi Wu. AReaL: A large-scale asyn‐
+chronous reinforcement learning system for language rea‐
+soning. arXiv preprint arXiv:2505.24298, 2025. URL http
+s://arxiv.org/abs/2505.24298.
+Kanishk Gandhi, Denise Lee, Gabriel Grand, Muxin Liu, Winson
+Cheng, Archit Sharma, and Noah  D. Goodman. Stream of
+search (SoS): Learning to search in language. arXiv pre‐
+print arXiv:2404.03683, 2024. URL https://arxiv.org/abs/24
+04.03683.
+Chang Gao, Chujie Zheng, Xiong-Hui Chen, Kai Dang, Shixuan
+Liu, Bowen Yu, An Yang, Shuai Bai, Jingren Zhou, and Jun-
+yang Lin. Soft adaptive policy optimization. arXiv preprint
+arXiv:2511.20347, 2025. URL https://arxiv.org/abs/2511.20
+347.
+Evan Greensmith, Peter L. Bartlett, and Jonathan Baxter. Vari-
+ance reduction techniques for gradient estimates in rein-
+forcement learning. Journal of Machine Learning Research,
+5:1471–1530, 2004.
+Shuo Han and Ziqing Hu. Baselines and score centering in policy
+gradient estimation. arXiv preprint arXiv:2610.22263, 2026.
+URL https://arxiv.org/abs/2610.22263.
+Horace He and Thinking Machines Lab. Defeating nondetermin-
+ism in LLM inference. Thinking Machines Lab: Connectionism,
+2025. doi: 10.64434/tml.20250910. URL https://thinkingma
+chines.ai/blog/defeating-nondeterminism-in-llm-inference/.
+Zhenyu Hou, Yujiang Li, Jie Tang, and Yuxiao Dong. Single-
+rollout asynchronous optimization for agentic reinforcement
+learning. arXiv preprint arXiv:2607.07508, 2026. URL https://
+arxiv.org/abs/2607.07508.
+Edward L. Ionides. Truncated importance sampling. Journal of
+Computational and Graphical Statistics, 17(2):295–311, 2008.
+doi: 10.1198/106186008X320456.
+Devvrit Khatri, Lovish Madaan, Rishabh Tiwari, Rachit Bansal,
+Sai Surya Duvvuri, Manzil Zaheer, Inderjit S. Dhillon, David
+Brandfonbrener, and Rishabh Agarwal. The art of scaling
+reinforcement learning compute for LLMs. In The Four-
+teenth International Conference on Learning Representa-
+tions, 2026. URL https://openreview.net/forum?id=FMjeC9M
+sws.
+Nicolas Le Roux, Marc G. Bellemare, Jonathan Lebensold,
+Arnaud Bergeron, Joshua Greaves, Alex Fréchette,
+Carolyne Pelletier, Eric Thibodeau-Laufer, Sándor Toth, and
+Sam Work. Tapered off-policy REINFORCE: Stable and effi‐
+cient reinforcement learning for LLMs. arXiv preprint
+arXiv:2503.14286, 2025. URL https://arxiv.org/abs/2503.14
+286.
+Yingru Li, Jiacai Liu, Jiawei Xu, Yuxuan Tong, Ziniu Li, and
+Baoxiang Wang. Trust region masking for long-horizon LLM
+reinforcement learning. In Proceedings of the 43rd In-
+ternational Conference on Machine Learning, volume 306
+of Proceedings of Machine Learning Research, pp. 68742–
+68754, 2026. URL https://proceedings.mlr.press/v306/li26d
+p.html.
+Ling Team. Every step evolves: Scaling reinforcement learning
+for trillion-scale thinking model. arXiv preprint
+arXiv:2510.18855, 2025. URL https://arxiv.org/abs/2510.188
+55.
+Jiacai Liu, Yingru Li, Yuqian Fu, Jiawei Wang, Qian Liu, and Zhuo
+Jiang. When speed kills stability: Demystifying RL collapse
+from the training-inference mismatch, September 2025a.
+URL https://richardli.xyz/rl-collapse.
+Liyuan Liu, Feng Yao, Dinghuai Zhang, Chengyu Dong, Jingbo
+Shang, and Jianfeng Gao. FlashRL: 8bit rollouts, full power
+RL, 2025b. URL https://fengyao.notion.site/flash-rl.
+Wenhan Ma, Hailin Zhang, Liang Zhao, Yifan Song, Yudong
+Wang, Fuli Luo, and Zhifang Sui. Stabilizing MoE reinforce-
+ment learning by aligning training and inference routers.
+In Proceedings of the 43rd International Conference on
+Machine Learning, volume 306 of Proceedings of Machine
+Learning Research, pp. 85320–85343, 2026. URL https://pr
+oceedings.mlr.press/v306/ma26aw.html.
+Martin Marek and Max Ryabinin. Score centering stabilizes
+off-policy reinforcement learning. arXiv preprint
+arXiv:2609.20807, 2026. URL https://arxiv.org/abs/2609.20
+807.
+Microsoft AI Team. MAI-Thinking-1: Building a hill-climbing ma-
+chine. Technical report, 2026. URL https://microsoft.ai/pdf/
+mai-thinking-1.pdf.
+MiniMax. MiniMax-M1: Scaling test-time compute efficiently
+with lightning attention. arXiv preprint arXiv:2506.13585,
+2025. URL https://arxiv.org/abs/2506.13585.
+Sagnik Mukherjee, Lifan Yuan, Pavan Jayasinha, Dilek Hakkani-
+Tür, and Hao Peng. Do we need Adam? Surprisingly strong
+and sparse reinforcement learning with SGD in LLMs. In Pro-
+ceedings of the 43rd International Conference on Machine
+Learning, 2026. URL https://openreview.net/forum?id=z31fd
+V4WRu.
+References
+
+
+SEQSC
+References
+17
+Rémi Munos, Tom Stepleton, Anna Harutyunyan, and Marc G.
+Bellemare. Safe and efficient off-policy reinforcement learn-
+ing. In Advances in Neural Information Processing Systems,
+2016.
+Alexandre Piché, Ehsan Kamalloo, Rafael Pardinas, Xiaoyin
+Chen, and Dzmitry Bahdanau. PipelineRL: Faster on-policy
+reinforcement learning for long sequence generation. arXiv
+preprint arXiv:2509.19128, 2025. URL https://arxiv.org/abs/
+2509.19128.
+Doina Precup, Richard S. Sutton, and Satinder Singh. Eligibility
+traces for off-policy policy evaluation. In Proceedings of the
+Seventeenth International Conference on Machine Learning
+(ICML), pp. 759–766, 2000.
+Prime Intellect Team, Sami Jaghouar, Justus Mattern, Jack Min
+Ong, Jannik Straube, Manveer Basra, Aaron Pazdera, Kushal
+Thaman, Matthew Di Ferrante, Felix Gabriel, Fares Obeid,
+Kemal Erdem, Michael Keiblinger, and Johannes Hagemann.
+INTELLECT-2: A reasoning model trained through glob-
+ally decentralized reinforcement learning. arXiv preprint
+arXiv:2505.07291, 2025. URL https://arxiv.org/abs/2505.07
+291.
+Penghui Qi, Zichen Liu, Xiangxin Zhou, Tianyu Pang, Chao Du,
+Wee Sun Lee, and Min Lin. Defeating the training-inference
+mismatch via FP16. arXiv preprint arXiv:2510.26788, 2025.
+URL https://arxiv.org/abs/2510.26788.
+Penghui Qi, Xiangxin Zhou, Zichen Liu, Tianyu Pang, Chao Du,
+Min Lin, and Wee Sun Lee. Rethinking the trust region in LLM
+reinforcement learning. arXiv preprint arXiv:2602.04879,
+2026. URL https://arxiv.org/abs/2602.04879.
+Zhaopeng Qiu, Shuang Yu, Jingqi Zhang, Shuai Zhang, Xue
+Huang, Jingyi Yang, and Junjie Lai. FP8-RL: A practical and
+stable low-precision stack for LLM reinforcement learning.
+arXiv preprint arXiv:2601.18150, 2026. URL https://arxiv.or
+g/abs/2601.18150.
+Aaditya Ramdas, Peter Grünwald, Vladimir Vovk, and Glenn
+Shafer. Game-theoretic statistics and safe anytime-valid in‐
+ference. Statistical Science, 38(4):576–601, 2023.
+Rajesh Ranganath, Sean Gerrish, and David M. Blei. Black box
+variational inference. In Artificial Intelligence and Statistics
+(AISTATS), 2014.
+John Schulman, Filip Wolski, Prafulla Dhariwal, Alec Radford,
+and Oleg Klimov. Proximal policy optimization algorithms.
+arXiv preprint arXiv:1707.06347, 2017. URL https://arxiv.or
+g/abs/1707.06347.
+Zhihong Shao, Peiyi Wang, Qihao Zhu, Runxin Xu, Junxiao Song,
+Xiao Bi, Haowei Zhang, Mingchuan Zhang, Y.K. Li, Y. Wu,
+and Daya Guo. DeepSeekMath: Pushing the limits of math-
+ematical reasoning in open language models. arXiv preprint
+arXiv:2402.03300, 2024. URL https://arxiv.org/abs/2402.03
+300.
+Guangming Sheng, Chi Zhang, Zilingfeng Ye, Xibin Wu, Wang
+Zhang, Ru  Zhang, Yanghua Peng, Haibin Lin, and Chuan
+Wu. HybridFlow: A flexible and efficient RLHF framework.
+arXiv preprint arXiv:2409.19256, 2024. URL https://arxiv.or
+g/abs/2409.19256.
+George Tucker, Surya Bhupatiraju, Shixiang Gu, Richard  E.
+Turner, Zoubin Ghahramani, and Sergey Levine. The mirage
+of action-dependent baselines in reinforcement learning. In
+Proceedings of the 35th International Conference on Machine
+Learning (ICML), 2018.
+verl contributors. Rollout correction. verl documentation and
+source, main branch at commit b17218b, 2026. URL https://
+verl.readthedocs.io/en/latest/algo/rollout_corr.html.
+Accessed 2026-11-06.
+Abraham Wald. Sequential tests of statistical hypotheses. The
+Annals of Mathematical Statistics, 16(2):117–186, 1945.
+David Williams. Probability with Martingales. Cambridge Uni-
+versity Press, 1991.
+Haocheng Xi, Charlie Ruan, Peiyuan Liao, Yujun Lin, Han Cai,
+Yilong Zhao, Shuo Yang, Kurt Keutzer, Song Han, and Ligeng
+Zhu. Jet-RL: Enabling on-policy FP8 reinforcement learning
+with unified training and rollout precision flow. arXiv pre-
+print arXiv:2601.14243, 2026. URL https://arxiv.org/abs/260
+1.14243.
+An  Yang, Anfeng Li, Baosong Yang, Beichen Zhang, Binyuan
+Hui, Bo Zheng, Bowen Yu, Chang Gao, et al. Qwen3 techni‐
+cal report. arXiv preprint arXiv:2505.09388, 2025. URL htt
+ps://arxiv.org/abs/2505.09388.
+Feng Yao, Liyuan Liu, Dinghuai Zhang, Chengyu Dong, Jingbo
+Shang, and Jianfeng Gao. On the rollout-training mismatch in
+modern RL systems. In NeurIPS 2025 Workshop on Efficient
+Reasoning, 2025. URL https://openreview.net/forum?id=8M
+Hqvb4lK9. Blog version: https://fengyao.notion.site/off-poli
+cy-rl.
+Chenlu Ye, Xuanchang Zhang, Yifan Hao, Zhou Yu, Ziji Zhang,
+Abhinav Gullapalli, Hao Chen, Jing Huang, and Tong Zhang.
+Adaptive layerwise perturbation: Unifying off-policy correc‐
+tions for LLM RL. arXiv preprint arXiv:2603.19470, 2026.
+URL https://arxiv.org/abs/2603.19470.
+Qiying Yu, Zheng Zhang, Ruofei Zhu, et al. DAPO: An open-
+source LLM reinforcement learning system at scale. arXiv
+preprint arXiv:2503.14476, 2025. URL https://arxiv.org/abs/
+2503.14476.
+Yuzhong Zhao, Yue Liu, Junpeng Liu, Jingye Chen, Xun Wu,
+Yaru Hao, Tengchao Lv, Shaohan Huang, Lei Cui, Qixiang Ye,
+Fang Wan, and Furu Wei. Geometric-mean policy optimiza-
+tion. In The Fourteenth International Conference on Learning
+Representations, 2026. URL https://openreview.net/forum?i
+d=nCEs0tSwc2.
+Chujie Zheng, Kai Dang, Bowen Yu, Mingze Li, Huiqiang Jiang,
+Junrong Lin, Yuqiong Liu, Hao Lin, Chencan Wu, Feng Hu,
+An  Yang, Jingren Zhou, and Junyang Lin. Stabilizing rein‐
+forcement learning with LLMs: Formulation and practices.
+arXiv preprint arXiv:2512.01374, 2025a. URL https://arxiv.or
+g/abs/2512.01374.
+Chujie Zheng, Shixuan Liu, Mingze Li, Xiong-Hui Chen, Bowen
+Yu, Chang Gao, Kai Dang, Yuqiong Liu, Rui Men, An Yang,
+Jingren Zhou, and Junyang Lin. Group sequence policy op‐
+timization. arXiv preprint arXiv:2507.18071, 2025b. URL htt
+ps://arxiv.org/abs/2507.18071.
+Tianle Zhong, Neiwen Ling, Yifan Pi, Zijun Wei, Tianshu Yu,
+Geoffrey Fox, Peng Wu, and Xiao Yu. Diagnosing training in-
+ference mismatch in LLM reinforcement learning via a zero-
+mismatch reference. arXiv preprint arXiv:2605.14220, 2026.
+URL https://arxiv.org/abs/2605.14220.
+
+
+SEQSC
+Formal Proofs and Exact Tabular Drift
+18
+□
+Appendix Contents
+Appendix A
+Formal Proofs and Exact Tabular Drift
+expands Sections 3, 4.1 and 4.2
+Appendix B
+Method Configurations and Implementation
+expands Sections 4.3 and 4.4
+Appendix C
+Experimental Setup and Protocol
+expands Section 5.1
+Appendix D
+Complete Experimental Results
+expands Sections 5.2 to 5.4
+Appendix E
+Extended Analysis and Ablations
+expands Section 6
+Appendix F
+Related Work
+expands Sections 1 and 2
+This appendix provides the formal martingale setup, exactness proofs, and exact tabular drift enumeration supporting
+Sections 3, 4.1 and 4.2.
+Probabilistic setup. Fix an input prompt and a finite vocabulary 
+. The sampler  generates tokens 
+ autore‐
+gressively until emitting an end-of-sequence token or reaching the maximum length , so the response length 
+ is
+a bounded stopping time with respect to the natural filtration 
+. Conditioning on a live prefix 
+(
+) is conditioning on 
+; we call any quantity determined by 
+ alone predictable (
+-measurable). At every
+live prefix, we assume that the differentiable policy 
+ and the sampler 
+ are strictly posi‐
+tive on a common support 
+ (summing over 
+, where 
+⁠), and we take the score
+ with the prefix 
+ and sampler  held fixed. This ensures both 
+and 
+⁠; throughout this appendix, all expectations and centering sums are evaluated
+under the full distribution 
+ (the top- tail model used in training is analyzed in Appendix B.2). For 
+, we set 
+and assign zero score and zero centering after the end of the response. Fixing either advantage sign (
+ or 
+),
+sign-dependent bounds (such as PPO’s one-sided rule) select a predictable bound 
+ at each step, matching the exact‐
+ness convention for sign-dependent token-level clipping in Marek & Ryabinin (2026). When both the exponent 
+ and
+bound 
+ are 
+-measurable, 
+ (with 
+ if 
+ for all 
+) is a stopping time sat‐
+isfying 
+.
+PROPOSITION 1
+Drift of token-level SC on sequence-level weights
+Let 
+ be any sequence-level weight and, on 
+, define 
+⁠.
+Proof. (a) On 
+, conditioning on 
+ gives 
+⁠, while predictability of  gives 
+⁠; subtracting yields 
+. (b) Because prefix importance ratios form a martingale
+with 
+ for 
+, 
+ on 
+. Hence 
+ and 
+, giv-
+ing covariance 
+; since 
+ and 
+ on 
+, prefix change of measure gives
+⁠.
+Proof of Theorem 1. Fix either sign of 
+ so that 
+ is 
+-measurable at every step (writing 
+ for the general pre‐
+dictable exponent of Proposition 2(c), with 
+ in Theorem 1), and let 
+. For any predictable per-token
+factor 
+ (
+ in Theorem 1, and general predictable 
+ in Proposition 2(g)), we establish the prefix-level identity
+Formal Proofs and Exact Tabular Drift
+A
+V
+q
+y
+​, y
+​, …
+1
+2
+L
+T ≤L
+F
+​ =
+t
+σ(y
+​, … , y
+​)
+1
+min(t,T)
+y
+​
+<t
+t ≤T
+F
+​
+t−1
+y
+​
+<t
+F
+​
+t−1
+p
+​(⋅) =
+t
+p
+​(⋅∣
+θ
+y
+​)
+<t
+q
+​(⋅) =
+t
+q(⋅∣y
+​)
+<t
+S
+​ ⊆
+t
+V
+S
+​t
+​p
+​(v) =
+∑v∈S
+​t
+t
+​q
+​(v) =
+∑v∈S
+​t
+t
+1
+s
+​(v) =
+t
+∇log p
+​(v)
+θ
+t
+y
+​
+<t
+q
+E
+​[r
+​] =
+q
+​t
+t
+q
+​(v) (p
+​(v)/q
+​(v)) =
+∑v∈S
+​t
+t
+t
+t
+1
+​p
+​(v) s
+​(v) =
+∑v∈S
+​t
+t
+t
+∇
+​
+​p
+​(v) =
+θ ∑v∈S
+​t
+t
+0
+q
+​t
+k
+t > T
+f
+​ ≡
+t
+1
+A ≥0
+A < 0
+B
+​t
+a
+​t
+B
+​t
+F
+​
+t−1
+τ = min{t ≤T : M
+​ ∈
+t / B
+​}
+t
+τ = T + 1
+M
+​ ∈
+t
+B
+​t
+t ≤T
+min(τ, T) ≤L
+Token-Level SC Drift on Sequence-Level Weights
+A.1
+w(y)
+{t ≤T}
+W
+​(v) =
+t
+E
+​[w(y) ∣
+q
+F
+​, y
+​ =
+t−1
+t
+v]
+On 
+, weighting token-level centered scores by 
+ leaves conditional expectation 
+⁠, establishing Equation (4).
+(a)
+{t ≤T}
+w(y)
+E
+​[w(y)(s
+​(y
+​) −
+q
+t
+t
+​) ∣
+sˉt
+F
+​] =
+t−1
+Cov
+​(W
+​(y
+​), s
+​(y
+​))
+q
+​t
+t
+t
+t
+t
+For the unclipped sequence ratio 
+, this conditional covariance on 
+ equals 
+with 
+. Averaged over prefixes under a constant advantage 
+, position  acquires drift
+⁠, equal in form and opposite in sign to unweighted REINFORCE’s drift 
+⁠,
+whereas unclipped 
+ alone has zero drift.
+(b)
+w(y) = r(y)
+{t ≤T}
+−M
+​
+t−1 sˉt
+M
+​ =
+t−1
+​r
+​(y
+​)
+∏u<t
+u
+u
+A
+t
+−A E
+​[1{t ≤
+p
+T}
+​]
+sˉt
++A E
+​[1{t ≤
+q
+T}
+​]
+sˉt
+r(y)
+{t ≤T}
+Ft
+E
+​[w(y) s
+​(y
+​) ∣
+q
+t
+t
+F
+​] =
+t−1
+E
+​[W
+​s
+​]
+q
+​t
+t
+t
+​sˉt
+E
+​[w(y)
+​ ∣
+q
+sˉt
+F
+​] =
+t−1
+E
+​[W
+​] E
+​[s
+​]
+q
+​t
+t
+q
+​t
+t
+Cov
+​(W
+​(y
+​), s
+​(y
+​))
+q
+​t
+t
+t
+t
+t
+r
+​ ≡
+u
+1
+u > T W
+​(v) =
+t
+M
+​r
+​(v)
+t−1
+t
+{t ≤T}
+E
+​[W
+​s
+​] =
+q
+​t
+t
+t
+M
+​
+​p
+​(v) s
+​(v) =
+t−1 ∑v
+t
+t
+0
+E
+​[W
+​] =
+q
+​t
+t
+M
+​
+t−1
+−M
+​
+​
+t−1 sˉt
+{t ≤T} ∈F
+​
+t−1
+M
+​ =
+t−1
+p(y
+​)/q(y
+​)
+<t
+<t
+{t ≤T}
+E
+​[1{t ≤
+q
+T} M
+​
+​] =
+t−1 sˉt
+E
+​[1{t ≤
+p
+T}
+​]
+sˉt
+Exactness of SeqSC and Special Cases
+A.2
+A
+(a
+​, B
+​)
+t
+t
+F
+​
+t−1
+a
+​t
+a
+​ ≡
+t
+a
+M
+​ =
+stop
+M
+​
+min(τ,T)
+g
+​(v)
+t
+g
+​ ≡
+t
+1
+g
+​t
+
+
+SEQSC
+Formal Proofs and Exact Tabular Drift
+19
+□
+□
+(10)
+for every 
+, where 
+ with 
+ given by Equation  (9). Because 
+ is 
+-measurable on 
+ and 
+ (with 
+ for 
+), the running product 
+ is a martingale under  with 
+. Since 
+ is a bounded stopping time, Doob’s optional stopping
+theorem implies that the stopped process 
+ (
+) is also a martingale with terminal value 
+and 
+⁠.
+Fix 
+. Because 
+ is a stopping time, 
+⁠; restricting “no earlier boundary crossing” to
+live prefixes gives 
+ and 
+(accounting for early termination 
+, where 
+). First consider stop-and-mask, where 
+. On 
+, 
+ is determined once 
+ is drawn, and 
+ on 
+; since
+ is 
+-measurable, conditioning through 
+ gives
+matching 
+ under stop-and-mask in Equation (9) (at a crossing 
+, 
+ whereas 
+ can remain nonzero;
+for 
+, 
+).
+Next consider stop-and-clip, where 
+ for all 
+. On 
+, 
+, so 
+⁠; on 
+, 
+, so 
+. Averaging over 
+ yields
+ on 
+ and 
+ on 
+, matching 
+ under
+stop-and-clip in Equation (9). Setting 
+, summing Equation (10) over 
+, and taking expectations under 
+gives 
+ for any constant advantage  of the fixed sign.
+Remark (Rollout sum versus realized token-count normalization). Theorem 1 applies directly to the rollout sum 
+(and to any batch sum divided by a fixed constant). When a batch sum 
+ is divided by the realized batch
+token count 
+ as in Equation (17) (Appendix C), a constant advantage implies 
+ and hence the ex‐
+act identity 
+, which can be nonzero in finite batches when 
+ is random and vanishes under a
+fixed divisor.
+COROLLARY 1
+Covariance form of the learning signal
+If the advantage 
+ selects the same sign rule almost surely under  (
+ a.s. or 
+ a.s.), token ’s centered
+update 
+ on 
+ satisfies
+(11)
+More generally, for any signed advantage 
+, let 
+ and let 
+ denote the
+centered score evaluated on every continuation under the fixed predictable rule for 
+ and for 
+, respec‐
+tively. Then on 
+,
+Proof of Corollary 1. When 
+ selects a single sign rule almost surely under , 
+ is predictable and Equation (10)
+gives 
+ on 
+ for 
+. By the covariance identity, 
+⁠; since 
+ is 
+-measurable, dropping it from the second argument yields Equation (11) (when 
+, 
+, and
+ on 
+, 
+, recovering Equation  (2)). For a general advantage taking both signs, 
+holds pointwise on 
+ (including when 
+, where 
+). Applying Equation (10) once to the fixed posi‐
+tive-sign rule and once to the fixed negative-sign rule on every continuation under  (without conditioning on the real‐
+ized sign of 
+, which could alter the future token law) gives 
+ on 
+, and linearity
+with the covariance identity yields the two-term decomposition.
+PROPOSITION 2
+Special cases and step-factor properties
+Under the setup of Theorem 1, for the SeqSC update of Equation (6):
+E
+​[ 1{t ≤
+q
+T} w
+​ g
+​(y
+​) s
+​(y
+​)
+​F
+​] =
+t
+t
+t
+t
+t
+t−1
+1{t ≤T} c
+​t
+t ∈{1, … , L}
+c
+​ =
+t
+​q
+​(v) W
+​(v) g
+​(v) s
+​(v)
+∑v
+t
+t
+t
+t
+(w
+​, W
+​(v))
+t
+t
+μ
+​ =
+t
+​q
+​(v) r
+​(v)
+>
+∑v
+t
+t
+a
+​t
+0
+F
+​
+t−1
+{t ≤T}
+E
+​[f
+​] =
+q
+​t
+t
+1
+f
+​ ≡
+t
+1
+t > T
+M
+​ =
+t
+​f
+​(y
+​)
+∏u=1
+t
+u
+u
+q
+M
+​ =
+0
+1
+min(τ, T) ≤L
+N
+​ =
+s
+M
+​
+min(s,τ,T) s = 0, … , L
+N
+​ =
+L
+Mstop
+E
+​[M
+​ ∣
+q
+stop
+F
+​] =
+t
+N
+​t
+t ≤L
+T
+{t ≤T} = {T ≤t −1} ∈
+c
+F
+​
+t−1
+{t ≤T, t ≤τ} = {t ≤T} ∩
+​{M
+​ ∈
+⋂u<t
+u
+B
+​} ∈
+u
+F
+​
+t−1
+{t ≤T, t > τ} = {t ≤T} ∖{t ≤T, t ≤τ} ∈F
+​
+t−1
+T < t −1
+τ = T + 1 < t
+w
+​ =
+t
+M
+​1{t <
+stop
+τ}
+{t ≤T} {t < τ} = {t ≤τ} ∩{M
+​ ∈
+t
+B
+​} ∈
+t
+F
+​t
+y
+​t
+N
+​ =
+t
+M
+​t
+{t ≤T, t < τ}
+g
+​(y
+​) s
+​(y
+​)
+t
+t
+t
+t
+F
+​t
+F
+​t
+​
+​
+E
+​[1{t ≤T} M
+​1{t < τ} g
+​(y
+​) s
+​(y
+​)
+​F
+​]
+q
+stop
+t
+t
+t
+t
+t−1
+= E
+​[1{t ≤T, t ≤τ} 1{M
+​ ∈B
+​} g
+​(y
+​) s
+​(y
+​) E
+​[N
+​ ∣F
+​]
+​F
+​]
+q
+t
+t
+t
+t
+t
+t
+q
+L
+t
+t−1
+= 1{t ≤T, t ≤τ}
+​q
+​(v) M
+​f
+​(v) 1{M
+​f
+​(v) ∈B
+​} g
+​(v) s
+​(v),
+v
+∑
+t
+t−1 t
+t−1 t
+t
+t
+t
+1{t ≤T} c
+​t
+t = τ w
+​ =
+τ
+0
+c
+​τ
+t > τ W
+​(v) =
+t
+0
+w
+​ =
+t
+M
+​
+stop
+t ≤T
+{t ≤T, t ≤τ} min(t, τ, T) = t
+E
+​[N
+​ ∣
+q
+L
+F
+​] =
+t
+N
+​ =
+t
+M
+​ =
+t
+M
+​f
+​(y
+​)
+t−1 t
+t
+{t ≤T, t > τ} min(t, τ, T) = τ
+E
+​[N
+​ ∣
+q
+L
+F
+​] =
+t
+N
+​ =
+t
+M
+​τ
+y
+​ ∼
+t
+q
+​t
+​q
+​(v) M
+​f
+​(v) g
+​(v) s
+​(v)
+∑v
+t
+t−1 t
+t
+t
+{t ≤T, t ≤τ}
+​q
+​(v) M
+​g
+​(v) s (v)
+∑v
+t
+τ
+t
+t
+{t ≤T, t > τ}
+1{t ≤T} c
+​t
+g
+​ ≡
+t
+1
+t = 1, … , L
+q
+E
+​[
+​
+​] =
+y∼q g^SeqSC
+0
+A
+​
+​
+g^SeqSC
+G =
+​
+​
+​
+∑i g^SeqSC,i
+N =
+​T >
+∑i
+i
+0
+E
+​[G] =
+q
+0
+E [G/N] =
+q
+Cov
+​(G, N
+)
+q
+−1
+T
+​i
+A
+q A ≥0
+A < 0
+t
+​
+​ =
+g^t
+A w
+​g
+​(y
+​) s
+​(y
+​) −
+t
+t
+t
+t
+t
+A c
+​t
+{t ≤T}
+E
+​[
+​
+​
+​F
+​] =
+q g^t
+t−1
+Cov
+​(A, w
+​g
+​(y
+​) s
+​(y
+​)
+​F
+​).
+q
+t
+t
+t
+t
+t
+t−1
+A
+A
+=
+±
+max(±A, 0)
+X
+​ =
+t
+±
+w
+​g
+​(y
+​) s
+​(y
+​) −
+t
+±
+t
+±
+t
+t
+t
+c
+​
+t
+±
+A ≥0
+A < 0
+{t ≤T}
+E
+​[
+​
+​
+​F
+​] =
+q g^t
+t−1
+Cov
+​(A , X
+​
+​F
+​) −
+q
++
+t
++
+t−1
+Cov
+​(A , X
+​
+​F
+​).
+q
+−
+t
+−
+t−1
+A
+q (a
+​, B
+​, g
+​)
+t
+t
+t
+E
+​[X
+​ ∣
+q
+t
+F
+​] =
+t−1
+0
+{t ≤T}
+X
+​ =
+t
+w
+​g
+​(y
+​) s
+​(y
+​) −
+t
+t
+t
+t
+t
+c
+​t
+E
+​[A X
+​ ∣
+q
+t
+F
+​] =
+t−1
+Cov
+​(A, X
+​ ∣
+q
+t
+F
+​)
+t−1
+c
+​t
+F
+​
+t−1
+a = 0 g
+​ ≡
+t
+1
+1 ∈B
+​t
+{t ≤T} w
+​ ≡
+t
+1
+​
+​ =
+g^t
+A X
+​ −
++
+t
++
+A X
+​
+−
+t
+−
+{t ≤T}
+A = 0
+A
+=
++
+A
+=
+−
+0
+q
+A
+E
+​[X
+​ ∣
+q
+t
++
+F
+​] =
+t−1
+E
+​[X
+​ ∣
+q
+t
+−
+F
+​] =
+t−1
+0
+{t ≤T}
+
+
+SEQSC
+Formal Proofs and Exact Tabular Drift
+20
+TABLE 4
+Base method
+Centering variant
+Normalized drift
+Unclipped sequence ratio
+none
+token-level SC
+0.93 to 0.99
+REINFORCE
+SC
+TIS
+none
+0.02 to 0.16
+SC
+Seq-TIS
+none
+0.12 to 0.24
+token-level SC
+0.35 to 0.87
+stopped ratio + token-level SC
+0.80 to 0.98
+SeqSC (stop-and-clip)
+SeqSC (stop-and-clip) + TIS
+SeqSC (clip on 
+, mask on 
+) + TIS
+GSPO
+none
+0.70 to 1.12
+token-level SC
+0.32 to 0.78
+stopped ratio + token-level SC
+0.13 to 0.25
+SeqSC (stop-and-mask)
+TOPR
+none
+1.00
+token-level SC
+0.22 to 0.44
+stopped ratio + token-level SC
+0.28 to 0.50
+SeqSC (stop-and-clip)
+SeqSC (stop-and-clip) + TIS
+Exact constant-advantage drift normalized by unweighted REINFORCE (worst-case sign of 
+), reported as the range
+across three 
+ configurations.
+If 
+, 
+, and 
+ at every live prefix, then 
+⁠, recovering unweighted score
+centering (REINFORCE + SC).
+(a)
+a = 0 g
+​ ≡
+t
+1
+1 ∈B
+​t
+​
+​ =
+g^SeqSC
+A
+​(s
+​(y
+​) −
+∑t=1
+T
+t
+t
+​)
+sˉt
+On-policy (
+), if 
+ and 
+ at every live prefix, then 
+⁠, recovering standard
+REINFORCE.
+(b)
+p = q
+g
+​ ≡
+t
+1
+1 ∈B
+​t
+​
+​ =
+g^SeqSC
+A
+​s
+​(y
+​)
+∑t=1
+T
+t
+t
+Theorem  1 holds for any predictable step-dependent exponent 
+. For 
+, Jensen’s inequal-
+ity gives 
+ and 
+⁠; under small mismatch 
+ (
+) at
+a fixed prefix and 
+, 
+⁠, so 
+⁠.
+(c)
+a
+​ ≥
+t
+0
+0 < a
+​ <
+t
+1
+μ
+​ ≤
+t
+(E
+​[r
+​])
+=
+q
+​t
+t
+a
+​t
+1
+a
+​E
+​[log r
+​] ≤
+t
+q
+​t
+t
+E
+​[log f
+​] ≤
+q
+​t
+t
+0
+r
+​ =
+t
+1 + ϵh E
+​[h] =
+q
+​t
+0
+a
+​t log μ
+​ =
+t
+−
+​a
+​(1 −
+2
+1
+t
+a
+​) ϵ E
+​[h ] +
+t
+2
+q
+​t
+2
+O(ϵ ) =
+3
+−a
+​(1 −
+t
+a
+​) KL(q ∥p
+​) +
+t
+t
+t
+O(ϵ )
+3
+E
+​[log f
+​] =
+q
+​t
+t
+−a
+​KL(q
+​∥p
+​) +
+t
+2
+t
+t
+O(ϵ )
+3
+Setting 
+ in Equation (7) gives 
+ and 
+, the exact prefix importance ratio.
+(d)
+a = 1
+μ
+​ =
+t
+1
+M
+​ =
+t
+​r
+​(y
+​)
+∏u=1
+t
+u
+u
+For any upper stopping threshold 
+, Theorem 1 holds unchanged when 
+ at 
+ is replaced by the over‐
+shoot-capped unit-mean factor 
+ with 
+.
+(e)
+c > 0
+f
+​t
+a = 1
+​(v) =
+f~
+t
+min(r
+​(v), c/M
+​) +
+t
+t−1
+η
+​t
+η
+​ =
+t
+1 −E
+​[min(r
+​, c/M
+​)]
+q
+​t
+t
+t−1
+Stop-and-clip (
+ for all 
+) equivalently corresponds to setting the predictable exponent 
+ under an unbounded set 
+, centering positions 
+ by 
+ and po-
+sitions 
+ by 
+.
+(f)
+w =
+t
+M
+​
+stop
+t ≤T
+a
+​ =
+t
+′
+a
+​1{t ≤
+t
+τ}
+B
+​ =
+t
+′
+(0, ∞)
+t ≤τ
+​q
+​(v) M
+​f
+​(v) s
+​(v)
+∑v
+t
+t−1 t
+t
+t > τ
+M
+​
+​
+τ sˉt
+If for each candidate 
+, 
+ is determined by prefix 
+ (such as 
+), then 
+ satisfies Equation (10) under both stop-and-mask and stop-and-clip, centering po-
+sitions 
+ under stop-and-clip by 
+ and recovering token-level SC composed with
+ (Marek & Ryabinin, 2026) at 
+ whenever 
+ on 
+.
+(g)
+v
+g
+​(v)
+t
+y
+​
+<t
+g
+​(v) =
+t
+min(r
+​(v), c
+​)
+t
+tok
+c
+​ =
+t
+​q
+​(v) W
+​(v) g
+​(v) s
+​(v)
+∑v
+t
+t
+t
+t
+t > τ
+M
+​q
+​(v) g
+​(v) s
+​(v)
+τ ∑v
+t
+t
+t
+g
+​t
+a = 0
+1 ∈B
+​t
+{t ≤T}
+SeqSC cancels the tabular MDP drift left by token-level SC on sequence ratios.
+< 10−14
+< 10−14
+< 10−14
+< 10−14
+< 10−14
+A ≥0
+A < 0
+< 10−14
+< 10−14
+< 10−14
+< 10−14
+A
+(V , T, σ)
+
+
+SEQSC
+Method Configurations and Implementation
+21
+□
+Proof. (a) At 
+ with 
+, 
+ gives 
+ on 
+, so 
+, 
+, and 
+. (b) When
+ with 
+, 
+ gives 
+ and 
+ on 
+, so 
+ and 
+. (c) The proof
+of Theorem  1 uses only 
+ and that  is a stopping time, both preserved when 
+ is 
+-measurable. For
+, concavity of 
+ on 
+ gives 
+ (so 
+ and 
+⁠), while concavity of 
+ gives 
+⁠. Expanding 
+ and 
+ under 
+ yields 
+ and
+⁠. (d) At 
+, 
+. (e) On 
+, 
+, so both 
+and 
+ are 
+-measurable with 
+ and 
+, so Theorem 1 applies directly. (f) Since
+, 
+ is predictable on 
+; setting 
+ for 
+ and 
+ for 
+ preserves unit condi-
+tional mean with terminal product 
+. (g) Because 
+ is 
+-measurable for each 
+, 
+ is 
+-
+measurable, so Equation (10) applies directly with 
+ for 
+ under stop-and-clip and 
+ at 
+ when
+.
+To verify Proposition 1 and Theorem 1 numerically without Monte Carlo sampling error, we evaluate exact expected gra‐
+dients in a tabular autoregressive MDP over vocabulary size 
+ and horizon 
+ with prefix-indexed logits, paired with a
+sampler that perturbs trainer logits by fixed Gaussian noise of scale . Enumerating all 
+ rollouts gives the exact ex‐
+pected gradient under constant advantage, normalized by unweighted REINFORCE’s drift across three 
+ config‐
+urations: (4, 6, 0.3), (4, 6, 1), and (3, 9, 0.5), averaged over three random initializations per configuration (Table 4).
+Unclipped sequence importance sampling (
+) has zero drift alone, whereas adding token-level SC introduces
+0.93 to 0.99 of REINFORCE’s drift (Proposition 1). Bounded sequence-level methods (Seq-TIS, GSPO, and TOPR) leave
+substantial drift both alone and with token-level SC: for example, on negative rollouts in GSPO, token-level SC leaves
+normalized drift of 0.78, 0.44, and 0.32 from the lowest to highest noise scale. By contrast, every SeqSC configuration
+eliminates drift up to floating-point precision (
+), whether masking tokens from  onward under stop-and-mask
+(which masks 3 to 6% of tokens in GSPO + SeqSC and 4 to 24% of negative-rollout tokens when negative rollouts use
+stop-and-mask in Seq-TIS), holding them at 
+ under stop-and-clip, or composing with per-token clipping.
+This appendix provides the finite-length prefix calibration formulas, complete method comparison, configuration-level
+exactness verification, top- evaluation, and reference JAX implementation supporting Sections 4.3 and 4.4.
+Prefix band widening for GSPO. Because GSPO’s band 
+ is calibrated for completed rollouts of up to 
+ tokens,
+GSPO + SeqSC widens the log-band at prefix  according to the remaining fluctuation of 
+:
+(12)
+where 
+ counts completion tokens generated up to position  and 
+ estimates the average per-token log-ratio variance
+along the prefix. Over 
+ remaining steps, 
+ accumulates variance approximately equal to 
+;
+setting 
+ widens the band by one standard deviation (Figure 8). Because 
+ is computed from next-token
+candidate distributions at prefix 
+ rather than the sampled token 
+, 
+ is predictable. Under PPO’s one-sided rule,
+ checks only the upper bound 
+, while 
+ checks the lower bound 
+ together with dual clipping at  from
+verl’s GSPO implementation (Sheng et al., 2024).
+Overshoot capping for TOPR and Seq-TIS. When bounding an unnormalized sequence ratio (
+) at an upper stop‐
+ping threshold 
+ (
+ for Seq-TIS and 
+ for negative rollouts in TOPR), an uncapped factor 
+ could
+jump from 
+ to 
+ in one high-ratio step and inflate 
+ across the rollout. To bound single-step over‐
+shoot while preserving unit conditional mean, we cap each step factor at 
+ and add back the truncated probability
+mass as a predictable shift 
+:
+(13)
+setting 
+. Because both 
+ and 
+ depend only on prefix 
+, 
+ holds identically for
+every 
+ (Proposition 2(e)). When 
+, 
+ for any trainer and sampler: without a boundary crossing
+, and at a crossing 
+ we have 
+ and hence 
+ (at
+most  for Seq-TIS and at most  for TOPR; see Algorithms 2 and 3). Table 5 summarizes the token-level and sequence-
+level policy-gradient methods in a unified comparison extending Marek & Ryabinin (2026).
+a = 0
+g
+​ ≡
+t
+1 f
+​ ≡
+t
+1
+M
+​ ≡
+t
+1 ∈B
+​t
+{t ≤T}
+τ = T + 1 w
+​ =
+t
+W
+​(v) =
+t
+1
+c
+​ =
+t
+​sˉt
+p = q
+g
+​ ≡
+t
+1 r
+​ ≡
+t
+1
+f
+​ ≡
+t
+1
+M
+​ ≡
+t
+1 ∈B
+​t
+{t ≤T}
+τ = T + 1
+c
+​ =
+t
+​p
+​(v) s
+​(v) =
+∑v
+t
+t
+0
+E
+​[f
+​] =
+q
+​t
+t
+1
+τ
+at
+F
+​
+t−1
+0 < a
+​ <
+t
+1
+x ↦xa
+​t
+(0, ∞)
+μ
+​ =
+t
+E
+​[r
+​] ≤
+q
+​t
+t
+a
+​t
+(E
+​[r
+​])
+=
+q
+​t
+t
+a
+​t
+1
+log μ
+​ ≤
+t
+0
+E
+​[log f
+​] =
+q
+​t
+t
+a
+​E
+​[log r
+​] −
+t
+q
+​t
+t
+log μ
+​ ≥
+t
+a
+​E
+​[log r
+​]
+t
+q
+​t
+t
+log
+E
+​[log f
+​] ≤
+q
+​t
+t
+log E
+​[f
+​] =
+q
+​t
+t
+0
+(1 + ϵh)
+=
+a
+​t
+1 + a
+​ϵh −
+t
+​a
+​(1 −
+2
+1
+t
+a
+​)ϵ h +
+t
+2
+2
+O(ϵ )
+3
+−log(1 + ϵh) = −ϵh +
+​ϵ h +
+2
+1 2
+2
+O(ϵ )
+3
+E
+​[h] =
+q
+​t
+0
+log μ
+​ =
+t
+−
+​a
+​(1 −
+2
+1
+t
+a
+​)ϵ E
+​[h ] +
+t
+2
+q
+​t
+2
+O(ϵ )
+3
+KL(q
+​∥p
+​) =
+t
+t
+E
+​[−log r
+​] =
+q
+​t
+t
+​ϵ E
+​[h ] +
+2
+1 2
+q
+​t
+2
+O(ϵ )
+3
+a = 1 μ
+​ =
+t
+​p
+​(v) =
+∑v
+t
+1
+{t ≤T} M
+​ >
+t−1
+0
+c/Mt−1
+η
+​ =
+t
+1 −E
+​[min(r
+​, c/M
+​)]
+q
+​t
+t
+t−1
+F
+​
+t−1
+E
+​[
+​
+​] =
+q
+​t f~
+t
+1
+​
+​ >
+f~
+t
+0
+{t ≤T, t ≤τ} ∈F
+​
+t−1 a
+​t
+′
+{t ≤T}
+f
+​ =
+t
+′
+f
+​t
+t ≤τ
+f
+​ =
+t
+′
+1
+t > τ
+M
+​ =
+T
+′
+M
+​
+stop
+g
+​(v)
+t
+F
+​
+t−1
+v ∈V g
+​(y
+​) s
+​(y
+​)
+t
+t
+t
+t
+F
+​t
+W
+​(v) =
+t
+M
+​τ
+t > τ
+W
+​(v) ≡
+t
+1
+a = 0
+1 ∈B
+​t
+Exact Drift in a Tabular MDP
+A.3
+V
+T
+σ
+V T
+(V , T, σ)
+w = r(y)
+< 10−14
+τ
+M
+​
+stop
+Method Configurations and Implementation
+B
+k
+Prefix Calibration and Complete Method Comparison
+B.1
+[ℓ, h]
+L
+t
+log M
+B
+​ =
+t
+[ℓe
+, h e ],
+δ
+​ =
+−δ
+​t
+δ
+​t
+t
+z a
+​,
+S
+​ =
+(L −n
+​)
+​S
+​/n
+​
+t +
+t
+t
+t
+​Var
+​(log r
+​),
+u≤t
+∑
+q
+​u
+u
+n
+​t
+t
+S
+​/n
+​
+t
+t
+(L −n
+​)
+​
+t +
+log M
+a (L −
+2
+n
+​)
+​S
+​/n
+​
+t +
+t
+t
+z = 1
+Var
+​(log r
+​)
+q
+​u
+u
+y
+​
+<u
+y
+​u B
+​t
+A ≥0
+h eδ
+​t
+A < 0
+ℓe−δ
+​t
+3
+a = 1
+c > 0 c = 2
+c = 1
+f
+​(v) =
+t
+r
+​(v)
+t
+M
+​ ≤
+t−1
+c
+M ≫
+τ
+c
+M
+​
+stop
+c/M
+​
+t−1
+η
+​t
+​
+​(v) =
+f~
+t
+min(r
+​(v), c/M
+​) +
+t
+t−1
+η
+​,
+η
+​ =
+t
+t
+1 −E
+​[ min(r
+​, c/M
+​)],
+q
+​t
+t
+t−1
+M
+​ =
+t
+​
+​
+​(y
+​)
+∏u=1
+t
+f~
+u
+u
+c/M
+​
+t−1
+η
+​ ∈
+t
+[0, 1]
+y
+​
+<t E
+​[
+​
+​] =
+q
+​t f~
+t
+1
+c > 0
+M
+​ =
+0
+1 ≤c M
+​ ≤
+stop
+2c
+M
+​ ≤
+T
+c ≤2c
+τ ≥1
+M
+​ ≤
+τ−1
+c
+M
+​ =
+τ
+min(M
+​r
+​, c) +
+τ−1 τ
+M
+​η
+​ ≤
+τ−1
+τ
+c + c η
+​ ≤
+τ
+2c
+4
+2
+
+
+SEQSC
+Method Configurations and Implementation
+22
+FIGURE 8
+Illustrative 
+ trajectories for positive (a) and negative (b) rollout advantages; crosses mark stopping at , after which
+tokens are masked (dashed).
+TABLE 5
+Method
+Statistic
+Bound
+At bound
+Rollouts
+Centering term 
+REINFORCE + SC
+none
+unbounded
+no stop
+all
+ (exact)
+TIS + SC
+clip
+all
+ (exact)
+clip
+all
+clip
+all
+ (
+)
+stop-and-clip
+all
+ (exact)
+mask rollout
+one-sided (PPO)
+mask rollout
+one-sided (PPO)
+ (
+)
+widened (
+)
+stop-and-mask
+one-sided (PPO)
+ (exact)
+clip
+clip
+ (
+)
+stop-and-clip
+ (
+ else)
+ (exact)
+Statistic, bound, boundary rule, target rollouts, and centering term 
+ in Equation (3), with 
+ (omitted at
+30B for TOPR + SeqSC; Seq-TIS + SeqSC uses stop-and-mask on 
+ at 0.6B and 30B; Appendix C.3).
+COROLLARY 2
+Exactness of method configurations
+Under the assumptions of Theorem 1, each SeqSC method configuration in Tables 1 and 5 satisfies 
+ for
+every policy 
+, every sampler , and every constant advantage  of either sign:
+Widened prefix bands absorb early variance and narrow to GSPO’s target band.
+a
+−0.05
+0.00
+0.05
+0
+50
+100
+150
+200
+250
+300
+Token t
+stopped at τ
+stays in Bt​
+stop when Mt > h eδt​
+log Mt​
+Positive advantage (A ≥ 0): upper bound
+b
+0
+50
+100
+150
+200
+250
+300
+Token t
+stop when Mt < ℓ e−δt​
+Negative advantage (A < 0): lower bound
+stays in band
+active prefix (t < τ)
+masked suffix (t ≥ τ)
+log M
+​t
+τ
+Closed-form prefix weights unify token-level SC and sequence-level SeqSC estimators.
+c
+​t
+​sˉt
+r
+​(y
+​)
+t
+t
+≤2
+​q
+​(v) g
+​(v) s
+​(v)
+∑v
+t
+t
+t
+Seq-TIS
+r(y)
+≤2
+0
+Seq-TIS + SC
+r(y)
+≤2
+w(y)
+​sˉt
+Seq-TIS + SeqSC
+M
+​t a = 1
+≤2
+∗
+​q
+​(v) W
+​(v) g
+​(v) s
+​(v)
+∑v
+t
+t
+t
+t
+GSPO
+r(y)1/T
+[0.9997, 1.0004]
+0
+GSPO + SC
+r(y)1/T
+[0.9997, 1.0004]
+w(y)
+​sˉt
+GSPO + SeqSC
+M
+​t a = 1/L
+z = 1
+​q
+​(v) W
+​(v) s
+​(v)
+∑v
+t
+t
+t
+TOPR
+r(y)
+≤1
+A < 0
+0
+TOPR + SC
+r(y)
+≤1
+A < 0
+w(y)
+​sˉt
+TOPR + SeqSC
+M
+​t a = 1
+≤1
+A < 0 a = 0
+​q
+​(v) W
+​(v) g
+​(v) s
+​(v)
+∑v
+t
+t
+t
+t
+c
+​t
+g
+​(v) =
+t
+min(r
+​(v), 2)
+t
+∗
+A < 0
+E
+​[
+​] =
+y∼q g^
+0
+p
+​θ
+q
+A
+Seq-TIS + SeqSC: 
+, 
+ (
+), and overshoot-capped factor 
+ of Equation  (13), under either
+stop-and-mask or stop-and-clip (which may depend on 
+). With 
+, under stop-and-mask, 
+ for 
+; under stop-and-clip, 
+ for 
+ and 
+ for 
+. Composing with
+ preserves exactness via Proposition 2(g).
+(a)
+a = 1 B
+​ =
+t
+(0, c]
+c = 2
+​
+​
+f~
+t
+sign(A)
+g
+​ ≡
+t
+1
+c
+​ =
+t
+M
+​(η
+​
+​ −
+t−1
+t sˉt
+​(p
+​(v) +
+∑v
+t
+η
+​q
+​(v)) 1{M
+​(r
+​(v) +
+t
+t
+t−1
+t
+η
+​) >
+t
+c} s
+​(v))
+t
+t ≤min(τ, T)
+c
+​ =
+t
+M
+​η
+​
+​ −
+t−1
+t sˉt
+​q
+​(v) (M
+​r
+​(v) −
+∑v
+t
+t−1
+t
+c)
+​s
+​(v)
++
+t
+t ≤τ
+c
+​ =
+t
+M
+​
+​
+τ sˉt
+t > τ
+g
+​(v) =
+t
+min(r
+​(v), 2)
+t
+
+
+SEQSC
+Method Configurations and Implementation
+23
+□
+Proof. (a) Predictability of 
+ and 
+ yields exactness via Theorem 1 and Proposition 2(e). With 
+ under stop-
+and-mask, candidates with 
+ give 
+ and 
+, leaving 
+ alongside any can‐
+didate with 
+; summing over remaining candidates and using 
+ gives the first expres‐
+sion. Under stop-and-clip, 
+ for 
+; substituting 
+and 
+ gives the second expression (both vanish whenever 
+). (b) The prefix variance
+sum 
+ in Equation (12) depends only on next-token distributions along 
+, making 
+ predictable for each sign of 
+.
+(c) Follows from Proposition 2(a,g) for 
+ and part (a) at 
+ for 
+.
+In all main experiments, the inference engine logs top- (
+) next-token log-probabilities, with maximum sequence
+length 
+ on Qwen3-0.6B and 
+ on 4B, 8B, and 30B. At position , let 
+ denote the set of top- tokens
+returned by the sampler, with tail masses 
+ and 
+ and tail ratio 
+ when
+. Following top- SC (Marek & Ryabinin, 2026), we model sampler probabilities by 
+ for 
+ and
+ for 
+ (so every tail token shares modeled importance ratio 
+⁠; when 
+,
+the tail is empty and the head sum is used directly):
+(14)
+evaluating 
+ directly so 
+ holds identically at 
+ (
+) even when 
+ underflows. Writing 
+ for the candidate weight evaluated under 
+, every ratio-based factor in Table 5 shares a common modeled
+value 
+ across 
+; using 
+⁠, the modeled centering term reduces to a sum
+over the  head tokens alone:
+(15)
+The realized step factor always uses the exact logged probability 
+ of the sampled token (computing 
+), even
+when 
+, and for Seq-TIS and TOPR (Equation (13)) the overshoot cap 
+ and 
+are likewise evaluated over the  head tokens and aggregate tail term in a left-to-right scan across token positions.
+Whereas Theorem 1 uses the exact normalizer 
+ and centering term  under the full distribution 
+ (at 
+, uncapped
+ is exact, while overshoot capping still approximates 
+ by 
+), for 
+ the realized step factor 
+ has
+one-step conditional mean deficit
+non-negative by Jensen’s inequality on the tail (zero when 
+ or when 
+ outside 
+). For fixed 
+ with non‐
+empty tail (
+) as 
+, this step-factor mean deficit has leading term 
+⁠, where
+ averages under 
+ over 
+, becoming negligible once 
+ captures nearly all probability mass. In Table 6 on
+Qwen3-0.6B (reporting mean training accuracy over the final 10% of steps, vs. 
+ in main runs), 
+ logged to‐
+kens already finishes within noise of exact full-vocabulary evaluation. Comparing median trainer step times after the ini‐
+tial 10% warmup steps, the step-time ratio of GSPO + SeqSC to GSPO + SC is 0.97 under int8 quantization on Qwen3-
+0.6B, 1.01 under FP4 KV quantization on Qwen3-30B-A3B, and 1.01 under INT4 KV quantization on Qwen3-30B-A3B, as
+SeqSC adds only 
+ vector operations per token alongside the 
+ vocabulary log-softmax already computed dur‐
+ing training.
+As in token-level SC, composing SeqSC with any per-token factor 
+ is implemented as a scalar differentiable surro‐
+gate loss using stop-gradient (
+) operators on the weights and centering coefficients:
+GSPO + SeqSC: 
+, stop-and-mask, and the prefix-widened band of Equation  (12) under PPO’s one-
+sided rule.
+(b)
+a = 1/L
+TOPR + SeqSC: for 
+, configuration (a) at 
+ with stop-and-clip; for 
+, 
+ with 
+(
+), composed with 
+ where used.
+(c)
+A < 0
+c = 1
+A ≥0 a = 0
+B
+​ =
+t
+(0, ∞)
+1 ∈B
+​t
+g
+​(v) =
+t
+min(r
+​(v), 2)
+t
+c/M
+​
+t−1
+η
+​t
+g
+​ ≡
+t
+1
+r
+​(v) >
+t
+c/M
+​
+t−1
+η
+​ >
+t
+0
+M
+​
+​
+​(v) =
+t−1f~
+t
+c + M
+​η
+​ >
+t−1 t
+c
+(0, c]
+M
+​(r
+​(v) +
+t−1
+t
+η
+​) >
+t
+c
+​p
+​(v)s
+​(v) =
+∑v
+t
+t
+0
+c
+​ =
+t
+​q
+​(v)[min(M
+​r
+​(v), c) +
+∑v
+t
+t−1 t
+M
+​η
+​]s
+​(v)
+t−1 t
+t
+t ≤τ
+min(x, c) = x −(x −c)
+​
++
+​p
+​(v)s
+​(v) =
+∑v
+t
+t
+0
+max
+​M
+​r
+​(v) ≤
+v
+t−1 t
+c
+S
+​t
+y
+​
+<t
+B
+​t
+A
+A ≥0
+c = 1
+A < 0
+Top- Approximation and Computational Overhead
+B.2
+k
+k k = 128
+L = 512
+L = 1,024
+t
+H
+​t
+k
+​
+​ =
+qˉt
+1 −
+​q
+​(v)
+∑v∈H
+​t
+t
+​
+​ =
+pˉt
+1 −
+​p
+​(v)
+∑v∈H
+​t
+t
+β
+​ =
+t
+​
+​/
+​
+​
+qˉt pˉt
+​
+​ >
+qˉt
+0
+k
+​
+​(v) =
+qt
+q
+​(v)
+t
+v ∈H
+​t
+​
+​(v) =
+qt
+β
+​p
+​(v)
+t
+t
+v ∈/ H
+​t
+​(v) =
+rt
+p
+​(v)/
+​
+​(v) =
+t
+qt
+1/β
+​t
+​
+​ =
+qˉt
+0
+​
+​ =
+μt
+​q
+​(v) r
+​(v) +
+v∈H
+​t
+∑
+t
+t
+a
+​
+​
+​
+​,
+​
+​(tail) =
+qˉt
+1−a pˉt
+a
+ft
+​,
+​
+​
+μt
+β
+​
+t
+−a
+​
+​
+​
+​
+qˉt
+1−a pˉt
+a
+​
+​ =
+μt
+1
+a = 1
+​(1/β
+​) =
+qˉt
+t
+​
+​
+pˉt
+​qˉt
+​(v) =
+ut
+​(v)
+​
+​(v)
+Wt
+gt
+​
+​qt
+​(tail)
+ut
+v ∈/ H
+​t
+​p
+​(v) s
+​(v) =
+∑v∈H
+​
+/
+t
+t
+t
+−
+​p
+​(v) s
+​(v)
+∑v∈H
+​t
+t
+t
+k
+​
+​
+​ct =
+​q
+​(v)
+​(v) s
+​(v) +
+​(tail)
+​β
+​p
+​(v) s
+​(v)
+v∈H
+​t
+∑
+t
+ut
+t
+ut
+v∈H
+​
+/
+t
+∑
+t
+t
+t
+=
+​(q
+​(v)
+​(v) −α
+​p
+​(v)) s
+​(v),
+α
+​ = β
+​
+​(tail).
+v∈H
+​t
+∑
+t
+ut
+t
+t
+t
+t
+t ut
+q
+​(y
+​)
+t
+t
+r
+​(y
+​) /
+​
+​
+t
+t a μt
+y
+​ ∈
+t / H
+​t
+min(⋅, c/M
+​)
+t−1
+​
+​ =
+ηt
+1 −E
+​[min(
+​, c/M
+​)]
+​
+​
+qt
+rt
+t−1
+k
+μ
+​t
+c
+​t
+q
+​t
+a = 1
+​
+​ =
+μt
+1
+η
+​t
+​
+​
+ηt
+0 < a < 1
+r
+​(y
+​) /
+​
+​
+t
+t a μt
+1 −E
+​
+​
+=
+q
+​t[
+​
+​
+μt
+r
+​(y
+​)
+t
+t a
+]
+​ ≥
+​
+​
+μt
+​
+​
+​
+​ −
+​q
+​(v) r
+​(v)
+qˉt
+1−a pˉt
+a
+∑v∈H
+​
+/
+t
+t
+t
+a
+0,
+​
+​ =
+qˉt
+0
+q
+​ ∝
+t
+p
+​t
+H
+​t
+p
+​, q
+​
+t
+t
+​
+​ >
+qˉt
+0
+a ↓0
+a
+​
+​( log E
+​[r
+​] −
+qˉt
+tail
+t
+E
+​[log r
+​]) +
+tail
+t
+O(a )
+2
+E
+​
+tail
+q
+​(⋅)/
+​
+​
+t
+qˉt
+v ∈/ H
+​t
+H
+​t
+k = 128
+k = 32
+O(k)
+O(V )
+Surrogate Loss and Reference Implementation
+B.3
+g
+​(v)
+t
+sg
+
+
+SEQSC
+Method Configurations and Implementation
+24
+TABLE 6
+Setting
+Method
+full vocabulary
+0.6B, int8
+GSPO + SeqSC
+67.5  0.7
+67.7  0.6
+0.6B, stale
+GSPO + SeqSC
+60.7  0.9
+57.2  3.8
+Mean final training accuracy (%, 
+ standard error) for GSPO + SeqSC on Qwen3-0.6B under int8 quantization and policy
+staleness (main runs log 
+).
+(16)
+where 
+ are given by Equation (9) (Algorithm 1 at 
+). Under the top- tail model 
+ in Equation (15), re-
+placing the vocabulary sum by the head-only expression 
+ produces the identical
+parameter gradient 
+: with stop-gradient coefficients held fixed, the difference between the two centering sums
+has gradient 
+ (although their scalar loss values can differ). Matching Algorithm  1 for GSPO in
+the main text, Algorithms 2 and 3 contrast one RL training step of TOPR against TOPR + SeqSC and of Seq-TIS against
+Seq-TIS + SeqSC.
+The self-contained JAX function below implements Equations (15) and (16) for GSPO + SeqSC (stop-and-mask, 
+)
+from top- sampler probabilities on a single sequence (chunked sequence-parallel implementations produce identical
+gradients by carrying 
+, 
+, and 
+ across chunk boundaries).
+import jax
+import jax.numpy as jnp
+from jax.lax import stop_gradient as sg
+def seqsc_gspo_loss(train_logp, samp_logp, topk_ids, tokens, samp_token_logp, mask,
+                  advantage, low=0.9997, high=1.0004, widen=1.0, L=512):
+    # train_logp [T, V]; samp_logp, topk_ids [T, k]; tokens, samp_token_logp, mask [T]
+    a = 1.0 / L
+    head_logp = jnp.take_along_axis(train_logp, topk_ids, -1)
+    token_logp = jnp.take_along_axis(train_logp, tokens[:, None], -1)[:, 0]
+    p_head, q_head = sg(jnp.exp(head_logp)), jnp.exp(samp_logp)
+    q_tail = jnp.maximum(1 - q_head.sum(-1), 1e-30)
+    beta = q_tail / jnp.maximum(1 - p_head.sum(-1), 1e-6)  # tail of q modeled as beta * p
+    # k head tokens plus rescaled vocabulary tail (tail importance ratio 1 / beta)
+    cand_logq = jnp.concatenate([samp_logp, jnp.log(q_tail)[:, None]], -1)
+    cand_lr = jnp.concatenate([sg(head_logp) - samp_logp, -jnp.log(beta)[:, None]], -1)
+    log_mu = jax.nn.logsumexp(cand_logq + a * cand_lr, -1)  # log E_q[r^a]
+    cand_q = jnp.exp(cand_logq)
+    var = jnp.maximum((cand_q * cand_lr**2).sum(-1) - (cand_q * cand_lr).sum(-1)**2, 0.0)
+    step = jnp.where(mask, a * sg(token_logp - samp_token_logp) - log_mu, 0.0)
+    log_m = jnp.cumsum(step)  # log M_t
+    n = jnp.cumsum(mask)
+    S = jnp.cumsum(jnp.where(mask, var, 0.0))
+    width = widen * a * jnp.sqrt(jnp.maximum(L - n, 0) * S / jnp.maximum(n, 1))
+    def inside(log_m, width):  # PPO's one-sided rule
+        return jnp.where(advantage >= 0, log_m <= jnp.log(high) + width,
+                         (log_m >= jnp.log(low) - width) & (log_m <= jnp.log(3.0)))
+    kept = jnp.cumprod((inside(log_m, width) | ~mask).astype(jnp.float32))
+    reached = jnp.concatenate([jnp.ones(1), kept[:-1]])
+    cand_log_m = (log_m - step)[:, None] + a * cand_lr - log_mu[:, None]
+    cand_w = jnp.where(inside(cand_log_m, width[:, None]), jnp.exp(cand_log_m), 0.0)
+    alpha = beta * cand_w[:, -1]
+    residual = q_head * cand_w[:, :-1] - alpha[:, None] * p_head
+    correction = (sg(residual) * head_logp).sum(-1)
+    m_stop = jnp.exp(jnp.where(kept[-1] > 0, log_m[-1], log_m[jnp.argmin(kept)]))
+    score = m_stop * (kept * mask * token_logp).sum() - (reached * mask * correction).sum()
+    return -advantage * score
+Top-32 sampler probabilities match full-vocabulary SeqSC training accuracy.
+k = 32
+±
+±
+±
+±
+±1
+k = 128
+L
+​ =
+SeqSC
+−A
+​
+sg[w
+​g
+​(y
+​)] log p
+​(y
+​) −
+​sg[q
+​(v) W
+​(v) g
+​(v)] log p
+​(v)
+,
+t=1
+∑
+T
+(
+t
+t
+t
+t
+t
+v
+∑
+t
+t
+t
+t
+)
+(w
+​, W
+​(v))
+t
+t
+g
+​ ≡
+t
+1
+k
+​
+​qt
+​sg[q
+​(v)
+​(v) −
+∑v∈H
+​t
+t
+ut
+α
+​p
+​(v)] log p
+​(v)
+t
+t
+t
+​ct
+α
+​
+​p
+​(v) s
+​(v) =
+t ∑v
+t
+t
+0
+g
+​ ≡
+t
+1
+k
+log M
+​t S
+​t
+n
+​t
+
+
+SEQSC
+Experimental Setup and Protocol
+25
+ALGORITHM 2
+Rollout ( )
+Sample group 
+, advantages 
+, log top- probabilities  (completed; no MoE routing
+replay)
+Forward (
+)
+For each rollout 
+, one parallel pass gives 
+ and 
+ for all 
+TOPR
+TOPR + SeqSC
+Ratio
+Completed sequence ratio
+Overshoot-capped scan (
+, Eq. 13)
+Bound
+Post-hoc negative-rollout clip
+Prefix stop-and-clip (Eq. 9)
+,  
+ (
+),  
+ (
+)
+Loss
+Uncentered surrogate loss
+Centered loss (
+, Eq. 16)
+1–2 as in Algorithm 1
+3–5 TOPR + SeqSC, inside the loss
+Steps 1 and 2 are those of Algorithm 1; TOPR + SeqSC changes only Steps 3 to 5, all inside the scalar policy loss (shaded).
+Here 
+ (Eq.  13), and 
+ on 0.6B, 4B, and 8B (
+ at 30B; Appendix  C.3).
+TOPR + SC keeps TOPR’s Steps 3 and 4 and subtracts 
+ in Step 5.
+ALGORITHM 3
+Rollout ( )
+Sample group 
+, advantages 
+, log top- probabilities  (completed; no MoE routing
+replay)
+Forward (
+)
+For each rollout 
+, one parallel pass gives 
+ and 
+ for all 
+Seq-TIS
+Seq-TIS + SeqSC
+Ratio
+Completed sequence ratio
+Overshoot-capped scan (
+, Eq. 13)
+Bound
+Post-hoc sequence clip
+Prefix stop-and-clip (Eq. 9)
+,  
+ (
+),  
+ (
+)
+Loss
+Uncentered surrogate loss
+Centered loss (
+, Eq. 16)
+1–2 as in Algorithm 1
+3–5 Seq-TIS + SeqSC, inside the loss
+Steps 1 and 2 are those of Algorithm 1; Seq-TIS + SeqSC changes only Steps 3 to 5, all inside the scalar policy loss (shaded).
+Here 
+ (Eq. 13) and 
+; at 0.6B and 30B, negative rollouts (
+) apply stop-and-
+mask (
+, 
+⁠; Corollary 2 and Appendix C.3). Seq-TIS + SC keeps
+Seq-TIS’s Steps 3 and 4 and subtracts 
+ in Step 5.
+This appendix details the training setup, mismatch settings, evaluation protocol, and method configurations supporting
+Section 5.1.
+TOPR + SeqSC changes only the policy loss of a TOPR training step.
+q
+{y
+​}
+​ ∼
+i i=1
+G
+q(⋅∣x)
+A
+​i
+k
+q
+​t
+p
+​θ
+(y, A)
+log p
+​(v)
+t
+r
+​(v) =
+t
+p
+​(v)/q
+​(v)
+t
+t
+t ≤T
+r(y) =
+​r
+​(y
+​)
+∏t=1
+T
+t
+t
+M
+​ =
+0
+1
+​
+​(v) =
+f~
+t
+min (r
+​(v), 1/M
+​) +
+t
+t−1
+η
+​ (1 on A ≥
+t
+0)
+M
+​ =
+t
+M
+​
+​
+​(y
+​)
+t−1 f~
+t
+t
+w
+​ =
+t
+​
+​
+{1,
+min (r(y), 1),
+A ≥0,
+A < 0
+τ = min{t : M
+​ >
+t
+1}
+w
+​ =
+t
+M
+​
+stop
+W
+​(v) =
+t
+M
+​
+​
+​(v)
+t−1f~
+t
+t ≤τ
+M
+​τ t > τ
+L = −A
+​sg[w
+​] log p
+​(y
+​)
+∑t=1
+T
+t
+t
+t
+​ =
+Wt
+W
+​g
+​
+t
+t
+L = −A
+​( sg[w
+​g
+​(y
+​)] log p
+​(y
+​)
+∑t=1
+T
+t
+t
+t
+t
+t
+−
+​sg[q
+​(v)
+​(v)] log p
+​(v))
+∑v
+t
+Wt
+t
+η
+​ =
+t
+1 −E
+​[min(r
+​, 1/M
+​)]
+q
+​t
+t
+t−1
+g
+​(v) =
+t
+min(r
+​(v), 2)
+t
+g
+​ ≡
+t
+1
+sg[w
+​]
+​q
+​(v) log p
+​(v)
+t ∑v
+t
+t
+Seq-TIS + SeqSC changes only the policy loss of a Seq-TIS training step.
+q
+{y
+​}
+​ ∼
+i i=1
+G
+q(⋅∣x)
+A
+​i
+k
+q
+​t
+p
+​θ
+(y, A)
+log p
+​(v)
+t
+r
+​(v) =
+t
+p
+​(v)/q
+​(v)
+t
+t
+t ≤T
+r(y) =
+​r
+​(y
+​)
+∏t=1
+T
+t
+t
+a = 1, c = 2
+​
+​(v) =
+f~
+t
+min (r
+​(v), 2/M
+​) +
+t
+t−1
+η
+​t
+M
+​ =
+t
+M
+​
+​
+​(y
+​)
+(M
+​ =
+t−1 f~
+t
+t
+0
+1)
+w
+​ =
+t
+min (r(y), 2)
+τ = min{t : M
+​ >
+t
+2}
+w
+​ =
+t
+M
+​
+stop
+W
+​(v) =
+t
+M
+​
+​
+​(v)
+t−1f~
+t
+t ≤τ
+M
+​τ t > τ
+L = −A
+​sg[w
+​] log p
+​(y
+​)
+∑t=1
+T
+t
+t
+t
+​ =
+Wt
+W
+​g
+​
+t
+t
+L = −A
+​( sg[w
+​g
+​(y
+​)] log p
+​(y
+​)
+∑t=1
+T
+t
+t
+t
+t
+t
+−
+​sg[q
+​(v)
+​(v)] log p
+​(v))
+∑v
+t
+Wt
+t
+η
+​ =
+t
+1 −E
+​[min(r
+​, 2/M
+​)]
+q
+​t
+t
+t−1
+g
+​(v) =
+t
+min(r
+​(v), 2)
+t
+A < 0
+w
+​ =
+t
+M
+​1{t <
+stop
+τ} W (v) =
+t
+M
+​
+​
+​(v) 1{M
+​
+​
+​(v) ≤
+t−1f~
+t
+t−1f~
+t
+2} 1{t ≤τ}
+sg[w
+​]
+​q
+​(v) log p
+​(v)
+t ∑v
+t
+t
+Experimental Setup and Protocol
+C
+1
+2
+3
+4
+5
+1
+2
+3
+4
+5
+
+
+SEQSC
+Experimental Setup and Protocol
+26
+All methods optimize the group-centered REINFORCE objective of Marek & Ryabinin (2026):
+(17)
+with each importance-weighting and centering rule applied to the token gradients (whereas Theorem 1 applies to the
+unnormalized rollout sum or any fixed divisor, dividing a batch gradient sum 
+ by the realized batch token
+count 
+ gives constant-advantage expectation 
+ when 
+ varies; Appendix  A).
+Following Mukherjee et al. (2026) and Marek & Ryabinin (2026), we train every model with plain SGD at a fixed learning
+rate of 
+, one gradient step per batch, and 8 rollouts per prompt on single 8-GPU nodes logging top-128 sampler to‐
+ken log-probabilities.
+Dense Countdown benchmarks. Qwen3-0.6B uses 64 prompts per batch (512 rollouts) with maximum sequence
+length 
+ and chat template formatting; Qwen3-4B and Qwen3-8B use 64 prompts per batch (512 rollouts) with
+maximum combined prompt-and-completion length 
+.
+MoE mathematics benchmark. Qwen3-30B-A3B on INTELLECT-2 mathematics uses 16 prompts per batch (128 roll‐
+outs), maximum length 
+, plain-text formatting, strict answer verification on problems with reference solve
+rates in 
+, and tensor-parallel inference (
+) without routing replay (Marek & Ryabinin, 2026).
+Sampler weight noise. At the start of each run, sampler weights are perturbed by fixed relative Gaussian noise of scale
+. Qwen3-0.6B is trained for 300 steps at 
+ (Marek & Ryabinin, 2026); Qwen3-4B and Qwen3-8B are
+trained for 300 steps under KL-calibrated mild and strong weight noise (
+ at 4B and 
+ at
+8B, where the mild level matches the per-token KL of 
+ at 0.6B and the strong level reaches 0.18 and 0.17 nats,
+roughly 
+ the KL of 
+ at 0.6B).
+Quantization and policy staleness. On Qwen3-0.6B, Qwen3-4B, and Qwen3-8B, we train for 1,200 steps under an
+int8 sampler (int8 weights, activations, and fake-quantized int8 KV cache) and under a stale bf16 sampler refreshed
+every 64 steps (period of 65 steps, matching Marek & Ryabinin (2026)). On Qwen3-30B-A3B, we train for 800 steps
+under FP8 dense and expert weights and dense activations with a fake-quantized FP4 KV cache, and under INT8
+weights and activations with an INT4 KV cache (keeping embedding and output heads in 8-bit precision in both
+settings). Table 7 summarizes the fifteen mismatch settings and their early-training per-token KL divergences.
+Centered sequence-level methods and REINFORCE + SC are evaluated over 30 independent runs per setting at
+ on Qwen3-0.6B, 80 at 
+, 10 at int8, 20 under 0.6B staleness, 10 across every Qwen3-4B and
+Qwen3-8B setting, and 20 under both Qwen3-30B-A3B settings (3 to 30 runs per setting for uncentered sequence-level
+baselines), with each random seed fixing both the sampler weight-noise draw and the prompt batch order. A run is marked
+collapsed when its smoothed training accuracy averages below half of its peak value over the final 5% of training steps
+(on Qwen3-30B-A3B, runs that reach zero solve rate across all rollouts in a batch have identically zero gradient, cannot
+recover, and are stopped and counted as collapsed). Because final-accuracy distributions become bimodal whenever
+a subset of runs collapses, Table 2 reports median final evaluation accuracy across runs, and learning curves plot the
+mean across runs with 
+ standard error shading.
+Every base method uses its published bound throughout: upper bound  for TIS (Marek & Ryabinin, 2026) and Seq-
+TIS (verl contributors, 2026), band 
+ with dual clip  for GSPO (Zheng et al., 2025b; Sheng et al., 2024),
+and negative-rollout upper bound  for TOPR (Le Roux et al., 2025). Each SeqSC method uses one fixed configuration
+across all mismatch settings of a given model (Tables 1 and 5). GSPO + SeqSC uses a single configuration (
+, stop-
+and-mask, 
+, prefix band widening 
+) across every model, with 
+ calibrated on Qwen3-0.6B (Figure 10) and
+applied unchanged to 4B, 8B, and 30B. For TOPR + SeqSC and Seq-TIS + SeqSC (
+, overshoot cap Equation (13)),
+TOPR + SeqSC uses stop-and-clip on negative rollouts with per-token TIS clipping 
+ on the dense mod-
+els (0.6B, 4B, and 8B) and 
+ on Qwen3-30B-A3B, while Seq-TIS + SeqSC includes per-token TIS clipping on every
+model with stop-and-clip on all rollouts at 4B and 8B and stop-and-mask on negative rollouts at 0.6B and 30B. Component
+ablations across these variants appear in Appendix E.3.
+Training Setup
+C.1
+J(θ) =
+​,
+A
+​ =
+​T
+​
+∑i
+i
+​A
+​
+​log p
+​(y
+​ ∣y
+​)
+∑i
+i ∑t=1
+T
+​i
+θ
+i,t
+i,<t
+i
+R −
+i
+​,
+R
+​ ∈
+Rˉgroup
+i
+{−1, +1},
+G =
+​
+​
+​
+∑i g^i
+N =
+​T
+​ >
+∑i
+i
+0
+E
+​[G/N] =
+q
+Cov
+​(G, N
+)
+q
+−1
+T
+​i
+10−2
+L = 512
+L = 1,024
+L = 1,024
+[0.125, 0.875]
+TP = 4
+Mismatch Settings and Evaluation Protocol
+C.2
+σ
+σ ∈{0.01, 0.02, 0.05}
+σ ∈{0.012, 0.087}
+σ ∈{0.015, 0.12}
+σ = 0.01
+3×
+σ = 0.05
+σ ∈{0.01, 0.02}
+σ = 0.05
+±1
+Method Configurations and Hyperparameters
+C.3
+2
+[0.9997, 1.0004]
+3
+1
+a = 1/L
+g
+​ ≡
+t
+1
+z = 1
+z = 1
+a = 1
+g
+​(v) =
+t
+min(r
+​(v), 2)
+t
+g
+​ ≡
+t
+1
+
+
+SEQSC
+Complete Experimental Results
+27
+TABLE 7
+Model
+Task
+Mismatch
+Per-token KL
+Qwen3-0.6B
+Countdown
+noise 0.01
+0.002
+noise 0.02
+0.009
+noise 0.05
+0.063
+int8
+0.024
+stale
+0.003 to 1.82
+Qwen3-4B
+Countdown
+mild noise
+0.002
+strong noise
+0.18
+int8
+0.027
+stale
+0.001 to 0.46
+Qwen3-8B
+Countdown
+mild noise
+0.002
+strong noise
+0.17
+int8
+0.022
+stale
+0.0005 to 0.014
+Qwen3-30B-A3B
+INTELLECT-2 math
+FP4 KV
+0.061
+INT4 KV
+0.27
+Early-training per-token 
+ measures mismatch strength; stale-sampler rows report the range across methods be‐
+tween refreshes.
+This appendix reports per-setting collapse rates (Table 8), paired statistical comparisons (Table 9), and evaluation ac‐
+curacy curves across 4B, 8B, and 30B (Figure 9) supporting Sections 5.2 to 5.4.
+Across individual mismatch settings (Table 8), SeqSC eliminates sequence-level collapses completely on Qwen3-4B,
+Qwen3-8B, and Qwen3-30B-A3B as well as across every quantized sampler from 0.6B to 30B, giving GSPO + SeqSC
+(0.7%) the lowest pooled collapse rate across sequence-level methods. Remaining collapses under SeqSC occur exclu‐
+sively on Qwen3-0.6B under strong weight noise (
+) and, for default GSPO + SeqSC, in one run under 64-step
+policy staleness. Under 
+, exact token-level REINFORCE + SC (1%) and TIS + SC (10%) likewise collapse on the
+same weight-noise draws, where early updates trap small-model rollouts in degenerate short completions peaking be‐
+low 25% training accuracy. There, GSPO + SeqSC (1%) has no post-learning collapse, whereas TOPR + SeqSC (8%) and
+Seq-TIS + SeqSC (11%) each record one post-learning collapse alongside short-completion traps. Under 64-step stale‐
+ness on Qwen3-0.6B, TOPR + SeqSC and Seq-TIS + SeqSC train with 0% collapse, and composing GSPO + SeqSC with
+per-token TIS clipping (Section 6.3 and Appendix E.2) eliminates staleness collapses completely (0% collapse, 75.1%
+median evaluation accuracy).
+Because evaluation runs share random seeds across methods, we compute paired differences in final evaluation accu‐
+racy per seed between each sequence-level method with SeqSC and the same base method with token-level SC
+(Table 9), reporting the median paired difference, a 10,000-resample bootstrap 95% confidence interval, and a two-
+sided Wilcoxon signed-rank -value. For Seq-TIS and GSPO, paired median differences are strictly positive across all
+fifteen mismatch settings: Seq-TIS + SeqSC achieves statistically significant gains over Seq-TIS + SC at 
+ in 14
+settings (
+ in all fifteen), and GSPO + SeqSC improves significantly over GSPO + SC at 
+ in 13 settings
+Fifteen mismatch settings span noisy, quantized, and stale samplers from 0.6B to 30B.
+KL(q ∥p)
+Complete Experimental Results
+D
+Per-Setting Collapse Rates
+D.1
+σ = 0.05
+σ = 0.05
+Paired Statistical Comparisons
+D.2
+p
+p < 0.01
+p < 0.05
+p < 0.01
+
+
+SEQSC
+Complete Experimental Results
+28
+TABLE 8
+All settings
+Method
+0.01 0.02 0.05 int8 stale
+mild strong int8 stale
+mild strong
+int8
+stale
+FP4
+INT4
+pooled
+7%
+0%
+50%
+0%
+0%
+0%
+0%
+0%
+0%
+0%
+0%
+0%
+0%
+0%
+0%
+5.1%
+3%
+3%
+9%
+0%
+0%
+0%
+0%
+0%
+0%
+0%
+0%
+0%
+0%
+0%
+0%
+3.1%
+0%
+0%
+11%
+0%
+0%
+0%
+0%
+0%
+0%
+0%
+0%
+0%
+0%
+0%
+0%
+3.1%
+70%
+73%
+92%
+80%
+0%
+33%
+100%
+0%
+0%
+67%
+100%
+100%
+0%
+100%
+100%
+66%
+73%
+7%
+2%
+0%
+0%
+0%
+0%
+0%
+0%
+0%
+0%
+10%
+0%
+0%
+0%
+9.3%
+0%
+0%
+1%
+0%
+5%
+0%
+0%
+0%
+0%
+0%
+0%
+0%
+0%
+0%
+0%
+0.7%
+93%
+67%
+77%
+50%
+0%
+0%
+100%
+0%
+0%
+33%
+100%
+100%
+0%
+100%
+100%
+54%
+20%
+0%
+0%
+0%
+5%
+0%
+0%
+0%
+0%
+0%
+0%
+10%
+0%
+0%
+0%
+2.8%
+0%
+0%
+8%
+0%
+0%
+0%
+0%
+0%
+0%
+0%
+0%
+0%
+0%
+0%
+0%
+2.1%
+Per-setting and pooled collapse rates for Seq-TIS, GSPO, and TOPR across all fifteen mismatch settings (underlying
+Figure 4; run counts in Appendix C); bold marks the lowest collapse rate in each column where methods differ, and base‐
+lines without SeqSC appear in gray.
+TABLE 9
+Model
+Mismatch
+median [95% CI]
+median [95% CI]
+median [95% CI]
+Qwen3-0.6B
+noise 0.01
++6.1 [+3.9, +8.8]
+0.001
++51.3 [+48.3, +56.7]
+0.001
++18.7 [+16.4, +26.1]
+0.001
+noise 0.02
++9.7 [+6.1, +18.4]
+0.001
++20.6 [+16.3, +22.9]
+0.001
++8.7 [+8.3, +9.4]
+0.001
+noise 0.05
++17.1 [+13.9, +24.2]
+0.001
++2.6 [+0.0, +4.1]
+0.636
++2.1 [+1.0, +4.3]
+0.647
+int8
++38.2 [+28.9, +44.7]
+0.002
++3.5 [+1.4, +9.0]
+0.006
+2.1 [ 5.4, 1.3]
+0.004
+stale
++10.4 [+7.8, +12.0]
+0.001
++2.9 [ 3.8, +12.1]
+0.341
++32.8 [+26.8, +41.1]
+0.001
+Qwen3-4B
+mild noise
++3.6 [ 0.8, +6.8]
+0.027
++18.9 [+12.1, +25.4]
+0.002
++5.4 [+3.9, +7.0]
+0.002
+strong noise
++27.7 [+24.6, +30.3]
+0.002
++9.6 [+4.3, +17.8]
+0.002
++2.8 [+1.0, +6.0]
+0.0098
+int8
++21.9 [+20.0, +31.6]
+0.002
++22.0 [+10.2, +62.4]
+0.002
++4.8 [+2.3, +6.6]
+0.002
+stale
++4.6 [+2.3, +7.8]
+0.002
++9.2 [+7.0, +12.1]
+0.002
++2.8 [+1.1, +6.4]
+0.008
+Qwen3-8B
+mild noise
++4.9 [+2.1, +7.1]
+0.004
++7.6 [+5.7, +15.4]
+0.002
++5.2 [+2.5, +6.4]
+0.004
+strong noise
++14.9 [+14.3, +17.0]
+0.002
++4.7 [+2.7, +5.9]
+0.004
+0.7 [ 3.3, +1.8]
+0.492
+int8
++22.3 [+20.3, +23.8]
+0.002
++10.0 [+8.2, +14.6]
+0.002
++6.9 [+2.8, +14.1]
+0.004
+stale
++3.6 [+2.6, +5.5]
+0.002
++11.0 [+9.4, +14.1]
+0.002
++6.8 [+5.3, +8.2]
+0.002
+Qwen3-30B-A3B FP4 KV
++5.8 [+5.1, +6.9]
+0.001
++2.4 [+1.3, +2.8]
+0.001
++1.0 [ 0.1, +2.4]
+0.005
+INT4 KV
++6.2 [+5.7, +7.4]
+0.001
++7.0 [+5.6, +8.8]
+0.001
++1.2 [ 1.8, +4.1]
+0.467
+Paired differences in final evaluation accuracy (percentage points, 
+ SeqSC over 
+ SC), bootstrap 95% confidence inter‐
+val, and two-sided Wilcoxon signed-rank -value.
+(every setting from 4B to 30B, with non-significant differences only on Qwen3-0.6B at 
+ and under policy
+staleness).
+SeqSC achieves 0% collapse from 4B to 30B and across every quantized sampler.
+Qwen3-0.6B
+Qwen3-4B
+Qwen3-8B
+Qwen3-30B-A3B
+noise
+noise
+noise
+KV cache
+Seq-TIS
+Seq-TIS + SC
+Seq-TIS + SeqSC
+GSPO
+GSPO + SC
+GSPO + SeqSC
+TOPR
+TOPR + SC
+TOPR + SeqSC
+Paired comparisons confirm consistent evaluation accuracy gains of SeqSC over SC.
+Seq-TIS ( SeqSC vs.  SC)
++
++
+GSPO ( SeqSC vs.  SC)
++
++
+TOPR ( SeqSC vs.  SC)
++
++
+p
+p
+p
+<
+<
+<
+<
+<
+<
+<
+−
+−
+−
+<
+−
+<
+−
+−
+−
+<
+<
+−
+<
+<
+−
++
++
+p
+σ = 0.05
+
+
+SEQSC
+Extended Analysis and Ablations
+29
+For TOPR, TOPR + SeqSC achieves statistically significant gains over TOPR + SC at 
+ in 11 settings, including mild
+weight noise at 4B (+5.4 points, 
+) and 8B (+5.2 points, 
+). Of the remaining four settings, three show no
+statistically significant difference (
+ at 0.6B: +2.1 points, 
+; strong noise at 8B: 
+0.7 points, 
+; and
+INT4 KV at 30B: +1.2 points, 
+), whereas int8 quantization at 0.6B shows a significant negative difference of 
+2.1
+points (
+), reflecting the fixed dense-model per-token TIS clipping 
+ analyzed in Section 6.3
+and Appendix E.3.
+Across Qwen3-4B, Qwen3-8B, and Qwen3-30B-A3B (Figure 9), GSPO + SeqSC and TOPR + SeqSC match or outperform
+their + SC counterparts throughout training. Under int8 quantization at 4B (Figure 9c) and INT4 KV-cache quantization
+at 30B (Figure 9j), GSPO + SC drops substantially late in training (16.1 points from peak at 4B and 7.5 points at 30B)
+even while training accuracy stays flat, whereas GSPO + SeqSC preserves evaluation accuracy (1.5 and 1.8 points drop
+from peak).
+FIGURE 9
+Mean evaluation accuracy over training (
+ standard error) for GSPO and TOPR with SC and with SeqSC across Qwen3-
+4B (a–d), Qwen3-8B (e–h), and Qwen3-30B-A3B without routing replay (i–j).
+This appendix presents ablations separating optional stopping from score centering (Appendix E.1), prefix band-widen‐
+ing robustness (Appendix E.2), and component ablations for TOPR + SeqSC and Seq-TIS + SeqSC (Appendix E.3) sup‐
+porting Section 6.
+p < 0.01
+p = 0.002
+p = 0.004
+σ = 0.05
+p = 0.647
+−
+p = 0.492
+p = 0.467
+−
+p = 0.004
+g
+​(v) =
+t
+min(r
+​(v), 2)
+t
+Evaluation Accuracy Curves Across Settings
+D.3
+From 4B to 30B, SeqSC improves evaluation accuracy and curbs late-training degradation.
+a
+30%
+50%
+70%
+90%
+0
+100
+200
+300
+4B, mild noise
+b
+0
+100
+200
+300
+4B, strong noise
+c
+0
+500
+1000
+4B, int8
+d
+0
+500
+1000
+4B, stale
+e
+50%
+70%
+90%
+0
+100
+200
+300
+8B, mild noise
+f
+0
+100
+200
+300
+8B, strong noise
+g
+0
+500
+1000
+8B, int8
+h
+0
+500
+1000
+8B, stale
+i
+40%
+50%
+60%
+0
+100
+200
+300
+400
+500
+600
+700
+800
+Training step
+30B, FP4 KV
+j
+0
+100
+200
+300
+400
+500
+600
+700
+800
+Training step
+30B, INT4 KV
+Evaluation accuracy vs. training step
+GSPO + SC
+TOPR + SC
+GSPO + SeqSC
+TOPR + SeqSC
+±1
+Extended Analysis and Ablations
+E
+
+
+SEQSC
+Extended Analysis and Ablations
+30
+To separate the two parts of GSPO + SeqSC during language model training, we first compare its stopped mean-one ra‐
+tio paired with standard token-level SC (
+) against GSPO + SeqSC across shared seeds at 
+ on
+Qwen3-0.6B (Table 3). Stopping the mean-one ratio eliminates collapses at both noise levels, and replacing token-level
+SC with SeqSC’s exact centering raises final-10% training accuracy by 0.9 
+ 0.1 points (
+) and 0.8 
+ 0.2 points
+(
+) and evaluation accuracy by 0.5 
+ 0.4 and 0.2 
+ 0.3 points.
+Conversely, optional stopping without any score centering (
+) fails completely under mismatch (Table 10), collaps‐
+ing in 100% of runs across quantization and staleness settings, whereas unweighted REINFORCE + SC (
+) trains sta‐
+bly under quantization yet collapses under 0.6B policy staleness. Optional stopping and score centering thus play com‐
+plementary roles: stopping bounds off-policy sequence ratios in a prefix form that admits closed-form expectations,
+and score centering cancels mismatch drift.
+TABLE 10
+Model
+Mismatch
+GSPO
+Stopped ratio (no SC)
+REINFORCE + SC (
+)
+GSPO + SeqSC
+0.6B
+int8
+16.4 (80%)
+10.9 (100%)
+68.2 (0%)
+70.7 (0%)
+0.6B
+stale
+57.3 (0%)
+0.0 (100%)
+0.0 (65%)
+56.6 (5%)
+4B
+stale
+68.8 (0%)
+0.0 (100%)
+80.1 (10%)
+85.1 (0%)
+8B
+stale
+71.9 (0%)
+0.0 (100%)
+87.6 (0%)
+84.9 (0%)
+30B
+FP4 KV
+1.5 (100%)
+0.0 (100%)
+56.6 (0%)
+56.5 (0%)
+30B
+INT4 KV
+7.8 (100%)
+1.8 (100%)
+52.2 (0%)
+53.1 (0%)
+Median final evaluation accuracy (%, with collapse rate in parentheses) for GSPO alone, GSPO + SeqSC’s stopped ratio
+without centering (
+), unweighted REINFORCE + SC (
+), and GSPO + SeqSC; bold marks the highest accuracy in
+each row.
+Without prefix band widening (
+), GSPO’s narrow full-sequence band 
+ stops prefixes prematurely on
+early-token fluctuations, whereas 
+ is insensitive to exact hyperparameter choice (Figure 10, evaluated over three
+runs per cell on Qwen3-0.6B). Under strong weight noise (
+), setting 
+ raises final training accuracy from 48%
+(
+) to 65%, and larger 
+ or a wider base band 
+ perform similarly across noise, int8 quanti-
+zation, and policy staleness. On Qwen3-30B-A3B, widening GSPO’s base band to 
+ likewise leaves training
+accuracy unchanged (
+0.3 points difference under FP4 KV and +0.8 points under INT4 KV across shared seeds). Under
+64-step policy staleness on Qwen3-0.6B, composing GSPO + SeqSC with per-token TIS clipping (
+) raises median
+final evaluation accuracy from 56.6% to 75.1% (Section 6.3), whereas across non-stale settings from 4B to 30B default
+GSPO + SeqSC (
+) requires no modification.
+For clipping-based base methods (
+), holding tokens after  via stop-and-clip and bounding single-token shifts via
+per-token TIS clipping drive accuracy and stability across scales (Table 11). In TOPR, because the negative-rollout up‐
+per bound 
+ equals the initial value 
+, 77 to 89% of negative rollouts in the tabular MDP (45 to 61% at 
+,
+masking 68 to 80% of negative tokens under stop-and-mask) and 85 to 98% on Qwen3 (49 to 84% at 
+) cross the
+bound early. Stop-and-clip preserves unit mean negative token weight (0.96 to 1.00) and outperforms stop-and-mask
+across every noise and quantization column (67.0%, 82.2%, and 54.6% vs. 62.5%, 75.1%, and 51.9%). Adding per-token
+TIS clipping (
+) eliminates collapses under policy staleness (75.8% at 0.6B and 85.9% across 4B and 8B) at a
+small cost under dense noise and quantization (1.9 points at 0.6B and 1.6 points across 4B and 8B), whereas omitting
+per-token clipping remains stronger on 30B (54.6% vs. 52.2%).
+In Seq-TIS (
+, reached by 35 to 45% of negative and 24 to 48% of positive rollouts), stop-and-clip improves accu‐
+racy over both Seq-TIS + SC and stop-and-mask across 4B, 8B, and 30B. Composing with per-token TIS clipping re‐
+duces collapse rates under noise and quantization from 17% to 4.0% at 0.6B and from 7.5% to 2.5% at 30B, while
+reaching 79.1% under noise and quantization and 85.5% under policy staleness with zero collapses across 4B and 8B.
+Complementary Roles of Stopping and Centering
+E.1
+c
+​ =
+t
+w
+​
+​
+t sˉt
+σ ∈{0.01, 0.02}
+±
+σ = 0.01
+±
+σ = 0.02
+±
+±
+c
+​ =
+t
+0
+a = 0
+Combining optional stopping and exact centering stabilizes GSPO across mismatch settings.
+a = 0
+c
+​ =
+t
+0
+a = 0
+Prefix Band Widening and Robustness of GSPO + SeqSC
+E.2
+z = 0
+[0.9997, 1.0004]
+z ≥1
+σ = 0.05
+z = 1
+z = 0
+z ∈{1.65, 3}
+[0.999, 1.001]
+[0.999, 1.001]
+−
+min(r
+​, 2)
+t
+g
+​ ≡
+t
+1, z = 1
+Component Ablations of TOPR + SeqSC and Seq-TIS + SeqSC
+E.3
+a = 1
+τ
+c = 1
+M
+​ =
+0
+1
+t = 1
+t = 1
+min(r
+​, 2)
+t
+c = 2
+
+
+SEQSC
+Extended Analysis and Ablations
+31
+FIGURE 10
+Mean final training accuracy of GSPO + SeqSC on Qwen3-0.6B across prefix-widening  and base bands under 
+weight noise (a), int8 quantization (b), and policy staleness (c).
+Using stop-and-mask on negative rollouts (masking 24 to 44% of negative tokens) yields the strongest Seq-TIS accu‐
+racy at 0.6B and 30B (63.8% and 53.2% under noise and quantization; 71.1% under 0.6B staleness).
+TABLE 11
+Noise and quantization
+0.6B
+4B & 8B
+30B
+TOPR + SC
+58.5 (4.0%)
+76.9 (1.7%)
+52.5 (0%)
+TOPR + SeqSC (stop-and-mask)
+62.5 (0%)
+75.1 (1.7%)
+51.9 (0%)
+TOPR + SeqSC (stop-and-clip)
+67.0 (4.7%)
+82.2 (0%)
+54.6 (0%)
+TOPR + SeqSC (stop-and-clip) + TIS
+65.1 (4.0%)
+80.6 (0%)
+52.2 (0%)
+Seq-TIS + SC
+42.2 (6.0%)
+63.1 (0%)
+46.5 (0%)
+Seq-TIS + SeqSC (stop-and-mask)
+48.6 (10%)
+66.6 (0%)
+48.1 (0%)
+Seq-TIS + SeqSC (stop-and-clip)
+48.4 (17%)
+80.8 (1.7%)
+52.3 (7.5%)
+Seq-TIS + SeqSC (stop-and-clip) + TIS
+63.0 (4.0%)
+79.1 (0%)
+52.9 (2.5%)
+Seq-TIS + SeqSC (clip on 
+, mask on 
+) + TIS
+63.8 (6.0%)
+76.5 (0%)
+53.2 (0%)
+Policy staleness
+0.6B
+4B & 8B
+TOPR + SC
+40.6 (5.0%)
+80.3 (0%)
+TOPR + SeqSC (stop-and-mask)
+45.2 (15%)
+80.9 (5.0%)
+TOPR + SeqSC (stop-and-clip) + TIS
+75.8 (0%)
+85.9 (0%)
+Seq-TIS + SC
+59.3 (0%)
+80.0 (0%)
+Seq-TIS + SeqSC (stop-and-mask)
+62.5 (5.0%)
+80.4 (0%)
+Seq-TIS + SeqSC (stop-and-clip) + TIS
+69.3 (0%)
+85.5 (0%)
+Seq-TIS + SeqSC (clip on 
+, mask on 
+) + TIS
+71.1 (0%)
+82.6 (0%)
+Group-averaged median final evaluation accuracy (%, with pooled collapse rate in parentheses) under noise and quantiza‐
+tion (top) and dense-model policy staleness (bottom); blue marks each model’s active configuration in Table 5, and bold
+marks the highest accuracy in each method group.
+Prefix band widening (
+) prevents premature stopping in GSPO + SeqSC.
+z = 1
+a
+40%
+50%
+60%
+70%
+0
+1
+1.65
+3
+Widening z
+Training accuracy
+Weight noise (σ = 0.05)
+b
+0
+1
+1.65
+3
+Widening z
+int8 quantization
+c
+0
+1
+1.65
+3
+Widening z
+Policy staleness
+GSPO default [0.9997, 1.0004]
+Wider band [0.999, 1.001]
+z
+σ = 0.05
+Stop-and-clip and per-token clipping drive SeqSC accuracy and stability on TOPR and Seq-TIS.
+A ≥0
+A < 0
+A ≥0
+A < 0
+
+
+SEQSC
+Related Work
+32
+This appendix surveys related work on training-inference mismatch, sequence-level RL, and sequential importance ra‐
+tios and baselines expanding Sections 1 and 2.
+Training-inference mismatch and token-level corrections. Differences between rollout generation and gradient eval‐
+uation arise across modern LLM RL systems from kernel non-determinism (Liu et al., 2025a; He & Thinking Machines
+Lab, 2025; FlashInfer contributors, 2026), low-precision weights and KV caches (Liu et al., 2025b; Qiu et al., 2026; Xi
+et al., 2026), numerical precision (Qi et al., 2025), MoE routing differences (Ma et al., 2026), and asynchronous pipe‐
+lines (Fu et al., 2025; Piché et al., 2025; Hou et al., 2026). Token-level importance-sampling remedies clip or mask per-
+token ratios (Schulman et al., 2017; Yu et al., 2025; Yao et al., 2025; MiniMax, 2025; Ling Team, 2025; Qi et al., 2026;
+Ye et  al., 2026), which leaves truncation bias that compounds over training  (Dong et  al., 2026; Microsoft AI Team,
+2026). Marek & Ryabinin (2026) instead cancel drift additively by subtracting the expected score under the sampler at
+each token; SeqSC generalizes exact score centering to sequence-level RL methods  (Zheng et  al., 2025b; Le  Roux
+et al., 2025).
+MoE routing divergence and sequence-level RL. In mixture-of-experts models, small numerical differences can route
+tokens to different experts during inference and training, widening the mismatch and collapsing training  (Ma et  al.,
+2026; DeepSeek-AI, 2025; Zhong et al., 2026). System-level approaches replay recorded expert routing assignments
+during training (Ma et al., 2026; DeepSeek-AI, 2025; Zheng et al., 2025b), which adds communication and memory
+overhead and alters the training objective (Zheng et al., 2025b;a), while numerical-alignment approaches match kernels
+and precision across engines (MiniMax, 2025; Khatri et al., 2026; He & Thinking Machines Lab, 2025; Qi et al., 2025).
+Algorithmic approaches instead weight responses at the sequence level: GSPO filters rollouts using geometric-mean
+ratios (Zheng et al., 2025b), TOPR clips sequence ratios on negative rollouts (Le Roux et al., 2025), SAPO replaces hard
+bounds with smooth gates (Gao et al., 2025), GMPO optimizes a geometric-mean token objective (Zhao et al., 2026),
+and DeepSeek-V3.2 masks off-policy negative rollouts (DeepSeek-AI, 2025), alongside analyses of sequence truncation
+and rejection (Liu et al., 2025a; Li et al., 2026; Zhong et al., 2026). Prior rollout-correction implementations restricted
+score centering to token-level weights (Marek & Ryabinin, 2026; verl contributors, 2026), whereas enforcing sequence
+bounds via optional stopping also retains prefix tokens before  that whole-rollout rejection discards (Gao et al., 2025).
+Sequential importance ratios, optional stopping, and baselines. Classical off-policy RL controls products of step ratios
+through per-decision importance sampling (Precup et al., 2000), Retrace (Munos et al., 2016), and V-trace (Espeholt
+et al., 2018), trading variance for truncation bias (Ionides, 2008). Whereas Retrace and V-trace cap each step factor
+at a constant and turn the product into a supermartingale, SeqSC normalizes step factors to mean one and halts up-
+dates at a stopping time, drawing on sequential analysis (Wald, 1945) and anytime-valid martingale inference (Ramdas
+et al., 2023) so optional stopping (Williams, 1991) keeps prefix expectations in closed form. From a variance-reduction
+perspective, the drift covariance in Equation (4) is the sequence-level counterpart of the bias introduced by action-
+dependent control variates in policy-gradient estimation (Tucker et al., 2018; Greensmith et al., 2004; Ranganath et al.,
+2014). Concurrent work by Han & Hu (2026) frames policy gradients under regularized importance ratios as reward-
+score covariances, showing that token-level regularization requires prefix score centering even with a group-mean re-
+ward baseline whereas the unconditional mean of a post-hoc sequence-level weighted score is intractable. For reward-
+independent post-hoc sequence bounds, they further note that subtracting a single prompt-level expected weighted
+score cancels algebraically against a group-mean reward baseline. SeqSC instead enforces sequence bounds via optional
+stopping and subtracts the prefix-conditional expected weighted score in closed form at every prefix, which removes
+prefix-level drift across trajectories (Theorem 1 and Corollary 1) and handles the advantage-sign-dependent bounds of
+GSPO and TOPR, whose sign-dependent expected weighted scores do not cancel against a prompt-level reward
+baseline.
+Related Work
+F
+τ

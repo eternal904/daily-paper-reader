@@ -1,0 +1,2856 @@
+ModHarness-RL
+MODHARNESS-RL: Recasting Harnesses as Learnable
+and Evolving Programs for Agentic RL
+Zelin He1,∗,†, Siyu Zhu2,∗, Jacob Helwig2,∗, Yujian Liu3,†,
+Li An3,†, Rohit Jain2, Shiyu Chang2,3, Alborz Geramifard2
+Website
+Abstract
+Agentic reinforcement learning (RL) increasingly relies on a harness, the scaffold around
+the model that decides what it sees of its own interaction and what guidance it receives.
+Most existing approaches train under a hand-written harness that stays fixed throughout.
+However, an effective harness depends on the domain, the data and the model, and
+keeps changing as the model trains. We introduce MODHARNESS-RL, which recasts
+the harness as programs that are learned from data and evolve as the model trains
+with RL. MODHARNESS-RL records the interaction as structured STATE, a set of typed
+blocks, and two core components of the harness are programs over these blocks, a
+COMPRESSION program that assembles the accumulated history into the model’s context
+and a STEERING program that supplies guidance when behavior deviates. During RL
+training, candidate programs are proposed from recent trajectories, verified by execution,
+and replayed over past trajectories, so the harness tracks how the model’s behavior
+shifts. We study CodeSearch in depth and further analyze ALFWorld and BIRD SQL,
+with models from 1.5B to 8B. The proposed COMPRESSION and STEERING mechanisms
+improve held-out performance over the fixed-harness baseline in most settings. These
+results suggest that a harness for agentic RL can be learned from the task’s data and
+evolved with the model.
+Figure 1: Left: Base Harness + RL (top) and MODHARNESS-RL (bottom). MODHARNESS-RL exploits the
+modularity of an agent’s interaction to learn the harness from its trajectories and evolve it with the model.
+Right: Performance improvement of MODHARNESS-RL on CodeSearch over SWE-Bench Lite, Verified
+and Pro, with a context budget that runs out mid-episode (limited) or is rarely reached (sufficient).
+∗Equal contribution.
+† Work done during an internship at LinkedIn.
+1 The Pennsylvania State University
+2 LinkedIn
+3 University of California, Santa Barbara
+1
+arXiv:2611.18533v1  [cs.AI]  13 Nov 2026
+
+
+1
+Introduction
+Large language models now act as autonomous agents that solve tasks through multi-turn interaction
+with external environments (Yao et al., 2023; Liu et al., 2024b). Agentic reinforcement learning (RL),
+which trains these agents directly from verifiable environment rewards, has emerged as a promising
+paradigm (Jin et al., 2025; Wei et al., 2025; Da et al., 2025). A harness, the engineered layer between the
+environment and the model, governs what the model reads and how its behavior is guided. One line of
+work compacts the growing transcript of the interaction through memory, summarization, and pruning
+(Packer et al., 2024; Wu et al., 2025; Zhang et al., 2025; Bashir et al., 2026; Shao et al., 2026), while another
+guides behavior through added instructions, interfaces, and guardrails (Yang et al., 2024; Xia et al., 2025).
+Agentic RL has begun to train models under such harnesses, but the harness is typically hardcoded for a
+specific task and held fixed throughout training (Jin et al., 2025; Qian et al., 2025; Qin et al., 2024). This
+leaves two challenges. First, an effective harness must be tailored to the task, the data, the model, and
+the context budget, and tuning one by hand for every such configuration does not scale, so it should be
+derived from data instead. Second, the effective harness keeps changing as the model trains. RL resolves
+some failures on its own, so new harness components should be added only for the failures that persist.
+This leads to a natural question. How can a harness be made optimizable from data, and then optimized with the
+model training?
+Recent efforts have begun to adapt the harness during RL, by decaying fixed rubric scaffolds on a preset
+schedule (Zhou et al., 2026), alternating task-specific scaffold rewrites with weight updates (Hebbar
+et al., 2026), or editing planning, action and memory modules from observed faults (Chen et al., 2026a).
+Yet their update spaces are fixed in advance or tied to a task-specific scaffold, so adaptation reduces
+to selection or revision within an engineered space. None provides a general way to derive harness
+operations from the typed states of the interaction and optimize them alongside the model.
+In this paper we propose MODHARNESS-RL, a method that exploits the modularity of an agent’s
+interaction to learn the harness from its trajectories and evolve it with the model. It is built around two
+questions.
+• How should a harness be represented to be learned and evolved? To learn a harness from data, we
+first need a representation of it that defines what can be searched and evolved, and we need to narrow
+which of its components to search. MODHARNESS-RL represents the harness as programs over a
+structured STATE, which records the interaction as typed blocks such as each turn’s reasoning, tool
+call and tool result. These blocks are the building blocks from which MODHARNESS-RL assembles
+the context and control. We focus on two core components, both written as programs over them. A
+COMPRESSION program reassembles the blocks into organized model context under a fixed budget, and
+a STEERING program reads them to detect when behavior deviates and appends guidance. Programs
+over these blocks have three properties that suit learning and evolving. They are (1) learnable,
+since an LLM can write them directly from training trajectories and their corresponding rewards; (2)
+computationally inexpensive, allowing them to be run on every turn of every trajectory without calling
+another model, so COMPRESSION can optimize the context at scale; and (3) testable, allowing each
+candidate harness to be replayed over stored trajectories to evaluate its fitness before it is accepted or
+rejected.
+• How can the harness be learned and evolved with the model? As training progresses, model
+behaviors change. Failure modes from previous model versions may become less frequent, while new
+ones may emerge. MODHARNESS-RL therefore uses an end-to-end pipeline that updates the harness
+from online data. It summarizes experiences from training trajectories, proposes and verifies candidate
+programs, and validates them on held-out training tasks. To evolve the harness with the model, we
+alternate this pipeline with RL updates of the model weights. The key insight is that the harness should
+guide only what the model cannot learn on its own. Therefore, we propose a REPLAY mechanism, which
+2
+
+
+RAW TRANSCRIPT
+HARNESS AS PROGRAMS OVER STATE
+UPDATED TRANSCRIPT
+t-3
+reason
+tool(w)
+t-2
+reason
+tool(x)
+t-1
+reason
+tool(y)
+2
+t
+reason
+tool(y)
+2
+1
+structured tool result
+t-3
+tool(w)
+t-2
+reason
+tool(x)
+t-1
+reason
+tool(y)
+t
+reason
+tool(y)
+1
+offloaded
+offloaded
+ADVICE: repeated call, try a different action
+2
+COMPRESSION
+def compress(state):
+keep_key_info(state)
+1
+return state
+STEERING
+def steer(state):
+if repeated(state):
+return ADVICE
+2
+Figure 2: The harness as programs over STATE. Compression and Steering are programs that read the
+blocks of STATE. Compression returns a new view of STATE that re-renders earlier turns, keeping their
+key information and offloading what is no longer needed. Steering checks the trace for specific conditions
+and, when one holds, returns a message that is appended to steer the model’s behavior.
+reruns each candidate STEERING program over trajectories from past training steps and installs it only
+for the failures that persist as the model trains.
+We train models from 1.5B to 8B with GRPO in three environments (CodeSearch, ALFWorld and BIRD
+SQL), each under different context budgets. On CodeSearch, MODHARNESS-RL improves over the
+fixed-harness baseline by 14 to 24% in every setting and scores highest against memory, skill, prompt and
+harness evolution baselines, by 5 to 12% over the strongest of them. On ALFWorld and BIRD SQL, each
+program alone improves over the base harness in seven of eight settings. We also investigate a series
+of research questions, from the score and token use of COMPRESSION and its comparison with frontier
+model-based compaction, to an ablation of each STEERING component.
+2
+Preliminaries
+Multi-Turn Agents. An LLM agent with policy πθ solves a task q ∼D by interacting with an environment
+over multiple turns through a set of tools T . At turn t the agent reads a context ct, samples an action
+at ∼πθ(· | ct), its full response for the turn ending in a tool call, and receives an observation ot = T (at),
+continuing until a terminal turn T. The harness builds the context ct, including any guidance the agent
+receives, from the task and the interaction so far.
+Agentic Reinforcement Learning. The agent is trained to maximize the expected reward of its trajectory
+τ = (q, a0, o0, . . . , aT), that is maxθ Eq∼D, τ∼πθ[r(τ)], where r(τ) is the reward that the environment assigns
+to the trajectory. In this paper, we optimize this objective with GRPO (Shao et al., 2024; Appendix A.1).
+3
+Learning and Evolving the Harness as Programs in Agentic RL
+We introduce MODHARNESS-RL, which learns the harness from data and evolves it with the model as
+the model trains with RL. It represents the harness as programs over the typed blocks of a structured
+STATE for two core components (Section 3.1), and learns and evolves these programs with the model.
+3.1
+Representing the Harness as Programs over State
+As the agent interacts with the environment, we record each turn as an action and observation pair
+ui = (ai, oi) and take the STATE to be the task together with the turns so far, st = (q, u0, . . . , ut−1). We store
+st as a typed record, like an instance of a Python class, where each turn has attributes for the reasoning the
+model wrote (.thought), the tool call (.name, .args), and the result (.exec_output, or retrieved documents
+with their own typed metadata), plus any guidance shown on that turn (Figure 2, left). A basic harness
+3
+
+
+TRAINING
+π policy
+H harness
+× K ROUNDS
+π0
+compress
+update
+πk
+Hk
+policy
+update
+πk+1
+Hk
+steer
+update
+πk+1
+Hk+1
+…
+Compression update
+LLM creator
+def compress(state):
+Apply
+before
+after
+compressed
+LLM judge
+unfaithful?
+inert?
+revise
+gate →H0
+Steering update
+Reservoir
+πk
+Rk
+π0
+R0
+LLM creator
+def steer(state):
+if problem action
+:
+Replay over R0:k
+rate
+R0
+R1
+Rk
+problem action detected
+LLM judge problem-action rate over training
+intervene
+monitor
+continue
+gate →Hk+1
+1
+2
+3
+4
+1
+2
+3
+4
+5
+Figure 3: Learning and evolving the harness with the policy.
+compress is optimized against the
+base policy, and policy updates under the latest harness are then alternated with steer updates. Both
+optimizations propose programs from the reservoir, verify them by execution, and install a winner only
+through a held-out gate.
+renders this record directly as one growing transcript, appending every turn,
+cflat
+t
+= flatten(st) = q ⊕u0 ⊕· · · ⊕ut−1,
+(1)
+where ⊕denotes concatenation. This append-only context leaves two problems, and we address each
+with a program over st.
+compress As the interaction accumulates, a high volume of irrelevant tool outputs may obfuscate the
+small fraction of decision-relevant evidence (Liu et al., 2024a). compress reads the blocks of st and returns
+a new view of the STATE that keeps the key information and fits the budget. It re-renders earlier turns
+and offloads what is no longer needed (Figure 2, 1 ).
+steer Without any intervention, models sometimes show recurring mistakes (Yang et al., 2024). steer
+is a set of triggers, each paired with a short piece of guidance. A trigger is a small program over st that
+fires on one detectable failure mode, such as a repeated tool call, and steer returns its guidance as a
+block only on the turns where it fires (Figure 2, 2 ).
+Together the two programs form the harness we learn, H = (compress, steer). The rest of the harness,
+such as the tool set and the action format, remains fixed as each environment defines it. In place of cflat
+t
+,
+the harness renders the new view of the STATE that the two programs produce,
+ct = flatten
+ compress(st) ⊕steer(st)
+
+,
+(2)
+where the guidance is appended after the compressed turns and is empty on the turns when no trigger
+fires. Both programs read the full record st at every turn, so what one turn offloads stays available for
+building later contexts. Executing H calls no model and costs no model tokens, so it runs on every turn
+of every trajectory at scale. See Appendix D for concrete examples.
+3.2
+Evolving the Harness with the Policy
+With the harness represented as programs, we can build these programs from the policy’s own rollouts,
+so that they are tailored to both the task and the policy, and keep evolving them over training (Figure 3,
+Algorithm 1).
+4
+
+
+3.2.1
+Optimizing the Compression Harness
+Verbose tool outputs waste context tokens and distract the model from decision-relevant evidence,
+limiting performance. The compression optimization performs a data-driven search for a program that
+retains only the spans of tool outputs driving task performance. We fit compress once before training
+and hold it fixed, so that the context the policy trains on stays stable. While we also explored refitting
+compress as the policy trains, we found that holding it fixed scores higher (Table 3).
+Algorithm 1 MODHARNESS-RL
+Require: Base policy π0; rounds K ; Training tasks Dtrain;
+held-out training tasks Dhold
+train
+Compression optimization
+1: R0 ←ROLLOUT(π0, Dtrain)
+2: P ←PROPOSECOMPRESS(R0)
+3: H0 ←GATE(π0, ∅, P, Dhold
+train)
+Alternate policy and steering optimization
+4: for k = 1, . . . , K do
+5:
+(πk, Rk) ←UPDATEPOLICY(πk−1, Hk−1, Dtrain)
+6:
+P ←PROPOSESTEER(Rk)
+7:
+E ←REPLAY(P, Hk−1, R0:k)
+8:
+P ←ADMIT(P, Hk−1, E)
+9:
+Hk ←GATE(πk, Hk−1, P, Dhold
+train)
+10: end for
+11: return (πK, HK)
+ROLLOUT. We roll out the base policy π0 on the
+training tasks Dtrain under the append-only con-
+text of Equation (1), keeping each trajectory with
+its reward and grouping them by task. The result
+seeds the reservoir R0 = ROLLOUT(π0, Dtrain).
+PROPOSECOMPRESS. The rollouts are fed to an
+LLM creator.
+The creator reads these rollouts,
+along with how their contexts filled up, and writes
+several candidate compression programs. Each
+candidate is then refined in a loop. The creator
+compiles and repairs each candidate until it runs,
+applies it to stored episodes from R0, and com-
+putes two measurements. One checks whether
+the program is unfaithful, removing task-relevant
+information, and the other checks whether it is
+inert, leaving the context largely unchanged. The
+creator accepts the candidate or revises it, and the
+last version of each candidate forms the proposal
+set P.
+GATE. Each program in P gets one trial on the held-out training tasks Dhold
+train under the frozen base policy,
+with the same agent loop, tools and context limit that training will use. The best becomes H0 and is held
+fixed for the rest of training.
+3.2.2
+Evolving the Steering Harness with the Policy
+Steering optimization guides the policy only on the failures it cannot learn to fix during training. These
+failures change as the policy trains, so steer is updated every round.
+UPDATEPOLICY. We train πk−1 with GRPO on Dtrain under the incumbent harness Hk−1, which yields
+the updated policy πk together with the rollouts Rk it produced along the way, and those rollouts join
+the reservoir.
+PROPOSESTEER. Rk records what the current policy can and cannot do, so the creator reads its mixed-
+outcome groups, the tasks on which some rollouts succeed and others fail, and proposes failure hypothe-
+ses from them. Each hypothesis carries a trigger, a small program over st, together with the corrective
+insight its guidance will be written from. The proposed triggers form the proposal set P.
+REPLAY. The newest rollouts show what is failing now, but not whether the failure will persist. It may
+be an incidental error that the policy learns to avoid with further training, or a stable failure that it will
+not fix on its own. Because each trigger is a program, we can classify the failure type retrospectively. We
+execute every candidate hypothesis over all stored rollouts R0:k and record how often its failure occurs at
+each training step. Replay needs no model call, so it stays computationally inexpensive however large the
+reservoir grows. The resulting curves show the trend of each failure over training, whether it is falling,
+5
+
+
+4B
+8B
+4B
+8B
+Limited
+Sufficient
+0.25
+0.30
+0.35
+0.40
+0.45
+0.50
+Score
+CodeSearch
+1.5B†
+7B
+1.5B†
+7B
+Limited
+Sufficient
+6
+8
+10
+Score (success × 10)
+ALFWorld
+2B
+4B
+2B
+4B
+Limited
+Sufficient
+20
+30
+40
+50
+60
+Accuracy (%)
+BIRD SQL
+Base
+Compression
+Steering
+Figure 4: COMPRESSION and STEERING each applied to the base harness on three benchmarks. Models
+are Qwen3 on CodeSearch, Qwen2.5 on ALFWorld and Qwen3.5 on BIRD SQL, and the tick gives the
+scale. Whiskers are ±1 SD over repeated evaluations of each trained checkpoint. †SFT warm start.
+holding steady or rising, and the curves of all triggers together give the replay evidence E.
+ADMIT. A judge reads each trigger’s replay evidence together with its guidance and the installed set,
+and returns one of three verdicts: (1) intervene when the failure holds steady or rises, installing the trigger
+and its guidance; (2) monitor when it looks real but has not settled, keeping the trigger for another round
+without showing guidance; or (3) continue when it keeps falling.
+GATE. The admitted triggers are gated together, since guidance interacts, and accepted as Hk only if they
+score strictly above Hk−1 on the held-out training tasks Dhold
+train under πk.
+4
+Experiments
+In this section, we evaluate the performance and efficiency of MODHARNESS-RL on three agentic
+environments (Section 4.2), and then study its two harness modules through three research questions
+(Section 4.3).
+4.1
+Setup
+Environments.
+In CodeSearch (Sutawika et al., 2026) the agent localizes a bug in a real repository by
+naming the file, module and entity to edit. We train on SWE-Smith and evaluate on SWE-Bench Lite,
+Verified and Pro, scoring the mean F1 of the three names on [0, 1]. In BIRD SQL (Li et al., 2023) the agent
+queries a real database to answer a natural-language question. We train on the BIRD training split and
+evaluate on its dev split. In ALFWorld (Feng et al., 2025), a text-world household environment, the agent
+completes a household task through a sequence of actions. We train on the training games and evaluate
+on the held-out seen and unseen games. In all three, evaluation uses tasks never seen in training. Dhold
+train is
+held out from the training split and is disjoint from every evaluation set.
+Methods.
+Every method shares the environment, the policy and the training configuration, and differs
+only in what surrounds the model. “Base harness” is the hand-written scaffold, unchanged throughout
+training; “+ COMPRESSION” and “+ STEERING” add one learned program each and nothing else;
+MODHARNESS-RL runs both, with COMPRESSION learned once and STEERING evolving with the policy.
+The baselines take one representative of each component that can be learned alongside a policy, namely
+memory, skills, prompts and the harness itself. EvolveR (Wu et al., 2026) learns memory, retrieving from
+an experience base distilled from past rollouts. SkillRL (Xia et al., 2026) learns skills, inducing a reusable
+library of them. INSPO (Zhou et al., 2025) learns prompts, co-evolving task instructions with the policy.
+HarnessForge (Chen et al., 2026a) learns the harness, editing planning, action and memory modules from
+observed faults. DeepAgents (LangChain, 2026) is the fixed-scaffold control, an elaborate hand-written
+6
+
+
+Context-limited
+Context-sufficient
+Method
+Lite
+Verified
+Pro
+Overall
+∆
+Lite
+Verified
+Pro
+Overall
+∆
+Qwen3-4B
+Zero-shot ❄
+0.172
+0.139
+0.113
+0.142
+−53%
+0.138
+0.111
+0.105
+0.119
+−67%
+Base harness
+0.349
+0.328
+0.224
+0.303
+—
+0.385
+0.351
+0.346
+0.361
+—
+DeepAgents
+0.358
+0.334
+0.292
+0.329
++9%
+0.407
+0.380
+0.310
+0.368
++2%
+INSPO
+0.323
+0.317
+0.253
+0.299
+−1%
+0.400
+0.408
+0.322
+0.379
++5%
+EvolveR
+0.327
+0.327
+0.219
+0.294
+−3%
+0.406
+0.416
+0.322
+0.384
++6%
+HarnessForge
+0.372
+0.351
+0.289
+0.339
++12%
+0.407
+0.394
+0.358
+0.388
++7%
+SkillRL
+0.359
+0.374
+0.308
+0.349
++15%
+0.438
+0.400
+0.341
+0.395
++9%
++ COMPRESSION
+0.393
+0.356
+0.277
+0.345
++14%
+0.374
+0.374
+0.338
+0.363
++1%
++ STEERING
+0.426
+0.361
+0.302
+0.365
++20%
+0.439
+0.410
+0.356
+0.403
++12%
+MODHARNESS-RL
+0.422
+0.388
+0.282
+0.368
++21%
+0.454
+0.432
+0.381
+0.424
++17%
+Qwen3-8B
+Zero-shot ❄
+0.090
+0.084
+0.095
+0.089
+−73%
+0.098
+0.097
+0.059
+0.086
+−79%
+Base harness
+0.363
+0.357
+0.272
+0.333
+—
+0.431
+0.419
+0.352
+0.403
+—
+DeepAgents
+0.433
+0.371
+0.289
+0.368
++10%
+0.465
+0.456
+0.361
+0.430
++7%
+INSPO
+0.331
+0.358
+0.241
+0.313
+−6%
+0.477
+0.441
+0.347
+0.425
++5%
+EvolveR
+0.381
+0.374
+0.277
+0.347
++4%
+0.443
+0.450
+0.353
+0.418
++4%
+HarnessForge
+0.350
+0.348
+0.192
+0.301
+−10%
+0.430
+0.395
+0.274
+0.370
+−8%
+SkillRL
+0.338
+0.308
+0.275
+0.309
+−7%
+0.478
+0.428
+0.362
+0.426
++6%
++ COMPRESSION
+0.392
+0.356
+0.323
+0.359
++8%
+0.453
+0.461
+0.329
+0.418
++4%
++ STEERING
+0.453
+0.397
+0.298
+0.386
++16%
+0.483
+0.487
+0.385
+0.455
++13%
+MODHARNESS-RL
+0.441
+0.437
+0.351
+0.412
++24%
+0.492
+0.473
+0.409
+0.460
++14%
+GPT-5-mini
+Zero-shot ❄
+0.113
+0.108
+0.055
+0.094
+—
+0.404
+0.389
+0.298
+0.366
+—
+Table 1: CodeSearch validation, F1 averaged over the three granularities. ∆is the relative change in
+Overall over the base harness of the same model, and bold is best in a column within a model. Shaded
+rows are ours.
+marks an RL-trained model and ❄one that was not fine-tuned.
+2
+4
+6
+8
+10
+Inference time (s) ↓
+0.30
+0.35
+0.40
+F1 ↑
+Context-limited
+Base
+DeepAgents
+INSPO
+EvolveR
+HarnessForge
+SkillRL
+Compression
+Steering
+ModHarness-RL
+2
+4
+6
+8
+10
+Inference time (s) ↓
+0.36
+0.38
+0.40
+0.42
+0.44
+0.46
+Context-sufficient
+Base
+DeepAgents
+INSPO
+EvolveR
+HarnessForge
+SkillRL
+Compression
+Steering
+ModHarness-RL
+Ours
+Baselines
+Pareto frontier
+Figure 5: F1 against inference time, Qwen3-8B on
+CodeSearch. Each panel is one context budget. F1
+is averaged over the three granularities and over all
+validation tasks, as in Table 1, and inference time is
+the average seconds an episode takes end to end.
+Limited
+Sufficient
+0.0
+0.2
+0.4
+Score ↑
+Limited
+Sufficient
+0
+2K
+4K
+6K
+8K
+Prefill
+tokens ↓
+CodeSearch
+Limited
+Sufficient
+0
+5
+10
+Score ↑
+Limited
+Sufficient
+0
+2K
+4K
+6K
+Prefill
+tokens ↓
+ALFWorld
+Base
+Compression
+Figure 6: COMPRESSION against the base harness.
+Qwen2.5-7B on ALFWorld and Qwen3-8B on Code-
+Search. Prefill tokens are the prompt tokens not
+served from the prefix cache, summed over an
+episode and measured by replaying the recorded
+episodes (Appendix C.4).
+harness with a planning checklist, a scratchpad and sub-agents.
+Models and training.
+CodeSearch uses Qwen3-4B and Qwen3-8B and BIRD SQL uses Qwen3.5-2B and
+Qwen3.5-4B, both with reasoning disabled, and ALFWorld uses Qwen2.5-1.5B-Instruct and Qwen2.5-
+7B-Instruct. Qwen2.5-1.5B is warm-started with supervised fine-tuning before RL (Appendix A). We
+choose the model family for each environment so that RL training shows a clear signal, as with other
+choices the model either barely learns with RL or saturates. Every method trains with GRPO under an
+7
+
+
+identical configuration for 200 steps on one node of eight H100s, and every metric is computed using
+the final checkpoint. The K = 20 STEERING rounds are spaced evenly over training and run beside it,
+so the trainer never waits for them. For a fair comparison, every method that learns from rollouts uses
+GPT-5-mini as its creator. It writes the programs of MODHARNESS-RL, the memory of EvolveR, the skills
+of SkillRL, the prompts of INSPO and the harness edits of HarnessForge.
+Context regimes.
+To evaluate the effect of the harness under different context budgets, we set a history
+budget, the token allowance for accumulated interaction, and run every environment and model under
+two budgets. We call one model under one budget a setting. In a context-limited setting, the interaction
+history is capped at a token limit that runs out partway through a typical episode in every environment,
+so the harness drops or compacts earlier turns. In a context-sufficient setting, the token limit is almost
+never reached. The specific token limit depends on each setting, so we defer it to Appendix C.2.
+4.2
+Main Results
+Table 1 reports the full CodeSearch results. MODHARNESS-RL improves over the base harness by 19%
+on average, and the gain holds at the file, module and entity level (Table 5). It also beats zero-shot
+GPT-5-mini, the creator of its harness, in every setting, so the gain is not distillation from the creator.
+Figure 4 applies each program alone to the base harness, and we can see that the gain from the two
+programs differs by domain. On CodeSearch, STEERING improves over the base harness by 15% on
+average over the four settings, which is better than COMPRESSION at 6%. On ALFWorld under a limited
+budget, averaged over the two models, COMPRESSION improves by 22%, which is better than STEERING
+at 16%. On BIRD SQL, the two are close with Qwen3.5-2B, and with Qwen3.5-4B, COMPRESSION performs
+better.
+In Figure 5, we also report the inference time, the average seconds an episode takes end to end, for
+Qwen3-8B, and show that every method on the frontier is ours except INSPO under the limited budget,
+which is also fast but scores below the base harness. Section 4.3 further examines these gains.
+4.3
+Analysis
+Method
+Score ↑
+Calls ↓
+Tokens ↓
+ms/turn ↓
+CodeSearch · Qwen3-4B · Context-limited
+GPT Compaction
+0.340
+12,365
+62.6Me
+749e
+COMPRESSION
+0.345
+36s
+0.183Me,s
+0.30
+CodeSearch · Qwen3-8B · Context-limited
+GPT Compaction
+0.377
+9,607
+32.2Me
+329e
+COMPRESSION
+0.359
+36s
+0.183Me,s
+0.24
+ALFWorld · Qwen2.5-1.5B† · Context-limited
+GPT Compaction
+8.723
+247,347
+1,789.5Me
+4,127e
+COMPRESSION
+8.893
+38s
+0.198Me,s
+1.42
+ALFWorld · Qwen2.5-7B · Context-sufficient
+GPT Compaction
+9.866
+7,123
+124.8Me
+≥103e,b
+COMPRESSION
+9.757
+38s
+0.198Me,s
+0.51
+Table 2: What each mechanism spends over one
+training run. Score is on the held-out validation
+set and ms/turn is wall clock added per agent turn.
+Superscripts mark figures that were estimated (e),
+scaled (s) or a lower bound (b), as detailed in Ap-
+pendix C.3. †SFT warm start.
+The gain from COMPRESSION.
+To investigate
+the gain from COMPRESSION, we consider how it
+improves the base harness in both performance
+and efficiency. We measure performance with the
+score of each benchmark and efficiency with prefill
+tokens. Counting the prompt tokens alone would
+favour any method that rewrites the history, be-
+cause a rewritten history can break prefix-cache
+reuse, and a cached prefix costs the server nothing
+to recompute. We therefore count prefill tokens,
+the prompt tokens an episode sends multiplied by
+the share the prefix cache misses, summed over its
+model calls. We measure them by replaying the
+recorded episodes with no turn dropped, so the
+base harness keeps its full cache reuse but is not
+held to the budget (Appendix C.4).
+Figure 6 shows that COMPRESSION improves the base harness in two ways, depending on the context
+regime. Under a limited budget, performance tends to improve, with 8% improvement for Qwen3-
+8B on CodeSearch and 21% improvement for Qwen2.5-7B on ALFWorld. Under a sufficient budget,
+COMPRESSION consistently reduces the prefill tokens. Specifically, under the budget used in training, the
+8
+
+
+prompt at an episode’s last model call is within 3% between the two arms under a limited budget, and
+COMPRESSION uses 74% fewer tokens on ALFWorld and 10% fewer on CodeSearch under a sufficient
+one. Even though rewriting the history can lose some prefix-cache reuse, COMPRESSION still uses fewer
+prefill tokens: because compress is a deterministic program, earlier turns keep an identical rendering, so
+the majority of its cache stays valid.
+Comparison with compaction by a strong teacher model. A natural alternative to compiling a program
+is standard compaction, which calls a teacher model to rewrite the history whenever the budget fills. We
+use GPT-5-mini, the same model that writes COMPRESSION. This is a strong baseline, because the teacher
+is utilized online in every episode and adapts to the content of the episode. In comparison, COMPRESSION
+uses the teacher once, offline, to write a deterministic program that every episode then runs without a
+model call. COMPRESSION scores higher than compaction in 2 of the 4 settings of Table 2 and up to 5%
+lower in the other two, with on the order of 100× reduction in teacher-model calls and tokens over a
+training run in our estimates (Appendix C.3) and, in our estimates, greater than 1,000× reduction in wall
+clock time per turn in the context-limited settings, showcasing the efficiency of the compression program.
+Ablation of MODHARNESS-RL. Table 3 ablates each component of MODHARNESS-RL. Each compo-
+nent improves performance.
+Without generation, the creator proposes no new triggers during training, and the policy trains with one
+STEERING program fixed in advance. Without judging, every proposed trigger goes to the gate instead of
+only those the judge admits. Each lowers the score in every setting, so neither the creator nor the judge
+carries the result alone.
+Context-limited
+Context-sufficient
+Pipeline
+4B
+8B
+4B
+8B
+w/o generation
+0.302
+0.378
+0.365
+0.375
+w/o judging
+0.356
+0.377
+0.376
+0.411
+policy first, then harness
+0.344
+0.395
+0.290
+0.444
+harness first, then policy
+0.341
+0.381
+0.352
+0.451
+evolving COMPRESSION
+0.336
+0.279
+0.360
+0.398
+MODHARNESS-RL
+0.368
+0.412
+0.424
+0.460
+Table 3: Ablation of MODHARNESS-RL, Code-
+Search validation F1 (Overall), Qwen3-4B and
+Qwen3-8B. Same metric as Table 1. Bold is best in a
+column, and the shaded row is the full system.
+We then ablate co-evolution by running the two
+stages one after the other, interchanging the or-
+der across two experiments: policy optimization
+first under a fixed harness, followed by harness
+optimization under the final policy, and vice versa.
+Both orders reduce performance in every setting,
+demonstrating the value of co-evolution.
+Finally, MODHARNESS-RL fits compress once
+against the base model (Section 3.2). Evolving
+COMPRESSION instead refits compress every ten
+steps as the policy trains. Results show a dip in performance compared to MODHARNESS-RL, suggesting
+the importance of keeping context stable during policy training.
+Does the judge know when STEERING is needed? Partway through CodeSearch training, the judge
+reads how often one failure has occurred so far and decides whether to install guidance for it. We continue
+training from that point both with and without the guidance (Figure 7b). In Case 1, the failure keeps
+recurring, and the judge installs the guidance, which cuts the failure. In Case 2, the failure is already rare
+and still falling, so the judge holds off, and indeed, without the guidance, the failure keeps falling as
+training continues. Figure 12 gives the full version.
+Case studies. Figure 7a shows one learned compress program and one learned steer trigger as high-level
+pseudocode. Appendix D (Figures 13 and 14) gives the details and applies both to episodes.
+5
+Related Work
+We discuss the two lines of work closest to ours and defer the broader literature to Appendix B.
+Harness and Context Optimization during Training. A line of recent work updates the harness together
+with the weights, either by letting an LLM agent rewrite the harness code (Chen et al., 2026b;a; Hebbar
+9
+
+
+COMPRESSION
+def compress(state):
+for read in older turns:
+keep(imports, defs)
+offload(bodies)
+import …
+def f(…):
+offloaded
+def g(…):
+offloaded
+STEERING
+def steer(state):
+view = state[-1].result
+if count_defs(view) <= 1:
+return ADVICE
+cat
+grep
+def rlike
+ADVICE: if the view shows one definition, open the module that
+defines it and scan nearby definitions before submitting.
+(a)
+CASE 1
+Judge: install
+0%
+5%
+10%
+Failure rate
+step 105
+150
+185
+observed
+judge decides
+installed
+if not installed
+CASE 2
+Judge: do not install
+0%
+5%
+10%
+Failure rate
+step 105
+150
+185
+observed
+judge decides
+if installed
+not installed
+(b)
+Figure 7: (a) A learned COMPRESSION and STEERING program on CodeSearch, as high-level pseudocode.
+(b) The STEERING judge’s decision in different cases on CodeSearch. Dashed lines show the run the
+judge did not choose.
+et al., 2026; Kim et al., 2026) or by training the policy with RL to manage its own context (Shao et al.,
+2026). These approaches rely on a model to rewrite the harness or to operate on the context directly.
+MODHARNESS-RL instead writes harness components as programs over typed blocks that capture rich
+interaction, which run without a model call, keep the KV cache largely reusable and can be rerun over
+stored trajectories.
+Co-Evolving Memory, Skills and Prompts during Training. Another line of work evolves what the
+agent reads together with the policy. It distills experience into a memory (Wu et al., 2026; Xie et al., 2026),
+induces, writes or retires skills and guidance (Xia et al., 2026; Ge et al., 2026; Wang et al., 2026; Qi et al.,
+2026), or evolves task instructions (Zhou et al., 2025), with some methods withdrawing this guidance
+as the policy improves (Shi et al., 2026; Xie et al., 2026). These methods only append to the prompt,
+and their guidance is retrieved by semantic similarity, matched to the task type or selected by a model.
+MODHARNESS-RL instead conditions its guidance on typed blocks, so each trigger can be replayed and
+targeted at a specific failure, enabling more targeted and deterministic control.
+6
+Conclusion
+MODHARNESS-RL treats the harness of agentic RL as programs that are learned from data and evolved
+with the model. It records the interaction as STATE and writes two harness components as programs
+over these blocks, COMPRESSION, which builds the model’s context, and STEERING, which supplies
+guidance. During training, MODHARNESS-RL proposes candidate programs from recent trajectories,
+verifies them by execution, and replays them over past trajectories. Across three environments and two
+context budgets, each learned program improves over the fixed-harness baseline in nearly every setting,
+raising the score when context is scarce and reducing prefill tokens when it is not. On CodeSearch it also
+outperforms memory, skill, prompt and harness evolution baselines.
+Limitations
+Scope of the comparison.
+We investigate CodeSearch most thoroughly, running the full method and
+the third-party baselines under both a limited and a sufficient budget with two model sizes, to establish
+the signal. ALFWorld and BIRD SQL then test whether each program generalizes to other environments,
+again under both budgets and with two model sizes. Ideally the full method and baselines would also
+cover ALFWorld and BIRD SQL.
+10
+
+
+Gate sample size.
+The gate scores each candidate on a limited set of held-out training tasks, so it can
+occasionally accept a program that is slightly worse. A larger held-out set would make the gate more
+reliable, at a higher cost.
+Proprietary creator.
+The programs are written by a proprietary model, GPT-5-mini. To enable a fair
+comparison, every learning baseline uses the same creator. GPT-5-mini writes the COMPRESSION and
+STEERING programs of MODHARNESS-RL, the memories, skills, prompts and harness edits of the
+baselines, and the summaries of the compaction baseline. For MODHARNESS-RL, the policy sees only
+the output of executing these programs (Appendix D shows examples). This text is never a loss target,
+and the programs of MODHARNESS-RL are built once and can then be reused.
+What deterministic programs can capture.
+The harness is a set of deterministic programs over st, so it
+captures only patterns that an explicit rule over the recorded interaction can detect and act on, such as a
+repeated tool call or a tool result whose structure shows what to keep. It suits interaction that is structured
+and verifiable, such as tool calls with typed results, and is less effective for open-ended interaction such
+as conversation, where the relevant signal is semantic and hard to detect with a rule.
+Ethical considerations
+This work trains and evaluates language model agents on publicly released benchmarks for code localiza-
+tion, embodied household tasks and text-to-SQL. No other personal data was collected or used, and it
+involves no human subjects. The harness programs are generated by a language model and executed in
+the training loop, so they are compiled and run under a restricted policy before installation rather than
+executed as arbitrary code.
+References
+Hammad Bashir, Kelly Hong, Patrick Jiang, and Zhiyi Shi.
+Chroma Context-1: Training a self-
+editing search agent. Technical report, Chroma, March 2026. URL https://trychroma.com/research/
+context-1.
+Mingju Chen, Can Lv, Guibin Zhang, Heng Chang, and Shiji Zhou. HarnessForge: Joint harness and
+policy evolution for adaptive agent systems, 2026a. URL https://arxiv.org/abs/2606.01779.
+Zhengyu Chen, Teng Xiao, Huaisheng Zhu, Yige Yuan, Luan Zhang, and Jingang Wang. Co-Harness:
+Co-evolving harnesses and model weights for LLM agents, 2026b. URL https://arxiv.org/abs/2607.
+22688.
+Jeff Da, Clinton Wang, Xiang Deng, Yuntao Ma, Nikhil Barhate, and Sean Hendryx. Agent-RLVR:
+Training software engineering agents via guidance and environment rewards, 2025. URL https:
+//arxiv.org/abs/2506.11425.
+Xiang Deng, Jeff Da, Edwin Pan, Yannis Yiming He, Charles Ide, Kanak Garg, Niklas Lauffer, Andrew
+Park, Chetan Rane, Karmini Sampath, Maya Krishnan, Srivatsa R. Kundurthy, Sean M. Hendryx, Zifan
+Wang, Chen Bo Calvin Zhang, Noah Jacobson, Bing Liu, and Brad Kenstler. SWE-Bench Pro: Can AI
+agents solve long-horizon software engineering tasks? In Proceedings of the 43rd International Conference
+on Machine Learning, volume 306 of Proceedings of Machine Learning Research, pages 23917–23934. PMLR,
+2026.
+Lang Feng, Zhenghai Xue, Tingcong Liu, and Bo An. Group-in-group policy optimization for LLM agent
+training. In Advances in Neural Information Processing Systems, volume 38, pages 46375–46408, 2025.
+Yuyao Ge, Yiwei Wang, Yuchen He, Baolong Bi, Lingrui Mei, Jiayu Yao, Lizhe Chen, and Shenghua Liu.
+SkillForge: Co-evolving skills and agents via dynamic skill lifecycles, 2026. URL https://arxiv.org/
+abs/2610.09832.
+11
+
+
+Prannay Hebbar, Yogendra Manawat, Samuel Verboomen, Alesia Ivanova, Selvam Palanimalai, Kunal
+Bhatia, and Vignesh Baskaran. SIA: Self improving AI with harness & weight updates, 2026. URL
+https://arxiv.org/abs/2605.27276.
+Kelly Hong, Anton Troynikov, and Jeff Huber. Context rot: How increasing input tokens impacts
+LLM performance. Technical report, Chroma, July 2025. URL https://www.trychroma.com/research/
+context-rot. Published July 14, 2025.
+Carlos E. Jimenez, John Yang, Alexander Wettig, Shunyu Yao, Kexin Pei, Ofir Press, and Karthik
+Narasimhan. SWE-bench: Can language models resolve real-world GitHub issues? In International
+Conference on Learning Representations, pages 54107–54157, 2024.
+Bowen Jin, Hansi Zeng, Zhenrui Yue, Jinsung Yoon, Sercan O. Arik, Dong Wang, Hamed Zamani, and
+Jiawei Han. Search-R1: Training LLMs to reason and leverage search engines with reinforcement
+learning. In Conference on Language Modeling, 2025.
+Haechan Kim, Yoonho Lee, Gisang Lee, Chelsea Finn, and Kangwook Lee. WHALE: A simple recipe for
+joint harness-weight optimization, 2026. URL https://arxiv.org/abs/2609.00196.
+Woosuk Kwon, Zhuohan Li, Siyuan Zhuang, Ying Sheng, Lianmin Zheng, Cody Hao Yu, Joseph E.
+Gonzalez, Hao Zhang, and Ion Stoica. Efficient memory management for large language model serving
+with PagedAttention. In Proceedings of the 29th Symposium on Operating Systems Principles, pages 611–626,
+2023.
+LangChain. deepagents: The batteries-included agent harness. https://github.com/langchain-ai/
+deepagents, 2026. Software, version 0.6.12.
+Jinyang Li, Binyuan Hui, Ge Qu, Jiaxi Yang, Binhua Li, Bowen Li, Bailin Wang, Bowen Qin, Ruiying Geng,
+Nan Huo, Xuanhe Zhou, Chenhao Ma, Guoliang Li, Kevin C. C. Chang, Fei Huang, Reynold Cheng,
+and Yongbin Li. Can LLM already serve as a database interface? A BIg bench for large-scale database
+grounded text-to-SQLs. In Advances in Neural Information Processing Systems, Datasets and Benchmarks
+Track, volume 36, pages 42330–42357, 2023.
+Nelson F. Liu, Kevin Lin, John Hewitt, Ashwin Paranjape, Michele Bevilacqua, Fabio Petroni, and Percy
+Liang. Lost in the middle: How language models use long contexts. Transactions of the Association for
+Computational Linguistics, 12:157–173, 2024a. doi: 10.1162/tacl_a_00638.
+Xiao Liu, Hao Yu, Hanchen Zhang, Yifan Xu, Xuanyu Lei, Hanyu Lai, Yu Gu, Hangliang Ding, Kaiwen
+Men, Kejuan Yang, Shudan Zhang, Xiang Deng, Aohan Zeng, Zhengxiao Du, Chenhui Zhang, Sheng
+Shen, Tianjun Zhang, Yu Su, Huan Sun, Minlie Huang, Yuxiao Dong, and Jie Tang. AgentBench:
+Evaluating LLMs as agents. In International Conference on Learning Representations, pages 52989–53046,
+2024b.
+Peixian Ma, Xialie Zhuang, Chengjin Xu, Xuhui Jiang, Ran Chen, and Jian Guo. SQL-R1: Training
+natural language to SQL reasoning model by reinforcement learning. In Advances in Neural Information
+Processing Systems, volume 38, pages 174505–174537, 2025.
+Charles Packer, Sarah Wooders, Kevin Lin, Vivian Fang, Shishir G. Patil, Ion Stoica, and Joseph E.
+Gonzalez. MemGPT: Towards LLMs as operating systems, 2024. URL https://arxiv.org/abs/2310.
+08560.
+Jiexing Qi, Yu He, Jun Liu, Qichen Huang, Shaohua Hu, Zhan Dang, Guohua Chen, Rui Yang, Wen Jiang,
+Yang Liu, Tao Lyu, and Fangming Li. VACE: Validation-gated alternating co-evolution of agent models
+and harnesses, 2026. URL https://arxiv.org/abs/2609.37105.
+12
+
+
+Cheng Qian, Emre Can Acikgoz, Qi He, Hongru Wang, Xiusi Chen, Dilek Hakkani-Tür, Gokhan Tur, and
+Heng Ji. ToolRL: Reward is all tool learning needs. In Advances in Neural Information Processing Systems,
+volume 38, pages 105523–105553, 2025.
+Yujia Qin, Shihao Liang, Yining Ye, Kunlun Zhu, Lan Yan, Yaxi Lu, Yankai Lin, Xin Cong, Xiangru
+Tang, Bill Qian, Sihan Zhao, Lauren Hong, Runchu Tian, Ruobing Xie, Jie Zhou, Mark Gerstein, Dahai
+Li, Zhiyuan Liu, and Maosong Sun. ToolLLM: Facilitating large language models to master 16000+
+real-world APIs. In International Conference on Learning Representations, pages 9695–9717, 2024.
+Timo Schick, Jane Dwivedi-Yu, Roberto Dessì, Roberta Raileanu, Maria Lomeli, Eric Hambro, Luke Zettle-
+moyer, Nicola Cancedda, and Thomas Scialom. Toolformer: Language models can teach themselves to
+use tools. In Advances in Neural Information Processing Systems, volume 36, pages 68539–68551, 2023.
+Rulin Shao, Shannon Zejiang Shen, Junjie Oscar Yin, Yuetai Li, Minheng Wang, Hamish Ivison, Radha
+Poovendran, Nathan Lambert, Teng Xiao, Mike Lewis, Wen-tau Yih, Luke Zettlemoyer, and Pang Wei
+Koh. Context language models, 2026. URL https://arxiv.org/abs/2609.37725.
+Zhihong Shao, Peiyi Wang, Qihao Zhu, Runxin Xu, Junxiao Song, Xiao Bi, Haowei Zhang, Mingchuan
+Zhang, Y. K. Li, Y. Wu, and Daya Guo. DeepSeekMath: Pushing the limits of mathematical reasoning
+in open language models, 2024. URL https://arxiv.org/abs/2402.03300.
+Guangming Sheng, Chi Zhang, Zilingfeng Ye, Xibin Wu, Wang Zhang, Ru Zhang, Yanghua Peng, Haibin
+Lin, and Chuan Wu. HybridFlow: A flexible and efficient RLHF framework. In Proceedings of the
+Twentieth European Conference on Computer Systems, pages 1279–1297, 2025.
+Yipeng Shi, Zhipeng Ma, Yue Wang, Qitai Tan, Yang Li, Peng Chen, and Zhengzhou Zhu. PATS: Policy-
+aware training scaffolding for agentic reinforcement learning, 2026. URL https://arxiv.org/abs/
+2607.21419.
+Mohit Shridhar, Xingdi Yuan, Marc-Alexandre Côté, Yonatan Bisk, Adam Trischler, and Matthew
+Hausknecht. ALFWorld: Aligning text and embodied environments for interactive learning. In
+International Conference on Learning Representations, 2021.
+Lintang Sutawika, Aditya Bharat Soni, Bharath Sriraam R R, Apurva Gandhi, Taha Yassine, Sanidhya
+Vijayvargiya, Yuchen Li, Xuhui Zhou, Yilin Zhang, Leander Melroy Maben, and Graham Neubig.
+CodeScout: An effective recipe for reinforcement learning of code search agents, 2026. URL https:
+//arxiv.org/abs/2603.17829.
+Lev S. Vygotsky. Mind in Society: Development of Higher Psychological Processes. Harvard University
+Press, Cambridge, MA, 1978. Edited by Michael Cole, Vera John-Steiner, Sylvia Scribner, and Ellen
+Souberman.
+Jiongxiao Wang, Qiaojing Yan, Yawei Wang, Yijun Tian, Soumya Smruti Mishra, Zhichao Xu, Megha
+Gandhi, Panpan Xu, and Lin Lee Cheong. Reinforcement learning for self-improving agent with
+skill library. In Proceedings of the 64th Annual Meeting of the Association for Computational Linguistics
+(Volume 1: Long Papers), pages 1529–1550. Association for Computational Linguistics, 2026. doi:
+10.18653/v1/2026.acl-long.69.
+Zihan Wang, Kangrui Wang, Qineng Wang, Pingyue Zhang, Linjie Li, Zhengyuan Yang, Xing Jin, Kefan
+Yu, Minh Nhat Nguyen, Licheng Liu, Eli Gottlieb, Yiping Lu, Kyunghyun Cho, Jiajun Wu, Fei-Fei Li,
+Lijuan Wang, Yejin Choi, and Manling Li. RAGEN: Understanding self-evolution in LLM agents via
+multi-turn reinforcement learning, 2025. URL https://arxiv.org/abs/2504.20073.
+Zhepei Wei, Wenlin Yao, Yao Liu, Weizhi Zhang, Qin Lu, Liang Qiu, Changlong Yu, Puyang Xu, Chao
+Zhang, Bing Yin, Hyokun Yun, and Lihong Li.
+WebAgent-R1: Training web agents via end-to-
+end multi-turn reinforcement learning. In Proceedings of the 2025 Conference on Empirical Methods in
+13
+
+
+Natural Language Processing, pages 7909–7928. Association for Computational Linguistics, 2025. doi:
+10.18653/v1/2025.emnlp-main.401.
+David Wood, Jerome S. Bruner, and Gail Ross. The role of tutoring in problem solving. Journal of Child
+Psychology and Psychiatry, 17(2):89–100, 1976. doi: 10.1111/j.1469-7610.1976.tb00381.x.
+Rong Wu, Xiaoman Wang, Jianbiao Mei, Pinlong Cai, Daocheng Fu, Cheng Yang, Licheng Wen, Xuemeng
+Yang, Yufan Shen, Yuxin Wang, and Botian Shi. From interactions to principles: Experience-driven
+self-distillation for evolving LLM agents. In Proceedings of the 43rd International Conference on Machine
+Learning, volume 306 of Proceedings of Machine Learning Research, pages 137024–137044. PMLR, 2026.
+Xixi Wu, Kuan Li, Yida Zhao, Liwen Zhang, Litu Ou, Huifeng Yin, Zhongwang Zhang, Xinmiao Yu,
+Dingchu Zhang, Yong Jiang, Pengjun Xie, Fei Huang, Minhao Cheng, Shuai Wang, Hong Cheng, and
+Jingren Zhou. ReSum: Unlocking long-horizon search intelligence via context summarization, 2025.
+URL https://arxiv.org/abs/2509.13313.
+Chunqiu Steven Xia, Yinlin Deng, Soren Dunn, and Lingming Zhang. Demystifying LLM-based software
+engineering agents. Proceedings of the ACM on Software Engineering, 2(FSE):801–824, 2025. doi: 10.1145/
+3715754.
+Peng Xia, Jianwen Chen, Hanyang Wang, Jiaqi Liu, Kaide Zeng, Yu Wang, Siwei Han, Yiyang Zhou,
+Xujiang Zhao, Haifeng Chen, Zeyu Zheng, Cihang Xie, and Huaxiu Yao. SkillRL: Evolving agents via
+recursive skill-augmented reinforcement learning, 2026. URL https://arxiv.org/abs/2602.08234.
+Can Xie, Yuyi Zhou, Wen Yang, Ziyi Zhang, Siyao Song, Yingzhuo Deng, Shuo Ren, and Jiajun Zhang.
+EDGE: Experience-distillation for guided exploration in agentic reinforcement learning, 2026. URL
+https://arxiv.org/abs/2608.21946.
+Zekun Xu, Siyu Xia, Chuhuai Yue, Jiajun Chai, Mingxue Tian, Xiaohan Wang, Wei Lin, Haoxuan Li, and
+Guojun Yin. MTIR-SQL: Multi-turn tool-integrated reasoning reinforcement learning for text-to-SQL,
+2025.
+John Yang, Carlos E. Jimenez, Alexander Wettig, Kilian Lieret, Shunyu Yao, Karthik Narasimhan, and Ofir
+Press. SWE-agent: Agent-computer interfaces enable automated software engineering. In Advances in
+Neural Information Processing Systems, volume 37, pages 50528–50652, 2024.
+John Yang, Kilian Lieret, Carlos E. Jimenez, Alexander Wettig, Kabir Khandpur, Yanzhe Zhang, Binyuan
+Hui, Ofir Press, Ludwig Schmidt, and Diyi Yang. SWE-smith: Scaling data for software engineering
+agents. In Advances in Neural Information Processing Systems, Datasets and Benchmarks Track, volume 38,
+2025.
+Shunyu Yao, Jeffrey Zhao, Dian Yu, Nan Du, Izhak Shafran, Karthik Narasimhan, and Yuan Cao. Re-
+Act: Synergizing reasoning and acting in language models. In International Conference on Learning
+Representations, 2023.
+Alex L. Zhang, Tim Kraska, and Omar Khattab. Recursive language models, 2025. URL https://arxiv.
+org/abs/2512.24601.
+Han Zhou, Xingchen Wan, Ivan Vuli´c, and Anna Korhonen. Agentic policy optimization via instruction-
+policy co-evolution, 2025. URL https://arxiv.org/abs/2512.01945.
+Yang Zhou, Sunzhu Li, Shunyu Liu, Wenkai Fang, Kongcheng Zhang, Jiale Zhao, Jingwen Yang, Yihe
+Zhou, Jianwei Lv, Tongya Zheng, Hengtong Lu, Chen Wei, Xie Yan, and Mingli Song. Breaking the
+exploration bottleneck: Rubric-scaffolded reinforcement learning for open-ended LLM reasoning. In
+Proceedings of the 43rd International Conference on Machine Learning, volume 306 of Proceedings of Machine
+Learning Research, pages 165222–165251. PMLR, 2026.
+14
+
+
+A
+Experimental Details
+A.1
+Environments and Training
+Shared setup. All runs train with GRPO (Shao et al., 2024) in verl (Sheng et al., 2025), and vLLM (Kwon
+et al., 2023) serves the policy for training and evaluation. Each run uses FSDP with parameter and
+optimizer offloading for the policy, and a tensor parallel size of one for the policy server. Within an
+environment, every method uses the same model, training data apart from Dhold
+train, agent loop, tools,
+reward and optimization settings as the base harness, so the methods differ only in the harness around
+the model. We take the optimization settings of each environment from the work we follow for that
+environment, as given below, and keep them unchanged for every method and both context regimes.
+Every run trains for 200 steps and is evaluated at its step-200 checkpoint. Every method that writes
+programs, memories, skills, instructions or harness edits uses GPT-5-mini to write them, accessed through
+the Azure OpenAI Service. We note that the models train slowly with reasoning enabled, so in every
+environment we suppress reasoning and let the model write a short rationale before each action.
+Training objective. For each task q, GRPO (Shao et al., 2024) samples a group of G trajectories {τi}G
+i=1
+from the current policy and normalizes their rewards Ri = r(τi) within the group to form advantages,
+ˆAi =
+Ri −mean({Rj}G
+j=1)
+std({Rj}G
+j=1)
+.
+(3)
+The policy is updated by the clipped surrogate
+LGRPO(θ) = 1
+G
+G
+∑
+i=1
+1
+|τi|
+|τi|
+∑
+t=1
+min
+
+ρi,t ˆAi,
+clip(ρi,t, 1 −ϵ, 1 + ϵ) ˆAi
+
+−β DKL[πθ ∥πref] ,
+(4)
+where ρi,t is the token-level importance ratio, ϵ the clip range, β the KL weight, and πref a fixed reference
+policy.
+CodeSearch. We follow the setup of CodeScout (Sutawika et al., 2026). Each task gives the agent a
+repository checked out before a fix, together with the issue that the fix resolves, and asks it to name the
+files, modules and entities that the fix changes. We train on tasks from SWE-Smith (Yang et al., 2025) and
+evaluate on 288 tasks, 100 from SWE-Bench Lite, 100 from SWE-Bench Verified (Jimenez et al., 2024) and
+88 from SWE-Bench Pro (Deng et al., 2026). We use Qwen3-4B and Qwen3-8B. Each step samples 8 tasks
+and 8 episodes per task, and makes one policy update on the whole batch. We use a constant learning
+rate of 10−6 with no warmup, a low-variance KL loss with coefficient 0.001, no entropy bonus, and a
+sampling temperature of 1.0 during training. The policy generates at most 1,024 tokens per turn and
+takes at most 10 turns per episode, with one tool call per turn. A tool call is a shell command that times
+out after 30 seconds, and the agent observes at most 10,000 bytes of its output. The reward is the sum of
+the F1 scores of the predicted files, modules and entities against those the gold patch changes, which lies
+in [0, 3]. We report the mean of the three F1 scores, which lies in [0, 1].
+ALFWorld. We follow the setup of GiGPO (Feng et al., 2025). Each game places the agent in a text-
+rendered household with a goal from one of six task types (Shridhar et al., 2021). After each action the
+agent observes the result of the action and the list of actions that are admissible next. We train on the
+training games and evaluate on the 274 evaluation games, 140 from the seen split and 134 from the
+unseen split. We use Qwen2.5-1.5B-Instruct and Qwen2.5-7B-Instruct. Before RL, Qwen2.5-1.5B-Instruct
+wins none of the ALFWorld training games, so every GRPO group has zero advantage and gives no
+gradient. We therefore warm-start it with supervised fine-tuning on 288 games won by ALFWorld’s
+built-in rule-based expert (9 steps of 32 games), and RL then proceeds identically for every arm. Each
+15
+
+
+step samples 16 games and 8 episodes per game, and makes one policy update on the whole batch. We
+use a learning rate of 10−6, a low-variance KL loss with coefficient 0.01, an entropy coefficient of 0.001,
+and a sampling temperature of 0.6 during training. The policy generates at most 2,048 tokens per turn
+and takes at most 50 turns per episode. The reward is 1 when the game is won and 0 otherwise, with no
+penalty for invalid actions. Unlike GiGPO, which shows the policy only the two most recent turns, we
+keep the full history of the episode in the prompt and let it grow until it reaches the context limit, so that
+training matches a multi-turn setting in which the history accumulates.
+BIRD SQL. We follow the setup of MTIR-SQL (Xu et al., 2025). Each task gives the agent a natural-
+language question, the full schema of its database and the evidence that BIRD provides with the question,
+which we place before the question following SQL-R1 (Ma et al., 2025). We train on the BIRD training
+split and evaluate on the 1,534 questions of the dev split. We drop the 663 training questions whose task
+statement alone exceeds 6,144 tokens, which leaves 7,726 questions for training. We use Qwen3.5-2B
+and Qwen3.5-4B. Each step samples 64 questions and 5 episodes per question, and makes one policy
+update on the whole batch. We use a constant learning rate of 10−6, no KL loss, no entropy bonus and a
+sampling temperature of 0.6 during training. The policy takes at most 6 turns per episode and issues one
+SQL query per turn. The agent observes the column headers of each query result and at most 10 of its
+rows. The reward is 1 when the final query returns the same result as the gold query and 0 otherwise.
+A.2
+Baselines
+We implement every baseline on our trainer, so each uses the model, data, agent loop, tools, history
+budget and optimization settings of MODHARNESS-RL, with GPT-5-mini wherever the method calls an
+LLM. All baselines are run on CodeSearch.
+EvolveR. Following Wu et al. (2026), GPT-5-mini distills principles from finished episodes into an
+experience base during training, and the principles retrieved for a task are added to its context.
+SkillRL. Following Xia et al. (2026), each skill has a title, a principle and a condition for when to apply it.
+General skills are always shown, together with the six task-specific skills that best match the task. Every
+five validation steps, GPT-5-mini adds at most three new skills for each task category that scores below
+40%.
+INSPO. Following Zhou et al. (2025), we port the authors’ implementation. A population of instructions
+is placed after the task statement. During training, an instruction is drawn for each episode in proportion
+to its importance weight, and at evaluation the instruction with the highest weight is used. Weak
+instructions are removed by successive halving, and GPT-5-mini writes new instructions by reflecting on
+failed episodes.
+HarnessForge. HarnessForge (Chen et al., 2026a) generates an executable harness made of planning,
+action and memory modules, and then aligns the policy to the selected harness by supervised fine-tuning
+on trajectories collected under it. Its released code cannot be run on CodeSearch as is. Each benchmark
+it reports is connected by hand, with its own tool runtime, its own tool loader that requires a sample
+of that benchmark, and its own scorer, and a generated harness is a Python package built on the agent
+and provider classes of that code, which call tools through a function-calling interface. We therefore port
+the loop that evolves the harness and leave out the benchmark-specific parts. Every 50 training steps,
+which gives three rounds, GPT-5-mini reads training episodes, attributes the most frequent fault to the
+planning, action or memory module, writes an improvement brief for that module, and proposes an edit,
+following the first two stages of HarnessForge. We serve a planning or action edit as guidance at a turn,
+and a memory edit as a rewrite of the interaction history. The policy trains with the same GRPO as every
+other method in place of the fine-tuning stage.
+16
+
+
+DeepAgents. We use DeepAgents (LangChain, 2026) version 0.6.12 with its default components, a
+planning checklist, a virtual file system the agent can write notes to, sub-agents that run a task in a fresh
+context, and summarization that moves old context to files when the context grows. It is fixed during
+training.
+A.3
+ModHarness-RL Settings
+MODHARNESS-RL fits compress once before training and runs K = 20 STEERING rounds, one every 10
+training steps, alongside the trainer (see Appendix C.1 for a sensitivity analysis). GPT-5-mini at medium
+reasoning effort writes every program and serves as every judge. Both parts score a candidate against
+the incumbent with the same policy, on the same Dhold
+train tasks and with the same agent loop, tools and
+history budget as training, so a difference in score reflects the program and not a change in the policy or
+the sample.
+Held-out training tasks. Both parts of MODHARNESS-RL choose among programs on Dhold
+train, a set of
+tasks held out from the training split. We draw Dhold
+train once per environment with a fixed seed and separate
+tasks by identity, using the issue text in CodeSearch, the game file in ALFWorld, and the database and
+question in BIRD SQL. The policy of MODHARNESS-RL trains on the remaining tasks, so no task is both
+in Dhold
+train and trained on. Dhold
+train has 128 tasks in CodeSearch and ALFWorld. In BIRD SQL it has 128
+questions in the context-sufficient settings and 256 in the context-limited settings, where the 256 contain
+the 128. No program is chosen on an evaluation set, and Dhold
+train is disjoint from every evaluation set we
+report.
+A.4
+History Budget and Overflow
+We follow the design of verl-agent (Feng et al., 2025), which drops earlier turns from the history and
+tells the policy that they existed. The history budget applies to the interaction history after compress has
+run. When the compressed history still exceeds the budget, the harness drops the oldest whole turns
+until it fits, always keeps the task statement, and marks the gap with the line [earlier turns omitted].
+Unlike verl-agent, which always keeps a fixed number of recent turns, we drop turns only when the
+history exceeds the budget. The rule applies to every method, the base harness included, so the budget is
+binding on all of them in the same way. This is the dynamic eviction referred to in Appendix C.4.
+B
+Extended Related Work
+Multi-turn agent learning. ReAct established the interleaving of language reasoning and environment ac-
+tions (Yao et al., 2023); AgentBench made the breadth of such interactions visible across environments (Liu
+et al., 2024b). Search-R1, WebAgent-R1, Agent-RLVR, RAGEN, and GiGPO train multi-turn tool policies
+with verifiable outcomes or trajectory-aware objectives (Jin et al., 2025; Wei et al., 2025; Da et al., 2025;
+Wang et al., 2025; Feng et al., 2025). Toolformer, ToolLLM, and ToolRL study tool acquisition at different
+scales (Schick et al., 2023; Qin et al., 2024; Qian et al., 2025). These methods primarily improve policy
+parameters or objectives. MODHARNESS-RL is complementary. It represents the harness as programs
+over a structured STATE, and learns and evolves them alongside agent learning.
+Context as a managed resource.
+Agent-computer interfaces can dominate software-agent perfor-
+mance (Yang et al., 2024; Xia et al., 2025). Position sensitivity and context rot show that nominal context
+capacity is not the same as usable evidence (Liu et al., 2024a; Hong et al., 2025). MemGPT treats context
+as a memory hierarchy, ReSum periodically summarizes search trajectories, Recursive Language Models
+delegate work over long inputs, and Context-1 trains self-editing search behavior (Packer et al., 2024; Wu
+et al., 2025; Zhang et al., 2025; Bashir et al., 2026). These systems motivate our COMPRESSION abstraction.
+MODHARNESS-RL writes compress as a program over typed blocks, which runs without a model call
+and keeps the KV cache largely reusable. We fit compress once before training and hold it fixed.
+17
+
+
+Scaffolds and rubrics. The classical scaffolding view supplies support that can be withdrawn as
+competence grows (Wood et al., 1976; Vygotsky, 1978). Rubric-scaffolded RL supplies externally specified
+reasoning criteria during exploration and decays their use as training proceeds (Zhou et al., 2026).
+MODHARNESS-RL instead conditions its guidance on typed blocks, and its REPLAY mechanism reruns
+each candidate STEERING program over trajectories from past training steps, and a judge installs it only
+for the failures that persist as the model trains.
+C
+Additional Results
+This appendix carries the context budget behind each regime, together with the per-granularity (Table 5),
+per-cell (Figures 9 to 11) and per-step views of the same runs reported in Section 4. Error bars are ±1 SD
+over ten evaluations of each trained checkpoint on CodeSearch and three on ALFWorld and BIRD SQL.
+C.1
+Sensitivity to the update interval
+STEERING runs K = 20 rounds over 200 training steps, one every 10 steps. Like the other hyperparameters,
+this interval is chosen in advance and not tuned. As a small check of its sensitivity, we also train
+MODHARNESS-RL on CodeSearch under a sufficient budget with an update every 5 steps (K = 40) and
+every 20 steps (K = 10). Table 4 shows that an interval of 10 scores the highest with Qwen3-4B and ties
+with an interval of 20 with Qwen3-8B.
+Update interval (steps)
+5
+10
+20
+Qwen3-4B
+.404
+.424
+.404
+Qwen3-8B
+.429
+.460
+.461
+Table 4: Overall score of MODHARNESS-RL on CodeSearch under a sufficient budget, by update
+interval.
+C.2
+Context budgets
+The history budget is the token allowance for accumulated interaction, and it is set per cell. It excludes
+the task description, so tasks with descriptions of different lengths receive the same budget. A context-
+limited cell sets it to 1,024 tokens, and a context-sufficient cell to 8,192 tokens by default. On BIRD SQL,
+the 1,024-token budget runs out on 30 to 42% of base-harness turns, dropping earlier turns, while the
+8,192-token budget never runs out. CodeSearch uses the same two budgets. ALFWorld episodes run
+longer than 8,192 tokens, so its context-sufficient budget is raised to 12,288 tokens.
+C.3
+Cost accounting
+In Table 2, Score is measured on the held-out validation set overall, tokens are input plus output, ms/turn
+is wall clock added to one episode divided by its number of turns, and bold is better within a setting.
+e is estimated by differencing two runs, s is scaled from a comparable campaign, and b is a lower bound
+priced at the per-call cost of the setting where that cost is measurable.
+C.4
+Prefix-cache reuse
+A method that modifies the context can break prefix-cache reuse. An append-only harness never changes
+a token it has already sent, so every prefix stays valid, whereas a rewritten history appears to move under
+the cache. COMPRESSION is a deterministic program, so an earlier turn keeps an identical rendering
+unless the program changes it, and the cache stays valid for every turn it leaves unchanged. We measure
+reuse by replaying every validation episode with dynamic eviction removed from both arms, which gives
+the base harness its best case. The prefill tokens in Figure 6 are the product drawn in Figure 8, the prompt
+18
+
+
+Limited
+Sufficient
+0
+50K
+100K
+150K
+Prompt tokens
+Limited
+Sufficient
+0
+10%
+20%
+30%
+× Miss rate
+Limited
+Sufficient
+0
+2K
+4K
+6K
+= Prefill tokens ↓
+ALFWorld
+Limited
+Sufficient
+0
+10K
+20K
+30K
+Prompt tokens
+Limited
+Sufficient
+0
+20%
+40%
+× Miss rate
+Limited
+Sufficient
+0
+2K
+4K
+6K
+8K
+= Prefill tokens ↓
+CodeSearch
+Base
+Compression
+Figure 8: Prefix-cache reuse under COMPRESSION. Each benchmark multiplies the prompt tokens an
+episode sends, summed over its model calls, by the share of them the cache misses. Results are collected
+from Qwen2.5-7B on ALFWorld and Qwen3-8B on CodeSearch. Whiskers are ±1 SD over repeated
+evaluations of each trained checkpoint.
+1.5B†
+7B
+1.5B†
+7B
+Context
+limited
+Context
+sufficient
+7
+8
+9
+10
+Score
+↑ higher is better
+Seen
+1.5B†
+7B
+1.5B†
+7B
+Context
+limited
+Context
+sufficient
+7
+8
+9
+10
+Unseen
+1.5B†
+7B
+1.5B†
+7B
+Context
+limited
+Context
+sufficient
+7
+8
+9
+10
+Overall
+1.5B†
+7B
+1.5B†
+7B
+Context
+limited
+Context
+sufficient
+10
+15
+20
+Turns
+↓ lower is better
+Seen
+1.5B†
+7B
+1.5B†
+7B
+Context
+limited
+Context
+sufficient
+10
+15
+20
+Unseen
+1.5B†
+7B
+1.5B†
+7B
+Context
+limited
+Context
+sufficient
+10
+15
+20
+Overall
+Base
+Compression
+Figure 9: ALFWorld validation, base harness against COMPRESSION. Every model is Qwen2.5 and the
+tick gives its scale. Whiskers are ±1 SD over repeated evaluations of each trained checkpoint. †SFT warm
+start (Appendix A).
+tokens an episode sends times the share the cache misses. COMPRESSION serves 58 to 72% of prompt
+tokens from cache against 64 to 95% for the append-only base, so the rate falls without collapsing, and
+because it is taken on far fewer tokens the prefill tokens are lower in 3 of 4 cells, by up to 35%. Measured
+instead as the prompt at an episode’s last model call, served context is within 3% between the arms under
+a limited budget, and COMPRESSION uses 74% fewer tokens on ALFWorld and 10% fewer on CodeSearch
+under a sufficient one.
+C.5
+Does the judge know when Steering is needed?
+We build a setup to test a single STEERING program and its failure rate. Partway through CodeSearch
+training, the judge reads how often one failure has occurred so far and decides whether to install guidance
+for it (Section 3.2.2). We then continue training twice from that point, once with the guidance and once
+without, so that we see the failure rate after both decisions (Figure 12). In Case 1, the failure keeps
+recurring, and the judge installs the guidance. Installing it cuts the failure. In Case 2 the failure is already
+rare, and the judge holds off. Without the guidance, the failure still falls as training continues. Installing
+19
+
+
+SWE-Bench Lite (n=100)
+SWE-Bench Verified (n=100)
+SWE-Bench Pro (n=88)
+Overall (n=288)
+Method
+F
+M
+E
+F
+M
+E
+F
+M
+E
+F
+M
+E
+Overall
+∆
+Context-limited
+Qwen3-4B
+Zero-shot ❄
+0.343
+0.118
+0.055
+0.309
+0.080
+0.027
+0.242
+0.082
+0.015
+0.300
+0.094
+0.033
+0.142
+−53%
+Base harness
+0.555
+0.296
+0.196
+0.578
+0.237
+0.168
+0.364
+0.183
+0.125
+0.505
+0.241
+0.165
+0.303
+—
+DeepAgents
+0.567
+0.310
+0.197
+0.557
+0.282
+0.162
+0.499
+0.248
+0.130
+0.542
+0.281
+0.164
+0.329
++9%
+INSPO
+0.580
+0.270
+0.120
+0.594
+0.247
+0.109
+0.491
+0.182
+0.087
+0.558
+0.235
+0.106
+0.299
+−1%
+EvolveR
+0.530
+0.280
+0.172
+0.554
+0.274
+0.154
+0.436
+0.159
+0.063
+0.510
+0.241
+0.132
+0.294
+−3%
+HarnessForge
+0.578
+0.332
+0.206
+0.587
+0.296
+0.170
+0.484
+0.252
+0.130
+0.553
+0.295
+0.170
+0.339
++12%
+SkillRL
+0.547
+0.327
+0.203
+0.598
+0.306
+0.218
+0.436
+0.283
+0.206
+0.531
+0.306
+0.209
+0.349
++15%
++ COMPRESSION
+0.584
+0.352
+0.244
+0.566
+0.293
+0.208
+0.428
+0.242
+0.161
+0.530
+0.298
+0.206
+0.345
++14%
++ STEERING
+0.620
+0.388
+0.270
+0.579
+0.303
+0.201
+0.466
+0.272
+0.168
+0.559
+0.323
+0.215
+0.365
++20%
+MODHARNESS-RL
+0.606
+0.389
+0.272
+0.622
+0.316
+0.227
+0.446
+0.248
+0.152
+0.562
+0.321
+0.219
+0.368
++21%
+Qwen3-8B
+Zero-shot ❄
+0.150
+0.077
+0.043
+0.151
+0.054
+0.047
+0.149
+0.078
+0.057
+0.150
+0.069
+0.049
+0.089
+−73%
+Base harness
+0.584
+0.317
+0.190
+0.578
+0.305
+0.189
+0.447
+0.226
+0.143
+0.540
+0.285
+0.175
+0.333
+—
+DeepAgents
+0.640
+0.407
+0.253
+0.593
+0.322
+0.199
+0.481
+0.247
+0.138
+0.575
+0.329
+0.199
+0.368
++10%
+INSPO
+0.600
+0.270
+0.122
+0.642
+0.291
+0.140
+0.409
+0.211
+0.102
+0.556
+0.259
+0.122
+0.313
+−6%
+EvolveR
+0.610
+0.347
+0.187
+0.599
+0.314
+0.209
+0.471
+0.219
+0.140
+0.564
+0.296
+0.180
+0.347
++4%
+HarnessForge
+0.540
+0.310
+0.200
+0.583
+0.282
+0.180
+0.307
+0.157
+0.113
+0.483
+0.254
+0.167
+0.301
+−10%
+SkillRL
+0.610
+0.267
+0.137
+0.553
+0.259
+0.114
+0.539
+0.174
+0.112
+0.569
+0.236
+0.121
+0.309
+−7%
++ COMPRESSION
+0.627
+0.340
+0.210
+0.613
+0.274
+0.181
+0.495
+0.286
+0.188
+0.582
+0.301
+0.193
+0.359
++8%
++ STEERING
+0.642
+0.432
+0.286
+0.611
+0.334
+0.245
+0.444
+0.260
+0.190
+0.571
+0.345
+0.242
+0.386
++16%
+MODHARNESS-RL
+0.616
+0.423
+0.283
+0.659
+0.394
+0.259
+0.520
+0.313
+0.221
+0.602
+0.379
+0.256
+0.412
++24%
+GPT-5-mini
+Zero-shot ❄
+0.147
+0.102
+0.092
+0.151
+0.092
+0.081
+0.093
+0.041
+0.032
+0.132
+0.080
+0.070
+0.094
+—
+Context-sufficient
+Qwen3-4B
+Zero-shot ❄
+0.296
+0.088
+0.030
+0.222
+0.072
+0.037
+0.238
+0.070
+0.008
+0.253
+0.077
+0.026
+0.119
+−67%
+Base harness
+0.591
+0.353
+0.212
+0.554
+0.305
+0.193
+0.536
+0.315
+0.189
+0.562
+0.324
+0.199
+0.361
+—
+DeepAgents
+0.600
+0.390
+0.232
+0.584
+0.338
+0.217
+0.461
+0.282
+0.186
+0.552
+0.339
+0.213
+0.368
++2%
+INSPO
+0.570
+0.363
+0.266
+0.614
+0.364
+0.247
+0.491
+0.276
+0.200
+0.561
+0.337
+0.239
+0.379
++5%
+EvolveR
+0.640
+0.380
+0.197
+0.683
+0.344
+0.220
+0.524
+0.276
+0.168
+0.619
+0.336
+0.196
+0.384
++6%
+HarnessForge
+0.597
+0.373
+0.252
+0.635
+0.346
+0.200
+0.524
+0.323
+0.228
+0.588
+0.348
+0.226
+0.388
++7%
+SkillRL
+0.657
+0.410
+0.247
+0.609
+0.365
+0.227
+0.530
+0.311
+0.183
+0.601
+0.364
+0.220
+0.395
++9%
++ COMPRESSION
+0.623
+0.323
+0.177
+0.607
+0.316
+0.200
+0.539
+0.283
+0.192
+0.592
+0.309
+0.190
+0.363
++1%
++ STEERING
+0.648
+0.416
+0.251
+0.640
+0.356
+0.234
+0.549
+0.311
+0.207
+0.615
+0.363
+0.232
+0.403
++12%
+MODHARNESS-RL
+0.680
+0.429
+0.251
+0.663
+0.390
+0.245
+0.560
+0.357
+0.226
+0.637
+0.393
+0.241
+0.424
++17%
+Qwen3-8B
+Zero-shot ❄
+0.155
+0.082
+0.057
+0.165
+0.075
+0.052
+0.104
+0.045
+0.029
+0.143
+0.068
+0.047
+0.086
+−79%
+Base harness
+0.654
+0.383
+0.257
+0.640
+0.373
+0.245
+0.529
+0.305
+0.221
+0.611
+0.356
+0.242
+0.403
+—
+DeepAgents
+0.650
+0.437
+0.310
+0.680
+0.401
+0.289
+0.526
+0.339
+0.218
+0.623
+0.394
+0.274
+0.430
++7%
+INSPO
+0.640
+0.477
+0.313
+0.649
+0.420
+0.254
+0.539
+0.301
+0.202
+0.612
+0.403
+0.259
+0.425
++5%
+EvolveR
+0.617
+0.430
+0.282
+0.643
+0.416
+0.292
+0.503
+0.328
+0.228
+0.591
+0.394
+0.269
+0.418
++4%
+HarnessForge
+0.620
+0.417
+0.253
+0.592
+0.356
+0.239
+0.413
+0.240
+0.170
+0.547
+0.341
+0.223
+0.370
+−8%
+SkillRL
+0.685
+0.473
+0.277
+0.654
+0.387
+0.244
+0.533
+0.327
+0.227
+0.628
+0.399
+0.250
+0.426
++6%
++ COMPRESSION
+0.645
+0.436
+0.279
+0.685
+0.418
+0.279
+0.516
+0.277
+0.193
+0.619
+0.381
+0.253
+0.418
++4%
++ STEERING
+0.677
+0.461
+0.312
+0.694
+0.456
+0.312
+0.567
+0.350
+0.238
+0.649
+0.425
+0.289
+0.455
++13%
+MODHARNESS-RL
+0.684
+0.479
+0.312
+0.686
+0.433
+0.300
+0.583
+0.375
+0.269
+0.654
+0.431
+0.295
+0.460
++14%
+GPT-5-mini
+Zero-shot ❄
+0.615
+0.323
+0.273
+0.615
+0.295
+0.257
+0.469
+0.229
+0.197
+0.570
+0.284
+0.244
+0.366
+—
+Table 5: CodeSearch validation, localization F1 by granularity. The per-granularity view of Table 1.
+The agent names a location at three granularities and is scored at each: File, Module, the right class or
+top-level function inside it, and Entity, the right method. Overall averages the three parts of the Overall
+split, so it stays an F1 on [0, 1]. ∆is the relative change in that average over the base harness of the same
+model, and bold is best within a model.
+marks an RL-trained model and ❄one that was not fine-tuned.
+it would also cut the failure, but it would add guidance for a behavior the policy learns on its own.
+Case 1 of Figure 12 trains Qwen3-4B without COMPRESSION, and Case 2 trains Qwen3-8B with it.
+D
+Harness Program Schema and Examples
+Figure 13 and Figure 14 show an example compress program and an example steer trigger, each applied
+to a training episode.
+COMPRESSION example. Figure 13 applies a generated compress program to a CodeSearch episode. The
+program shortens only file reads of at least 1,000 characters in earlier turns, replacing each with a digest
+that keeps the imports, the definitions, and the first and last lines. Search output, short reads and the
+20
+
+
+4B
+8B
+4B
+8B
+Context
+limited
+Context
+sufficient
+0.2
+0.3
+0.4
+Score
+↑ higher is better
+SWE-Bench Lite
+4B
+8B
+4B
+8B
+Context
+limited
+Context
+sufficient
+0.2
+0.3
+0.4
+SWE-Bench Verified
+4B
+8B
+4B
+8B
+Context
+limited
+Context
+sufficient
+0.2
+0.3
+0.4
+SWE-Bench Pro
+4B
+8B
+4B
+8B
+Context
+limited
+Context
+sufficient
+0.2
+0.3
+0.4
+Overall
+4B
+8B
+4B
+8B
+Context
+limited
+Context
+sufficient
+3
+4
+5
+6
+7
+Turns
+↓ lower is better
+SWE-Bench Lite
+4B
+8B
+4B
+8B
+Context
+limited
+Context
+sufficient
+3
+4
+5
+6
+7
+SWE-Bench Verified
+4B
+8B
+4B
+8B
+Context
+limited
+Context
+sufficient
+3
+4
+5
+6
+7
+SWE-Bench Pro
+4B
+8B
+4B
+8B
+Context
+limited
+Context
+sufficient
+3
+4
+5
+6
+7
+Overall
+Base
+Compression
+Figure 10: CodeSearch validation, base harness against COMPRESSION. Every model is Qwen3 and the
+tick gives its scale, and Overall is the instance weighted mean. This is the per-split view of the aggregate
+in Table 1, where every number is given exactly. Whiskers are ±1 SD over repeated evaluations of each
+trained checkpoint.
+newest turn are kept as they are. In this episode, the tool output the model reads before turn 5 falls from
+5,626 to 2,809 characters, while the structure of the file stays visible.
+STEERING example. Figure 14 shows a generated steer trigger in a CodeSearch training episode. The
+check stays silent while the agent searches and opens whole files. After turn 4, the agent’s view shows
+a single function, so the check fires and the guidance asks the agent to scan nearby definitions before
+submitting. The agent then widens the view to the function body and submits Term.rlike, which earns
+the full reward of 3/3 for the correct file, class and function.
+21
+
+
+Qwen3-4B
+Qwen3-8B
+Qwen3-4B
+Qwen3-8B
+Context-limited
+Context-sufficient
+0.2
+0.3
+0.4
+0.5
+0.6
+Score
+↑ higher is better
+SWE-Bench Lite
+Qwen3-4B
+Qwen3-8B
+Qwen3-4B
+Qwen3-8B
+Context-limited
+Context-sufficient
+0.2
+0.3
+0.4
+0.5
+0.6
+Score
+↑ higher is better
+SWE-Bench Verified
+Qwen3-4B
+Qwen3-8B
+Qwen3-4B
+Qwen3-8B
+Context-limited
+Context-sufficient
+0.2
+0.3
+0.4
+0.5
+0.6
+Score
+↑ higher is better
+SWE-Bench Pro
+Qwen3-4B
+Qwen3-8B
+Qwen3-4B
+Qwen3-8B
+Context-limited
+Context-sufficient
+0.2
+0.3
+0.4
+0.5
+0.6
+Score
+↑ higher is better
+Overall
+Base
+Base + Steering
+Compression
+Compression + Steering
+Figure 11: Learned STEERING on top of each context policy, CodeSearch overall validation score.
+COMPRESSION + STEERING is MODHARNESS-RL. Whiskers are ±1 SD over repeated evaluations of
+each trained checkpoint.
+0
+10
+20
+30
+observed
+projected
+Failure rate the judge sees (%)
+judge: install
+installed
+if not installed
+0
+5
+10
+Failure rate after (%) ↓
+0
+50
+100
+150
+200
+250
+training step
+0
+10
+20
+30
+observed
+projected
+judge: do not install
+not installed
+if installed
+100
+125
+150
+175
+200
+training step
+0
+5
+10
+Case 1
+Steering
+needed
+Case 2
+Steering
+not needed
+Figure 12: The judge’s decision and the failure rate after it. A failure is an episode that ends without the
+model submitting an answer. The judge sees only the training history before its decision. The runs with
+and without the guidance continue from the same checkpoint, with two runs each in Case 1 and one each
+in Case 2.
+22
+
+
+COMPRESSION PROGRAM
+def compress(state):
+1
+for turn in state, except the newest turn:
+for call in turn.calls:
+2
+if call is not a file read: skip
+3
+if len(call.output) < 1,000: skip
+4
+digest = summarize(call.output)
+if digest saves ≥200 chars:
+call.output = digest
+return state
+def summarize(output):
+return "[read N chars; M lines]"
++ first 10 and last 10 lines
++ imports, top-level assignments
++ for each def / class:
+header, first 6 body lines,
+"... (body truncated)",
+last 2 body lines
+RAW TRANSCRIPT
+UPDATED TRANSCRIPT
+Task J1939 frame ID unpacking returns incorrect reserved field value · cantools
+1
+rg 'frame_id_unpack' -t py
+550 chars
+2
+search output: kept
+src/cantools/j1939.py:def frame_id_unpack(…
+src/cantools/j1939.py:
+unpacked = …
+… 5 more matches
+550 chars
+src/cantools/j1939.py:def frame_id_unpack(…
+src/cantools/j1939.py:
+unpacked = …
+… 5 more matches
+2
+cat src/cantools/j1939.py
+4,484 chars
+4
+read ≥1,000 chars: keep structure
+from collections import namedtuple
+import bitstruct
+FrameId = namedtuple('FrameId', [...])
+def frame_id_pack(priority, reserved, …):
+"""Pack given values as a frame id …
+try:
+packed = bitstruct.pack(…)
+except bitstruct.Error:
+if priority > 7: raise Error(…)
+return bitstruct.unpack('u29', …)[0]
+def frame_id_unpack(frame_id):
+"""Unpack given frame id and return a …
+try:
+packed = bitstruct.pack('u30', …)
+return FrameId(*bitstruct.unpack(…))
+def pgn_pack(reserved, data_page, …):
+… 142 lines in total
+1,667 chars
+[read 4485 chars; 142 lines]
+from collections import namedtuple
+import bitstruct
+FrameId = namedtuple('FrameId', [...])
+def frame_id_pack(priority, reserved, …):
+"""Pack given values as a frame id …
+... (body truncated)
+def frame_id_unpack(frame_id):
+"""Unpack given frame id and return a …
+try:
+def pgn_pack(reserved, data_page, …):
+… 2 more functions · last 10 lines
+offloaded
+3
+cat src/cantools/j1939.py | grep 'frame_id_unpack'
+71 chars
+3
+read < 1,000 chars: kept
+def frame_id_unpack(frame_id):
+unpacked = frame_id_unpack(frame_id)
+71 chars
+def frame_id_unpack(frame_id):
+unpacked = frame_id_unpack(frame_id)
+4
+cat src/cantools/j1939.py | grep 'bitstruct'
+521 chars
+1
+newest turn: kept
+import bitstruct
+return FrameId(*bitstruct.unpack(…))
+… 11 more lines
+521 chars
+import bitstruct
+return FrameId(*bitstruct.unpack(…))
+… 11 more lines
+Tool output the model reads before turn 5: 5,626 characters raw, 2,809 after compression.
+Figure 13: A compress program applied to a stored training episode. Top: pseudocode of the generated
+program. Bottom: turns 1–4 of the episode as recorded (left) and as shown to the model (right); numbered
+rules match the program. Grey lines are dropped, and teal lines are written by the program.
+23
+
+
+STEERING PROGRAM
+def check(state):
+for turn in state, newest first:
+if the command names a .py file
+and its output shows a def or class:
+n = def / class lines in the output
+1
+return n ≤1
+return False
+guidance =
+if the file view you just opened shows
+only one function or class, open the
+module that defines that symbol and scan
+nearby functions and methods for related
+definitions before submitting.
+TRANSCRIPT
+CHECK
+Task rlike method produces incorrect SQL output · pypika
+1
+rg 'rlike' -t py
+pypika/enums.py:
+rlike = " RLIKE "
+pypika/terms.py:
+def rlike(self, expr: str) -> "BasicCriterion":
+… 5 more matches
+528 chars
+no .py file view
+silent
+2
+cat pypika/terms.py
+import inspect
+… 61 defs, 2 classes
+10,038 chars
+view shows 63
+silent
+3
+cat pypika/enums.py
+from enum import Enum
+… 5 defs, 15 classes
+3,056 chars
+view shows 20
+silent
+4
+cat pypika/terms.py | grep 'rlike'
+def rlike(self, expr: str) -> "BasicCriterion":
+52 chars
+Guidance to follow for your next step:
+if the file view you just opened shows only one function or class,
+open the module that defines that symbol and scan nearby functions and
+methods for related definitions before submitting.
+view shows 1
+fires
+1
+5
+cat pypika/terms.py | grep 'rlike' -A 100
+def rlike(self, expr: str) -> "BasicCriterion":
+expr_transformed = expr[::-1]
+# Reverse the expression string
+return BasicCriterion(Matching.like, self, …)
+def regex(self, pattern: str) -> "BasicCriterion":
+… 33 defs
+4,332 chars
+view shows 33
+silent
+6
+localization_finish(pypika/terms.py, Term.rlike)
+correct file, class and function · reward 3/3
+After the guidance the agent widens the view to the function body and submits Term.rlike.
+Figure 14: A steer trigger serving guidance in a live training episode. Top: pseudocode of the generated
+check and its guidance. Bottom: the episode as recorded, with the check evaluated after every turn (right);
+the numbered rule matches the program. The check fires once, after turn 4, and the guidance is appended
+as a message before the model’s next turn.
+24
+
+
+E
+Prompt Details
+Each box below is simplified for space. ⟨.. . ⟩marks text filled in at run time.
+PROPOSECOMPRESS: system prompt (simplified)
+You write compression programs for the harness of an LLM agent trained with reinforcement learning.
+⟨environment description⟩
+Your program, compress(view), runs before every turn. It gets the episode so far and returns it
+with earlier turns rewritten, and the agent is shown that instead. ⟨history budget⟩
+A good program removes what the agent will not need and keeps what it will. A program fails in
+one of two ways:
+• Unfaithful: it cuts what the agent still needs.
+• Inert: it does not shorten the history enough to keep what the agent needs.
+What the agent needs shows where it fetched content again, and each version of your program is
+measured on that content.
+What your program reads
+⟨fields of the view⟩
+The agent’s tools
+⟨tool list⟩
+Rules
+• Balance the two failures for this environment and budget.
+• Cut more from older turns than from the newest one.
+• Define def compress(view), with allowed imports only and within a time limit.
+• A program that fails is skipped, and the agent is shown its history uncompressed.
+PROPOSECOMPRESS: writing programs (simplified)
+The episodes
+The agent played ⟨N⟩training tasks, once as served and once with its whole history. ⟨reward range,
+how often the context filled up, how often content was fetched again⟩
+⟨k⟩of these tasks, played both ways
+⟨turn-by-turn episodes⟩
+Your task
+Write ⟨n⟩programs, each from a different idea, each with a short intuition drawn from the episodes.
+Return the name, intuition and code as JSON.
+PROPOSECOMPRESS: reviewing a program (simplified)
+The program
+⟨name, intuition, code⟩
+What it did to the episodes
+⟨what the agent is shown with the program and without it⟩
+The tasks it was written from
+⟨episodes turn by turn, and the agent’s last view with and without the program⟩
+Your task
+This is review ⟨i⟩of ⟨n⟩. Accept the program if it removes what the agent does not need and keeps
+what it needs. Otherwise revise it, keeping its idea. Later reviews change less. Return a verdict,
+a short reason and any revised code as JSON.
+25
+
+
+PROPOSECOMPRESS: repairing a program (simplified)
+This compression program cannot be loaded: ⟨error⟩
+⟨code⟩
+Fix it, and return the fixed code as JSON.
+PROPOSESTEER: system prompt (simplified)
+You write steering for the harness of an LLM agent trained with reinforcement learning.
+⟨environment description⟩⟨reward description⟩
+Steering shows the agent short guidance before the turns where a condition holds. You write it as
+a failure hypothesis with four parts: a failure check that says whether a finished episode made
+the failure, a trigger that decides before each turn whether to show the guidance, the guidance,
+and the insight it is written from. The trigger acts early, while the failure check judges at the
+end.
+The failure check
+• Name a behaviour, not a low reward.
+• Ground it in the turns.
+• It may use the reward to show that the behaviour cost something.
+• It may be an action the agent never took.
+The trigger
+• Read only the episode so far.
+• Fire on some episodes that go well if needed, but not on most.
+• Fire on a mark in the turns, or on a phase of the episode.
+• Fire while turns are left.
+The guidance
+• Write it as “If ⟨case⟩, ⟨action⟩.”, in terms the agent can see.
+• Keep it general, with no names from the episodes.
+• Keep it short and self-contained.
+Inputs
+⟨fields the trigger reads⟩⟨the finished episode⟩⟨tools⟩
+Rules
+Write the two programs as Python functions that return True or False, using only allowed imports
+and within a time limit.
+PROPOSESTEER: one group of episodes (simplified)
+The task
+⟨task statement⟩⟨what the task wanted⟩
+Its episodes
+⟨the group’s episodes at training step k, and how each ended⟩
+Steering already installed
+⟨installed hypotheses⟩
+Your task
+Write one failure hypothesis from these episodes, or skip them. A weak hypothesis costs more than
+none. Return the name, insight, failure check, trigger and guidance as JSON, or a reason to skip.
+PROPOSESTEER: merging hypotheses (simplified)
+This round’s failure hypotheses
+⟨each hypothesis, with how often it fires and fails over the stored episodes⟩
+Steering already installed
+26
+
+
+⟨installed hypotheses⟩
+Your task
+Group the hypotheses by the failure they name, and write one hypothesis for each group worth
+steering, at most ⟨m⟩.
+• Group those whose failure checks hold on the same episodes.
+• Write each from what its members share.
+• Weigh the replay: a check that holds on almost every episode, or a trigger that fires on many
+episodes that did not fail, is too broad.
+• Do not repeat what the installed steering already covers.
+Return the merged hypotheses as JSON.
+PROPOSESTEER: reviewing a hypothesis (simplified)
+The failure hypothesis
+⟨name, insight, failure check, trigger, guidance⟩
+What it does on the stored episodes
+⟨how often the failure check holds, and how often the trigger fires on episodes that failed and
+on those that did not⟩
+Example episodes
+⟨examples of each kind, marking the turns where the guidance would be shown⟩
+Your task
+This is review ⟨i⟩of ⟨n⟩. Check two things.
+• The failure check holds on the episodes that made the failure, and on no others.
+• The trigger reaches those episodes while turns are left, and fires on few that go well.
+A hypothesis that fires or holds too broadly is not offered. Accept it, or revise it keeping its
+idea. Later reviews change less. Return a verdict, a short reason and any revision as JSON.
+ADMIT: system prompt (simplified)
+You judge whether to steer an LLM agent that is trained with reinforcement learning away from a
+failure.
+⟨environment description⟩⟨reward description⟩
+Guidance costs room in the agent’s context and can stand in the way of what the agent would learn
+on its own. So it is worth showing only for a failure the policy does not fix by training. You are
+shown one failure hypothesis and its failure curve: the share of each training step’s episodes
+that made the failure, with a fitted line and a 95% band.
+Return one of three verdicts:
+• intervene: the failure holds steady or rises. Its trigger and guidance go to the gate.
+• monitor: the failure looks real but has not settled. It is judged again at the next optimization.
+• continue: the failure keeps falling. It is left to training.
+27

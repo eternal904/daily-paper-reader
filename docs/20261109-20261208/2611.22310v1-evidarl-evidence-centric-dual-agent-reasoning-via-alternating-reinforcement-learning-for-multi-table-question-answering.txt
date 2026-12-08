@@ -1,0 +1,2304 @@
+EviDARL: Evidence-Centric Dual-Agent Reasoning via Alternating
+Reinforcement Learning for Multi-Table Question Answering
+Dunhan Li1, Leilei Gan1, Lirong Gao2, Wenyan Fan1,
+Yongwei Wang1, Sheng Guo2, Fei Wu1
+1Zhejiang University, 2MyBank, Ant Group
+nhudl12@zju.edu.cn
+Abstract
+Despite advances in LLM-based table reason-
+ing, most studies focus on single-table set-
+tings. Multi-table QA requires multi-hop rea-
+soning over complex table relationships and
+evidence dispersed across long contexts, often
+without verifiable intermediate traces. To ad-
+dress these challenges, we introduce EviDA, an
+evidence-centric dual-agent framework com-
+prising an Evidence Construction Agent and
+a Reasoning and Answering Agent. The Evi-
+dence Construction Agent generates and exe-
+cutes table-manipulation programs over com-
+plete tables to produce question-specific evi-
+dence and verifiable intermediate traces, sim-
+plifying subsequent reasoning. The Reason-
+ing and Answering Agent then performs multi-
+hop reasoning over this evidence to derive fi-
+nal answers. We further introduce EviDARL,
+which combines agent-specific fine-grained re-
+wards with parameter-efficient alternating re-
+inforcement learning to improve collaboration
+between the agents. By optimizing each agent
+in turn while holding the other fixed, EviDARL
+enables bidirectional adaptation between evi-
+dence construction and answer reasoning. Ex-
+periments on MMQA and TQA-Bench demon-
+strate that EviDARL substantially outperforms
+competitive open-model and multi-table rea-
+soning baselines under constrained model and
+training budgets.
+1
+Introduction
+Structured tables are widely used across diverse
+domains as a compact, information-dense medium
+for representing, organizing, and communicating
+complex data.
+Recent work has advanced LLM-based table un-
+derstanding and reasoning primarily along two di-
+rections: post-training LLMs using table-centric
+data or tasks (Yang et al., 2025b; Wu et al., 2026),
+and developing training-free approaches that en-
+hance inference through external components, tai-
+ID
+Name
+City
+Height
+...
+1
+Torre KOI
+Monterrey
+220
+...
+2
+Torre Mitikah
+Mexico City
+210
+...
+3
+Punto Chapultepec
+Mexico City
+210
+...
+4
+Torre Reforma
+Mexico City
+330
+...
+5
+Corporativo BBVA 
+Bancomer
+Mexico City
+220
+...
+...
+...
+...
+...
+...
+ID
+Name
+Headquarters
+Industry
+...
+1
+JPMorgan Chase
+USA
+Banking
+...
+2
+HSBC
+UK
+Banking
+...
+7
+Industrial and 
+Commercial Bank of 
+China
+China
+Banking
+...
+11
+BNP Paribas
+France
+Banking
+...
+...
+...
+...
+...
+...
+building_id
+company_id
+move_in_year
+5
+7
+2026
+3
+2
+2028
+2
+11
+2025
+...
+...
+...
+Buildings
+Companies
+Office_locations
+Question: Which banking companies plan to move 
+into buildings located in Mexico City on or after 2025?
+Multiple Tables:
+Single-Agent Methods 
+EviDARL( Dual-Agent Framework )
+Three rows matched the criteria, 
+namely ICBC (2026), HSBC (2028), 
+and BNP Paribas (2025). Therefore, 
+the answer is Industrial and 
+Commercial Bank of China, HSBC, 
+and BNP Paribas.
+Multi-Table Operations: Filtered evidence for City = 
+'Mexico City', Industry = 'Banking', and move_in_year >= 2025. 
+② Reasoning 
+& Answering
+① Evidence 
+Construction
+Okay, let‘s tackle this question step by 
+step. The user is asking which banking 
+companies plan to...The buildings' 
+status might indicate if they are under 
+construction, proposed, or on-hold…So 
+the answer is bnp paribas, china 
+construction bank, citigroup, hsbc, 
+jpmorgan chase and santander group.
+End-to-End
+Reasoning
+Co-Evolution
+Figure 1: An illustrative comparison between EviDARL
+and single-agent approaches. Single-agent methods may
+ground reasoning in incorrect information, leading to er-
+roneous reasoning traces and answers, while EviDARL
+constructs relevant evidence across tables and derives
+correct answers.
+lored prompting strategies, or structured reasoning
+procedures (Cao and Liu, 2026; Yu et al., 2025;
+Wang et al., 2024).
+However, existing advances focus mainly on the
+single table setting. In real-world applications,
+structured data are often distributed across multi-
+ple relationally connected tables, requiring models
+to identify cross-table dependencies and integrate
+evidence from multiple sources. This setting, re-
+ferred to as multi-table question answering (QA),
+has recently attracted attention from the research
+community (Wu et al., 2025; Kang et al., 2025;
+Pal et al., 2023; Kang et al., 2026). Compared with
+single-table reasoning, multi-table QA poses sev-
+eral additional challenges. First, multi-table inputs
+typically introduce substantially longer contexts,
+in which LLMs often struggle to utilize relevant
+information robustly, particularly when the neces-
+sary evidence is located in the middle of the input
+or distributed across distant context segments (Liu
+et al., 2024; Hsieh et al., 2024). Second, multi-table
+1
+arXiv:2611.22310v1  [cs.AI]  17 Nov 2026
+
+
+QA requires models not only to comprehend the
+semantics of individual tables, but also to identify
+relational schemas and to perform operations e.g.
+cross-table filtering and joining (Lu et al., 2025).
+Moreover, the information required for answering
+a question is often dispersed across multiple tables
+and must be integrated through multi-step reason-
+ing.
+Several lines of work have begun to address these
+challenges. MultiTabQA serializes the input tables
+and generates the answer directly. However, it is
+susceptible to long-input truncation and provides
+no explicit intermediate evidence trace (Pal et al.,
+2023). MMQA primarily establishes a benchmark
+and evaluation framework for multi-table retrieval
+and reasoning, rather than a trainable pipeline (Wu
+et al., 2025). EASE constructs an entity-aware
+sub-table by extracting query-relevant entities and
+aggregating selected values from noisy multi-table
+inputs. However, its evidence construction and
+answer generation follow a predefined modular
+pipeline and are not optimized using downstream
+answer correctness (Kang et al., 2026). Beyond
+these studies, reinforcement learning with verifi-
+able rewards offers a natural way to optimize a
+multi-table reasoning model (Wu et al., 2026), yet
+delayed and sparse answer-correctness rewards fail
+to provide process supervision for multiple inter-
+mediate stages, often leading to unstable training.
+To bridge the gap, we propose EviDA, an
+evidence-centric dual-agent framework for multi-
+table QA that decomposes multi-table reasoning
+into two complementary stages, as shown in Fig-
+ure 1. In the first stage, an Evidence Construction
+Agent (EC Agent) receives the question and the
+multi-table input and generates executable table-
+manipulation code to construct a compact execu-
+tion result. The generated program and its execu-
+tion result jointly form an executable and verifi-
+able evidence trace. In the second stage, a Reason-
+ing and Answering Agent (RA Agent) performs
+multi-hop reasoning over the question and the con-
+structed evidence to derive the final answer. The
+executable evidence alleviates long-context chal-
+lenges and provides a verifiable interface connect-
+ing table operations with reasoning.
+To mitigate the sparse-reward problem of end-
+to-end RL, we further develop EviDARL, which
+extends EviDA with fine-grained rewards and
+parameter-efficient alternating reinforcement learn-
+ing (RL). Specifically, we design fine-grained, role-
+specific rewards: the EC Agent is rewarded by the
+downstream utility of both its generated programs
+and executed evidence, while the RA Agent is op-
+timized primarily with answer-correctness signals.
+Notably, the two policies are bidirectionally depen-
+dent: updating the EC Agent shifts the evidence
+distribution observed by the RA Agent, whereas
+the RA Agent provides the downstream utility sig-
+nal for optimizing evidence construction. To sta-
+bilize this coupled optimization, EviDARL alter-
+nately freezes and updates the two agents, so that
+each policy optimizes against a relatively stable
+partner while the two progressively co-adapt and
+co-evolve over multiple rounds of alternation. To
+preserve role-specific policies under a parameter-
+efficient training and deployment architecture, the
+two agents share a common backbone while main-
+taining independent trainable adapters (Hu et al.,
+2022).
+Extensive experiments on MMQA and TQA-
+Bench validate the effectiveness of both EviDA
+and EviDARL, demonstrating substantial improve-
+ments over competitive baselines. Notably, with
+only an 8B-parameter model, EviDARL achieves
+up to 88.40% accuracy on TQA-Bench and a
+state-of-the-art exact-match score of 67.80% on
+MMQA (Wu et al., 2025), surpassing advanced
+LLMs such as GPT-5.5 and Claude-Sonnet-5 and
+highlighting both the effectiveness and efficiency
+of our approach.
+2
+Related Work
+LLMs for Table Reasoning and QA.
+Recent
+LLM-based table reasoning methods adapt model
+parameters to structured table tasks. Instruction-
+tuned and table-specialized models improve gen-
+eralization across heterogeneous table operations
+through table-centric instruction data, synthetic
+supervision, specialized representations, or large-
+scale domain adaptation (Zhang et al., 2024; Su
+et al., 2024; Zhang et al., 2025; Yang et al., 2025a).
+More recent post-training approaches explicitly
+optimize multi-step reasoning, reward design and
+multi-agent (Yang et al., 2025b; Wu et al., 2026;
+Zhou et al., 2026; Yu et al., 2025). The second
+direction methods augment LLMs with executable
+tools and structured intermediate representations,
+using Python or dynamically generated functions
+for table manipulation and numerical computation,
+while progressively transformed table states to sup-
+port subsequent reasoning (Lu et al., 2025; Wang
+et al., 2024; Nahid and Rafiei, 2024; Cao and Liu,
+2
+
+
+线·
+B) EviDARL Training Pipeline
+Input: Question + Multiple Tables
+What is the average GPA (Grade 
+Point Average) of students who 
+live in the city with code 'BAL'?
+Question
+Evidence Construction 
+Agent (Agent1)
+Table operations
+filter
+join
+merge
+......
+Reasoning & Answering 
+Agent (Agent2)
+A) EviDA Inference Framework
+Input
+ (Q+table+
+StuID
+CID
+Grade
+1001
+550.681
+A-
+...
+...
+...
+lettergrade
+gradepoint
+A+
+4
+...
+...
+stuID
+Advisor
+city-code
+1001
+1121
+BAL
+...
+...
+...
+GradeConversion
+Enrolled
+Student
+Sandbox
+· Safe execution
+· Access to table tools
+Evidence(E)
+city-
+code
+Grade
+gradep
+oint
+BAL
+A-
+3.7
+BAL
+A
+4
+···
+···
+···
+BAL
+B-
+2.7
+Verifiable
+intermediate results
+Fallback: reasoning directly 
+from question and full tables
+  Final Answer
+  
+    Average GPA:
+        3.152 
+Explanation:
+Total GPA 78.8 divided 
+by 25(the count of 
+student who live in BAL) 
+is 3.152.   
+1) Group Rollout
+2) Alternating RL Training + GRPO Update
+Agent1 Rollout(Evidence Construction)
+Agent2 Rollout(Evidence)
+Agent2 Rollout(Fallback)
+evidence)
+GRPO Update
+(Agent1)
+GRPO Update
+(Agent2)
+Answer Generation
+Executable table operations via code
+Multi-hop reasoning and answering
+Compose full answer from reasoning
+1
+2
+3
+Filter city_code='BAL'
+Count the sum of gradepoint
+Divided by the count(grade)
+Separated 
+Advantage Groups
+AdvE
+AdvF
+Fine-Grained 
+Evidence Rewards
+GRPO Update
+Train
+Freeze
+Phase A: Train Agent2, Freeze Agent1
+Phase B: Train Agent1, Freeze Agent2
+Agent1
+Agent2
+Agent1
+Agent2 (Freeze)
+(Freeze)
+(Train)
+(Train)
+Agent2
+Agent2
+Agent1
+E1
+...
+En
+R1E
+...
+RnE
+R1F
+...
+RnF
+E1
+...
+En
+n evidence
+E1 ··· En
+Evidence -
+grounded 
+Rollouts
+Fallback 
+Rollouts
+R1F
+...
+RnF
+R1E
+...
+RnE
+From Agent2
+From Agent1
+Table operations via code
+Reasoning using evidence and table schemas
+Reasoning over full tables
+Co-Evolution 
+Loop
+Reward signal guiding
+Updating distribution
+E ～π1(q, T) shifts 
+evidence distribution 
+output reward guiding 
+y ～π2(q, e,T) 
+Figure 2: Overview of EviDA and EviDARL. (A) EviDA connects executable evidence construction with evidence-
+grounded reasoning through a verifiable intermediate interface and a fallback mechanism. (B) EviDARL employs
+mode-specific rollouts and alternating GRPO updates to enable stable co-evolution between the two agents.
+2026).
+However, existing methods are mainly devel-
+oped for single tables. MultiTabQA provides an
+early neural formulation for multi-table answer gen-
+eration (Pal et al., 2023), while MMQA (Wu
+et al., 2025) systematically evaluates LLMs on
+multi-table, multi-hop questions requiring an under-
+standing of relational schemas. Recent structure-
+aware methods construct relational context through
+schema graphs, join-path encoding, or entity-
+aware sub-table generation (Kang et al., 2025;
+Wang et al., 2025; Kang et al., 2026).
+How-
+ever, they mainly focus on relational representation
+or evidence reduction before answer generation,
+while EviDARL jointly optimizes executable evi-
+dence construction and evidence-grounded reason-
+ing through alternating RL.
+Multi-Agent LLM Reasoning and Reinforce-
+ment Learning.
+Early table multi-agent frame-
+works coordinate frozen LLMs through collabo-
+rative criticism and refinement, planning–coding
+collaboration, and iterative tool-based table explo-
+ration (Yu et al., 2025; Jin et al., 2025). These
+approaches primarily improve inference through
+predefined communication protocols while leaving
+the underlying agent policies fixed.
+Recent studies move beyond prompted collab-
+oration by explicitly post-training multiple role-
+specific models
+(Park et al., 2025; Wan et al.,
+2025; Liu et al., 2026). Most closely related to our
+work, Mixture-of-Minds decomposes table reason-
+ing into planning, coding, and answering roles and
+optimizes them using RL over MCTS-generated
+trajectories (Zhou et al., 2026). In contrast, Evi-
+DARL optimizes evidence construction and answer
+reasoning with fine-grained, role-specific rewards
+and alternated optimization.
+3
+Methodology
+In this section, we first introduce EviDA, an
+evidence-centric dual-agent framework that decom-
+poses multi-table QA into executable evidence con-
+struction and evidence-grounded answer reasoning
+in Sec. 3.1. We then present EviDARL in Sec. 3.2,
+detailing its role-specific reward design, policy op-
+timization objective, and alternating reinforcement
+learning strategy for collaboratively optimizing the
+two agents.
+3.1
+EviDA Framework
+Multi-table QA requires models to identify
+question-relevant information distributed across
+multiple tables, resolve inter-table relationships,
+and integrate the resulting information to derive
+the final answer. Existing approaches either reason
+directly over the multi-table input or construct inter-
+mediate evidence through predefined or sequential
+pipelines, the former suffering from long-context
+interference while the latter fails to jointly optimize
+evidence construction and answer reasoning.
+3
+
+
+To address these challenges, we propose EviDA,
+an evidence-centric dual-agent framework that de-
+composes multi-table QA into program-based evi-
+dence construction and evidence-grounded answer
+reasoning. As illustrated in Figure 2, EviDA com-
+prises two specialized agents: an Evidence Con-
+struction Agent (EC Agent) and a Reasoning
+and Answering Agent (RA Agent). First, the EC
+Agent generates an executable table-manipulation
+program from the question and a compact repre-
+sentation of the input tables. The program is then
+executed over the complete table collection to con-
+struct question-relevant evidence. The resulting
+evidence is a structured execution result containing
+filtered records, joined tuples, aggregated values,
+or other intermediate results required for answer-
+ing the question. Next, the RA Agent reasons over
+the constructed evidence to derive the final answer.
+If program execution fails or the RA Agent deter-
+mines that the evidence is insufficient, it switches
+to fallback mode and reasons directly over the orig-
+inal table collection. We detail the two specialized
+agents below.
+3.1.1
+Evidence Construction Agent
+Formally, given a question q and a collection of
+n tables T
+= {T1, T2, . . . , Tn}, the EC Agent
+generates an executable table-manipulation pro-
+gram c = πE(q, T cmp) where πE denotes the
+policy of the EC Agent, T cmp is a compact
+representation of the input tables designed to
+avoid long-context problems in multi-table QA.
+More specifically, we represent each table Ti
+by its schema and one representative row, de-
+noted as eTi = (Schema(Ti), SampleRow(Ti)).
+The resulting compact representation is T cmp =
+{ eT1, eT2, . . . , eTn}. T cmp preserves column seman-
+tics, representative value formats, and basic struc-
+tural information while substantially reducing the
+code-generation context. Next, the generated code
+c is executed over the complete table collection T
+in a sandboxed environment to produce question-
+relevant evidence e = Exec(c, T ).
+The generated program and its execution output
+together form a verifiable evidence trace, allow-
+ing evidence-construction errors, such as incorrect
+joins, inappropriate filters, or missing columns, to
+be diagnosed separately from downstream reason-
+ing errors.
+3.1.2
+Reasoning and Answering Agent
+Given the question-relevant evidence e produced
+by the EC Agent, the policy of the RA Agent is
+formulated as
+y =
+
+
+
+πevi
+R (q, T cmp, e) ,
+rexec = 1 ∧m = 1,
+πfb
+R (q, T ) ,
+rexec = 0 ∨m = 0,
+(1)
+where rexec ∈{0, 1} indicates whether the gener-
+ated code is executed successfully, and m ∈{0, 1}
+denotes the evidence-sufficiency decision, with
+m = 1 corresponding to sufficient evidence. This
+fallback mode ensures robustness: when the gen-
+erated code fails to execute or the constructed evi-
+dence is insufficient, the RA Agent reverts to rea-
+soning directly over the original tables T , so that
+evidence-construction failures are contained within
+the framework rather than propagating into predic-
+tion failures.
+3.2
+EviDARL Training
+The two-stage design of EviDA assigns evidence
+construction and answer reasoning to two special-
+ized agents connected through executable evidence,
+enabling stage-specific supervision and allowing
+the two policies to be optimized separately. This
+addresses a key limitation of optimizing both be-
+haviors within a single policy, where sparse final-
+answer rewards often provide no process-level su-
+pervision for either stage.
+Building upon the EviDA framework, we intro-
+duce EviDARL, which jointly improves the two
+agents through fine-grained process rewards and
+an alternating RL strategy. Under this strategy,
+the two agents are optimized in turn. As illus-
+trated in Figure 2, during the optimization of the
+EC Agent, the RA Agent is frozen and serves as a
+downstream evaluator of the EC Agent’s generated
+evidence. Conversely, during the optimization of
+the RA Agent, the EC Agent is frozen, and the RA
+Agent is optimized over the evidence it produces.
+Next, we detail the reward design for each agent
+and then introduce the alternating training strat-
+egy.1
+Reward Design.
+The EC Agent’s reward is gated
+by code execution: failed execution receives zero
+reward. For executable code, the reward primarily
+measures evidence utility through the frozen RA
+1Note that we first perform supervised fine-tuning (SFT)
+on both agents using high-quality trajectories distilled from
+GPT-5.5, providing a stable initialization for subsequent RL.
+4
+
+
+Agent’s answer correctness, while also encouraging
+the retention of question-relevant columns needed
+for cross-table reasoning. This downstream feed-
+back closes the alternating training loop: EC up-
+dates improve the evidence supplied to RA, while
+the updated RA provides utility feedback for sub-
+sequent EC updates. For the RA Agent, we use the
+final-answer correctness reward RR = rans(y, y∗),
+where y∗is the reference answer and rans returns 1
+if the predicted answer y matches y∗and 0 other-
+wise. The detailed reward formulation is provided
+in Appendix A.4.
+Optimization
+Objective.
+We
+adopt
+GRPO
+(Shao et al., 2024) as the policy op-
+timization algorithm for both agents. For policy
+k ∈{E, R}, let {oi}G
+i=1 be a group of sampled
+outputs with rewards {Rk
+i }G
+i=1. Their normalized
+advantages are bAk
+i
+= (Rk
+i −µk)/(σk + ϵadv),
+where µk and σk are the group-level reward
+statistics. For the RA Agent, because evidence
+mode and fallback mode operate on substantially
+different input distributions, their rewards are
+grouped and normalized separately rather than
+compared within the same GRPO group.
+The
+GRPO objective is
+Jk(θk) = E
+h 1
+G
+G
+X
+i=1
+1
+|oi|
+|oi|
+X
+t=1
+ℓk
+i,t
+−βkDKL (πθk∥πref,k)
+i
+,
+ℓk
+i,t = min
+
+ρk
+i,t bAk
+i , clipϵ(ρk
+i,t) bAk
+i
+
+.
+(2)
+where ρk
+i,t is the token-level likelihood ratio,
+clipϵ(x) = clip(x, 1 −ϵ, 1 + ϵ), ϵ is the clipping
+coefficient, and πref,k is the SFT-initialized refer-
+ence policy. The other agent remains frozen during
+each policy update.
+3.2.1
+Alternating Reinforcement Learning
+Strategy
+The two agent policies are inherently coupled: the
+EC Agent shapes the evidence distribution ob-
+served by the RA Agent, while the RA Agent pro-
+vides the utility reward that supervises evidence
+construction. Updating both simultaneously ren-
+ders the optimization unstable, as each agent’s ob-
+jective shifts under the other’s updates. A single
+pass of sequential training (Zhou et al., 2026) in-
+stead allows only limited interaction between the
+two agents.
+We address this coupling through the alternat-
+ing RL. Alternating training comprises K cycles,
+each consisting of two stages: (i) with πE frozen,
+πR is optimized on evidence sampled from the cur-
+rent evidence policy; and (ii) with the updated πR
+frozen, πE is optimized using fine-grained rewards,
+including the downstream utility from the fixed RA
+Agent. The training begins with optimization of the
+RA policy since the reliability of rutil depends on
+the RA Agent’s ability to evaluate and reason over
+constructed evidence. Through repeated K cycles,
+the two specialized agents co-evolve progressively:
+the EC Agent learns to construct evidence that is
+more useful to the RA Agent, while the RA Agent
+learns to reason more effectively over the evidence
+produced by the EC Agent.
+4
+Experiments
+4.1
+Experimental Settings
+Datasets.
+We train and evaluate EviDARL on
+two multi-table QA benchmarks. (1) MMQA (Wu
+et al., 2025) is a challenging benchmark compris-
+ing multiple subtasks over relational tables. We
+focus specifically on its Multi-Table Multi-Hop QA
+subtask. The resulting dataset contains 2,123 train-
+ing instances and 323 test instances, lightweight
+data-cleaning as detailed in the Appendix B.1. (2)
+TQA-Bench
+(Qiu et al., 2026) evaluates com-
+plex reasoning over relational multi-table data in
+a multiple-choice question (MCQ) format and in-
+cludes instances at different input-length scales.
+We sample 1,400 training instances from the 8K
+and 64K context-length scales, and create two test
+sets with 500 instances each, one per scale.
+Baselines.
+We compare EviDARL against three
+categories of competitive baselines. (1) Repre-
+sentative advanced LLMs include Claude Son-
+net 5 (Anthropic, 2026b), Claude Opus 4.8 (An-
+thropic, 2026a), DeepSeek-V4-Flash, DeepSeek-
+V4-Pro (DeepSeek-AI et al., 2026), GLM-5.2 (Z.ai,
+2026), and GPT-5.5 (OpenAI, 2026). (2) Table-
+specialized LLMs: models specifically pretrained
+or post-trained for table understanding and reason-
+ing, including TableLlama (Zhang et al., 2024),
+TableGPT2 (Su et al., 2024), and TableGPT-
+R1 (Yang et al., 2025a).
+(3) Advanced table-
+reasoning methods: representative post-training
+and multi-agent reasoning approaches that can be
+extended to multi-table settings, including Table-
+R1-Zero (Yang et al., 2025b) and Mixture-of-
+Minds (Zhou et al., 2026).
+5
+
+
+MMQA
+TQA-Bench
+Base Model
+2-table
+3-table
+Avg
+8K
+64K
+VME
+EM
+EM
+EM
+Acc
+Acc
+Claude-Sonnet-5
+59.28
+63.73
+60.69
+93.40
+92.00
+✗
+EviDA(Claude-Sonnet-5)
+68.78↑
+68.63↑
+68.73↑
+93.40→
+92.80↑
+✓
+Deepseek-V4-Flash
+57.92
+63.73
+59.75
+91.80
+90.20
+✗
+EviDA(Deepseek-V4-Flash)
+60.18↑
+66.67↑
+62.23↑
+92.60↑
+91.40↑
+✓
+Qwen3-8B
+15.84
+8.82
+13.62
+52.20
+35.80
+✗
+EviDA(Qwen3-8B)
+20.36↑
+20.59↑
+20.43↑
+52.80↑
+40.80↑
+✓
+Llama-3.1-8B-Instruct
+13.57
+10.78
+12.69
+48.60
+36.40
+✗
+EviDA(Llama-3.1-8B-Instruct) 18.10↑
+12.74↑
+16.41↑
+46.80↓
+37.60↑
+✓
+Table 1: Effectiveness of EviDA across different base
+models on MMQA and TQA-Bench. VME indicates
+whether the method constructs verifiable intermediate
+evidence.
+Metrics.
+We evaluate model performance using
+five metrics. (1) Exact Match (EM) . (2) Partial
+Match (PM). (3) Accuracy (Acc.) is used to eval-
+uate multiple-choice predictions on TQA-Bench.
+(4) Evidence Construction Success Rate (ECS)
+measures the proportion of instances for which the
+EC Agent successfully constructs evidence. (5)
+Evidence Sufficiency Rate (ES) measures, among
+instances with successfully constructed evidence,
+the proportion that is factually correct, reasoning-
+sufficient, and preserves the required cell values,
+and cross-table relationships.
+Implementation details.
+To ensure comprehen-
+sive evaluation, we train EviDARL using Llama-
+3.1-8B-Instruct and Qwen3-8B as backbone mod-
+els. For all baseline methods, we follow their of-
+ficial implementations and recommended configu-
+rations. We apply consistent dataset splits, input
+representations, and answer-evaluation procedures
+across methods to ensure a fair comparison. Please
+refer to Appendix B for complete implementation
+details.
+4.2
+Effectiveness of EviDA Framework
+As shown in Table 1, EviDA consistently improves
+MMQA performance across all four base models,
+yielding average EM gains of 2.48–8.04 points.
+The largest improvement is achieved with Claude-
+Sonnet-5, while Qwen3-8B benefits most on three-
+table questions, increasing from 8.82% to 20.59%.
+On TQA-Bench, EviDA improves six of eight set-
+tings, with more consistent gains under the 64K
+context, indicating that evidence construction facil-
+itates reasoning over long multi-table inputs. Be-
+yond accuracy, EviDA also produces verifiable in-
+termediate evidence, enhancing the transparency of
+the reasoning process.
+4.3
+Main Results
+Comparable Performance with Proprietary and
+Table-Specific LLMs.
+As shown in Table 2,
+EviDARL achieves superior performance across
+complex multi-table tasks.
+Although frontier
+proprietary models such as GPT-5.5 and GLM-
+5.2 demonstrate substantial reasoning capabilities,
+achieving average EM scores of 66.56 and 67.19
+on MMQA, respectively, EviDARL surpasses both
+despite using a significantly smaller 8B backbone
+(Qwen3-8B) and achieves a new state-of-the-art
+with a 67.80 EM. Furthermore, despite being
+trained specifically on tabular data, table-specific
+LLMs such as TableLlama-7B and TableGPT2-7B
+struggle severely on these multi-table reasoning
+tasks, yielding low average EM scores of 7.43 and
+15.79 due to the complexity of cross-table reason-
+ing. In contrast, EviDARL effectively improves
+this by an evidence-centric dual-agent learning
+framework, demonstrating superior accuracy and
+reasoning capability on these tasks.
+Table 2 also provides a comprehensive quantita-
+tive comparison of EviDARL against other multi-
+table baseline methods under same model architec-
+tures. EviDARL significantly enhances the reason-
+ing performance of base LLMs across both the
+MMQA and TQA-Bench. On Qwen3-8B, Evi-
+DARL improves the Average EM from 13.62 (stan-
+dard prompting) to 67.80 on MMQA, substantially
+outperforming advanced baselines like Table-R1
+(58.82) and Mixture-of-Minds (38.70). A simi-
+lar improvement is observed with Llama3.1-8B-
+Instruct, where EviDARL boosts the Average EM
+to 63.16, compared to 53.87 for Table-R1. Ev-
+iDARL proves its robustness in handling long-
+context tabular data by achieving 88.20 accuracy on
+the Qwen3-8B 64K setup, substantially exceeding
+existing methods. Additionally, Mixture-of-Minds
+performs poorly on MMQA, where the likely rea-
+son is that its intermediate supervision relies on
+MCTS-style data generation, which is difficult to
+scale on complex multi-table, multi-hop questions.
+4.4
+Dual-Agent Decomposition and
+Fine-Grained Process Supervision
+We compare EviDARL with single-agent variants
+that retain the same evidence-construction and an-
+swering workflow but optimize both stages within
+a unified policy. EviSARL-AC uses only answer
+correctness and format rewards, whereas EviSARL-
+FG additionally adopts the fine-grained supervision
+6
+
+
+MMQA
+TQA-Bench
+Base Model
+Method
+2-table
+3-table
+Avg
+8K
+64K
+EM
+PM
+EM
+PM
+EM
+PM
+Acc
+Acc
+Proprietary LLMs
+Claude-Sonnet-5
+Prompt + Thinking
+59.28
+71.04
+63.73
+73.53
+60.69
+71.83
+93.40
+92.00
+Claude-Opus-4.8
+Prompt + Thinking
+57.47
+64.25
+59.80
+69.61
+58.20
+65.94
+92.80
+91.40
+Deepseek-V4-Flash
+Prompt + Thinking
+57.92
+77.38
+63.73
+75.49
+59.75
+76.78
+91.80
+90.20
+Deepseek-V4-Pro
+Prompt + Thinking
+61.54
+77.83
+66.67
+79.41
+63.16
+78.33
+92.60
+91.80
+GLM-5.2
+Prompt + Thinking
+66.52
+77.38
+68.63
+76.47
+67.19
+77.09
+93.20
+92.20
+GPT-5.5
+Prompt + Thinking
+64.71
+80.99
+70.59
+80.39
+66.56
+80.80
+94.60
+93.40
+Table-specific LLM
+TableLlama-7B
+Prompting
+7.69
+8.60
+6.86
+7.84
+7.43
+8.36
+OOC
+OOC
+TableGPT2-7B
+Prompting
+17.65
+23.08
+11.76
+19.61
+15.79
+21.98
+52.80
+36.40
+TableGPT-R1
+Prompt + Thinking
+14.93
+29.41
+16.67
+28.43
+15.48
+29.10
+37.60
+36.60
+Multi-table Methods
+Prompting
+13.57
+18.55
+10.78
+14.71
+12.69
+17.34
+48.60
+36.40
+Table-R1
+56.11
+60.63
+49.02
+55.89
+53.87
+59.13
+-
+-
+Llama3.1-8B-Instruct
+Mixture-of-Minds
+31.22
+48.42
+30.39
+42.16
+30.96
+46.44
+81.20
+80.60
+EviDARL(ours)
+67.42
+73.53
+53.92
+63.73
+63.16
+70.44
+87.20
+86.80
+Prompting
+15.84
+21.27
+8.82
+14.71
+13.62
+19.20
+52.20
+35.80
+Table-R1
+59.73
+64.25
+56.86
+62.75
+58.82
+63.78
+-
+-
+Qwen3-8B
+Mixture-of-Minds
+40.72
+62.44
+34.31
+49.02
+38.70
+58.20
+83.40
+82.60
+EviDARL(ours)
+70.59
+81.90
+61.76
+71.57
+67.80
+78.64
+88.40
+88.20
+Table 2: Main results on MMQA and TQA-Bench. Comparison with proprietary LLMs, table-specific LLMs, and
+multi-table reasoning methods. The best and second-best results in each column are shown in bold and underlined,
+respectively.
+Comparison
+MMQA
+2-table
+3-table
+EM
+ECS
+ES
+EM
+ECS
+ES
+EviDARL
+70.59
+95.02
+72.38
+61.76
+88.24
+68.89
+EviSARL-AC 57.92
+75.57
+62.87
+48.04
+73.53
+60.00
+EviSARL-FG 61.99
+90.95
+57.12
+57.84
+81.37
+57.83
+Table-R1
+59.73
+NA
+NA
+56.86
+NA
+NA
+Table 3: Comparison of dual-agent and single-agent
+optimization on MMQA.
+used in EviDARL; Table-R1 provides an end-to-
+end single-agent baseline. As shown in Table 3, Ev-
+iDARL consistently achieves the best performance
+across all question scales and evaluation metrics.
+Compared with EviSARL-AC, it yields EM gains
+of 12.67 and 13.72 points on two- and three-table
+questions, respectively, while substantially increas-
+ing both ECS and ES. This confirms that delayed
+answer-level rewards provide insufficient supervi-
+sion for evidence construction. Introducing fine-
+grained rewards in EviSARL-FG improves over
+sparse supervision, particularly raising three-table
+EM from 48.04% to 57.84%. Nevertheless, Evi-
+DARL further reaches 61.76% EM and improves
+ES from 57.83% to 68.89%. Since EviSARL-FG
+and EviDARL employ comparable signals, this
+gap shows the benefit of assigning heterogeneous
+objectives to role-specific policies and alternately
+optimizing each policy against a stable partner,
+thereby reducing cross-stage credit-assignment in-
+terference. EviDARL also exceeds the end-to-end
+Table-R1 baseline by 10.86 and 4.9 EM points,
+further validating the combined effectiveness of
+dual-agent decomposition and fine-grained process
+supervision.
+4.5
+Ablation Study
+As shown in Table 4, SFT provides significant
+initial gains, while alternating RL consistently
+yields further improvements across both bench-
+marks. For Qwen3-8B, SFT-EviDARL increases
+average MMQA EM from 57.28% to 67.80% and
+TQA-Bench accuracy from 79.40% to 88.40% un-
+der 8K. Similar gains are observed for Llama3.1-
+8B-Instruct. The accompanying improvements in
+ECS and ES indicate that RL enhances both evi-
+dence construction and final-answer accuracy.
+7
+
+
+Settings
+MMQA
+TQA-Bench
+2-table
+3-table
+Avg
+8K
+64K
+EM
+ECS
+ES
+EM
+ECS
+ES
+EM
+ECS
+ES
+Acc
+ECS
+ES
+Acc
+ECS
+ES
+Llama3.1-8B-Instruct 13.57
+NA
+NA
+10.78
+NA
+NA
+12.69
+NA
+NA
+48.60
+NA
+NA
+36.40
+NA
+NA
+EviDA
+18.10
+72.85
+4.97
+12.74
+60.78
+3.23
+16.41
+69.04
+4.48
+46.80
+67.40
+21.66 37.60
+63.20
+23.73
+SFT-EviDA
+54.75
+79.64
+54.55 48.04
+71.57
+58.90 52.63
+77.09
+55.82
+74.20
+84.60
+71.16 72.80
+83.40
+72.42
+SFT-EviDARL
+67.42
+94.57
+70.81 53.92
+90.20
+57.61 63.16
+93.19
+66.78
+87.20
+98.40
+86.79 86.80
+97.80
+88.55
+Qwen3-8B
+15.84
+NA
+NA
+8.82
+NA
+NA
+13.62
+NA
+NA
+52.20
+NA
+NA
+35.80
+NA
+NA
+EviDA
+20.36
+82.35
+4.95
+20.59
+68.63
+17.14 20.43
+78.02
+8.33
+52.80
+82.80
+20.77 40.80
+80.80
+24.26
+SFT-EviDA
+58.82
+85.97
+62.11 53.92
+77.45
+64.56 57.28
+83.28
+62.83
+79.40
+89.20
+82.51 76.40
+88.40
+81.67
+SFT-EviDARL
+70.59
+95.02
+72.38 61.76
+88.24
+68.89 67.80
+92.88
+71.33
+88.40
+99.60
+86.14 88.20
+99.20
+87.10
+Table 4: Ablation of training components on MMQA and TQA-Bench. EM, ECS, and ES denote exact match,
+evidence-construction success rate, and evidence sufficie ncy. Best and second best results are bolded and underlined.
+4.6
+Error Analysis
+To identify where EviDARL succeeds and where
+further improvements are needed, we analyze er-
+rors by failure source and question type.
+14.4%
+58.7%
+23.1%
+3.8%
+73.1%
+26.9%
+Error Type - MMQA
+Reasoning Error
+Fallback Error
+Evi Reasoning Error
+Evidence Error
+Evidence Insufficient
+Evi to Fallback Error
+(a)
+1.7%
+79.5%
+6.8%
+12.0%
+81.2%
+18.8%
+Error Type - TQA
+Reasoning Error
+Fallback Error
+Evi Reasoning Error
+Evidence Error
+Evidence Insufficient
+Evi to Fallback Error
+(b)
+Figure 3: Error distributions of EviDARL on (a) MMQA
+and (b) TQA-Bench, decomposed into reasoning- and
+evidence-related failures.
+Error Distribution by Failure Source
+As
+shown in Figure 3, reasoning errors dominate on
+MMQA (73.1%) and TQA-Bench (81.2%), par-
+ticularly in evidence-grounded reasoning, indicat-
+ing that EviDARL generally constructs usable evi-
+dence but remains limited in exploiting it correctly.
+MMQA shows higher insufficient-evidence and
+fallback error rates than TQA-Bench (23.1%/14.4%
+vs. 6.8%/1.7%), reflecting greater difficulty in evi-
+dence construction, whereas TQA-Bench exhibits
+more evidence-to-fallback routing errors (12.0%
+vs. 3.8%), suggesting imperfect inference-mode
+selection.
+Error Distribution of Question Type
+Figure 4
+further shows strong performance on standard ag-
+gregation and entity-level tasks, including Count,
+Numerical
+List
+Count
+Select
+0
+20
+40
+60
+80
+100
+Percentage (%)
+51.4
+69.3
+77.1
+70.4
+48.6
+30.7
+22.9
+29.6
+MMQA
+Entity
+Lookup
+Top
+Selection
+Count
+Sum
+Average
+C-Sub
+Correlation
+92.4
+88.4
+95.0
+85.5
+97.4
+91.9
+63.3
+7.6
+11.6
+5.0
+14.5
+2.6
+8.1
+36.7
+TQA
+Correct
+Wrong
+Figure 4: Performance of EviDARL on MMQA and
+TQA-Bench across question types. Bars report the pro-
+portions of correct and incorrect predictions within each
+category.
+Sum, Average, Entity Lookup, and Top Selection,
+validating the effectiveness of evidence-centric de-
+composition for structured reasoning. However,
+numerical questions on MMQA and correlation
+questions on TQA-Bench remain the most error-
+prone, while weaker results on List and Select re-
+veal limitations in complex computation and ex-
+haustive cross-table aggregation. These findings
+suggest that future work should strengthen numeri-
+cal reasoning, evidence completeness, and adaptive
+routing between evidence-based and fallback infer-
+ence.
+5
+Conclusion
+We propose EviDA, an evidence-centric dual-agent
+framework that decomposes multi-table QA into
+executable evidence construction and evidence-
+grounded reasoning.
+We further introduce Ev-
+iDARL, which optimizes the two agents using
+fine-grained rewards and alternating reinforcement
+learning. Experiments on MMQA and TQA-Bench
+show consistent gains over competitive baselines,
+and ablation studies demonstrate the benefits of
+dual-agent decomposition, process-level supervi-
+sion, and alternating optimization.
+8
+
+
+Limitations
+Our evaluation covers two benchmarks and two
+8B backbones. The pipeline assumes machine-
+readable tables and does not directly handle table
+images, charts, or other visual evidence. The RA
+Agent reasons without calling computation tools,
+so arithmetic and statistical answers depend on
+model-generated reasoning; the benefits of tool-
+augmented answering remain untested.
+Executable code provides an inspectable trace,
+not a guarantee of correct joins, filtering, or com-
+plete evidence. LLM-based PM/ES assessments
+may reflect evaluator bias. Alternation fixes the
+partner within each stage but does not guarantee
+convergence, and the experiments do not quantify
+sensitivity to training randomness. The latency
+results in Appendix C.2 characterize the reported
+hardware and decoding configurations; their gen-
+eralization to other workloads and deployment set-
+tings remains untested.
+References
+Anthropic. 2026a. Claude Opus 4.8 system card. Tech-
+nical report, Anthropic.
+Anthropic. 2026b. Claude Sonnet 5 system card. Tech-
+nical report, Anthropic.
+Lang Cao and Hanbing Liu. 2026. TableMaster: A
+recipe to advance table understanding with language
+models. In The Fourteenth International Conference
+on Learning Representations.
+DeepSeek-AI et al. 2026.
+DeepSeek-V4: Towards
+highly efficient million-token context intelligence.
+arXiv preprint arXiv:2606.19348.
+Cheng-Ping Hsieh, Simeng Sun, Samuel Kriman, Shan-
+tanu Acharya, Dima Rekesh, Fei Jia, and Boris Gins-
+burg. 2024. RULER: What’s the real context size of
+your long-context language models? In First Confer-
+ence on Language Modeling.
+Edward J. Hu, Yelong Shen, Phillip Wallis, Zeyuan
+Allen-Zhu, Yuanzhi Li, Shean Wang, Lu Wang, and
+Weizhu Chen. 2022. LoRA: Low-rank adaptation of
+large language models. In International Conference
+on Learning Representations.
+Ruochun Jin, Xiyue Wang, Dong Wang, Haoqi Zheng,
+Yunpeng Qi, Silin Yang, and Meng Zhang. 2025.
+TALON: A multi-agent framework for long-table ex-
+ploration and question answering. In Proceedings
+of the 2025 Conference on Empirical Methods in
+Natural Language Processing, pages 27397–27413,
+Suzhou, China. Association for Computational Lin-
+guistics.
+Myunghoon Kang, Dahyun Jung, Suhyune Son, Seon-
+min Koo, Changwoo Chun, Daniel Rim, Haey-
+oung Kwon, Yuna Hur, and Heuiseok Lim. 2026.
+EASE: Entity-aware sub-table generation for real-
+world multi-table QA. In Proceedings of the 64th
+Annual Meeting of the Association for Computational
+Linguistics (Volume 1: Long Papers), pages 277–302,
+San Diego, California, United States. Association for
+Computational Linguistics.
+Yujin Kang, Park Seong Woo, and Yoon-Sik Cho. 2025.
+GRIT: Guided relational integration for efficient
+multi-table understanding. In Proceedings of the
+2025 Conference on Empirical Methods in Natural
+Language Processing, pages 21984–21997, Suzhou,
+China. Association for Computational Linguistics.
+Nelson F. Liu, Kevin Lin, John Hewitt, Ashwin Paran-
+jape, Michele Bevilacqua, Fabio Petroni, and Percy
+Liang. 2024. Lost in the middle: How language mod-
+els use long contexts. Transactions of the Association
+for Computational Linguistics, 12:157–173.
+Shuo Liu, Zeyu Liang, Xueguang Lyu, and Christopher
+Amato. 2026. LLM collaboration with multi-agent
+reinforcement learning. In Proceedings of the Forti-
+eth AAAI Conference on Artificial Intelligence and
+Thirty-Eighth Conference on Innovative Applications
+of Artificial Intelligence and Sixteenth Symposium
+on Educational Advances in Artificial Intelligence,
+AAAI’26/IAAI’26/EAAI’26. AAAI Press.
+Xinyuan Lu, Liangming Pan, Yubo Ma, Preslav Nakov,
+and Min-Yen Kan. 2025. TART: An open-source
+tool-augmented framework for explainable table-
+based reasoning.
+In Findings of the Association
+for Computational Linguistics: NAACL 2025, pages
+4323–4339, Albuquerque, New Mexico. Association
+for Computational Linguistics.
+Md Mahadi Hasan Nahid and Davood Rafiei. 2024. Tab-
+SQLify: Enhancing reasoning capabilities of LLMs
+through table decomposition. In Proceedings of the
+2024 Conference of the North American Chapter of
+the Association for Computational Linguistics: Hu-
+man Language Technologies (Volume 1: Long Pa-
+pers), pages 5725–5737, Mexico City, Mexico. Asso-
+ciation for Computational Linguistics.
+OpenAI. 2026. GPT-5.5 system card. Technical report,
+OpenAI.
+Vaishali Pal, Andrew Yates, Evangelos Kanoulas, and
+Maarten de Rijke. 2023. MultiTabQA: Generating
+tabular answers for multi-table question answering.
+In Proceedings of the 61st Annual Meeting of the
+Association for Computational Linguistics (Volume
+1: Long Papers), pages 6322–6334, Toronto, Canada.
+Association for Computational Linguistics.
+Chanwoo Park, Seungju Han, Xingzhi Guo, Asuman E.
+Ozdaglar, Kaiqing Zhang, and Joo-Kyung Kim. 2025.
+MAPoRL: Multi-agent post-co-training for collab-
+orative large language models with reinforcement
+learning. In Proceedings of the 63rd Annual Meeting
+9
+
+
+of the Association for Computational Linguistics (Vol-
+ume 1: Long Papers), pages 30215–30248, Vienna,
+Austria. Association for Computational Linguistics.
+Zipeng Qiu, Chenyue Li, You Peng, Guangxin He, Bin-
+hang Yuan, and Chen Wang. 2026. TQA-Bench:
+Evaluating LLMs for multi-table question answering.
+Preprint, arXiv:2411.19504.
+Zhihong Shao, Peiyi Wang, Qihao Zhu, Runxin Xu,
+Junxiao Song, Xiao Bi, Haowei Zhang, Mingchuan
+Zhang, Y. K. Li, Y. Wu, and Daya Guo. 2024.
+DeepSeekMath: Pushing the limits of mathemati-
+cal reasoning in open language models. Preprint,
+arXiv:2402.03300.
+Aofeng Su, Aowen Wang, Chao Ye, Chen Zhou,
+Ga Zhang, Gang Chen, Guangcheng Zhu, Haobo
+Wang, Haokai Xu, Hao Chen, Haoze Li, Haoxuan
+Lan, Jiaming Tian, Jing Yuan, Junbo Zhao, Jun-
+lin Zhou, Kaizhe Shou, Liangyu Zha, Lin Long,
+and 14 others. 2024. TableGPT2: A large multi-
+modal model with tabular data integration. Preprint,
+arXiv:2411.02059.
+Ziyu Wan, Yunxiang Li, Xiaoyu Wen, Yan Song, Han-
+jing Wang, Linyi Yang, Mark Schmidt, Jun Wang,
+Weinan Zhang, Shuyue Hu, and Ying Wen. 2025.
+ReMA: Learning to meta-think for LLMs with multi-
+agent reinforcement learning. In The Thirty-ninth
+Annual Conference on Neural Information Process-
+ing Systems.
+Xixi Wang, Miguel Costa, Jordanka Kovaceva, Shuai
+Wang, and Francisco C. Pereira. 2025. Plugging
+schema graph into multi-table QA: A human-guided
+framework for reducing LLM reliance. In Findings
+of the Association for Computational Linguistics:
+EMNLP 2025, pages 5829–5842, Suzhou, China. As-
+sociation for Computational Linguistics.
+Zilong Wang, Hao Zhang, Chun-Liang Li, Julian Martin
+Eisenschlos, Vincent Perot, Zifeng Wang, Lesly Mi-
+culicich, Yasuhisa Fujii, Jingbo Shang, Chen-Yu Lee,
+and Tomas Pfister. 2024. Chain-of-Table: Evolving
+tables in the reasoning chain for table understanding.
+In The Twelfth International Conference on Learning
+Representations.
+Jian Wu, Linyi Yang, Dongyuan Li, Yuliang Ji, Man-
+abu Okumura, and Yue Zhang. 2025. MMQA: Eval-
+uating LLMs with multi-table multi-hop complex
+questions. In International Conference on Learning
+Representations, volume 2025, pages 48626–48643.
+Zhenhe Wu, Jian Yang, Zhongjiang He, Changzai Pan,
+Jiaheng Liu, Xianjie Wu, Yu Zhao, Shuangyong
+Song, Yongxiang Li, Zhoujun Li, and Xuelong Li.
+2026. Table-R1: Region-based reinforcement learn-
+ing for table understanding. In Findings of the As-
+sociation for Computational Linguistics: ACL 2026,
+pages 27374–27391, San Diego, California, United
+States. Association for Computational Linguistics.
+Saisai Yang, Qingyi Huang, Jing Yuan, Liangyu Zha,
+Kai Tang, Yuhang Yang, Ning Wang, Yucheng Wei,
+Liyao Li, Wentao Ye, Hao Chen, Tao Zhang, Jun-
+lin Zhou, Haobo Wang, Gang Chen, and Junbo
+Zhao. 2025a.
+TableGPT-R1: Advancing tabular
+reasoning through reinforcement learning. CoRR,
+abs/2512.20312.
+Zheyuan Yang, Lyuhao Chen, Arman Cohan, and Yilun
+Zhao. 2025b.
+Table-R1: Inference-time scaling
+for table reasoning tasks.
+In Proceedings of the
+2025 Conference on Empirical Methods in Natural
+Language Processing, pages 20605–20624, Suzhou,
+China. Association for Computational Linguistics.
+Peiying Yu, Guoxin Chen, and Jingjing Wang. 2025.
+Table-critic: A multi-agent framework for collabora-
+tive criticism and refinement in table reasoning. In
+Proceedings of the 63rd Annual Meeting of the As-
+sociation for Computational Linguistics (Volume 1:
+Long Papers), pages 17432–17451, Vienna, Austria.
+Association for Computational Linguistics.
+Z.ai. 2026. GLM-5.2 model card. Hugging Face Model
+Card.
+Tianshu Zhang, Xiang Yue, Yifei Li, and Huan Sun.
+2024.
+TableLlama: Towards open large general-
+ist models for tables. In Proceedings of the 2024
+Conference of the North American Chapter of the
+Association for Computational Linguistics: Human
+Language Technologies (Volume 1: Long Papers),
+pages 6024–6044, Mexico City, Mexico. Association
+for Computational Linguistics.
+Xiaokang Zhang, Sijia Luo, Bohan Zhang, Zeyao Ma,
+Jing Zhang, Yang Li, Guanlin Li, Zijun Yao, Kangli
+Xu, Jinchang Zhou, Daniel Zhang-Li, Jifan Yu, Shu
+Zhao, Juanzi Li, and Jie Tang. 2025. TableLLM:
+Enabling tabular data manipulation by LLMs in real
+office usage scenarios. In Findings of the Associa-
+tion for Computational Linguistics: ACL 2025, pages
+10315–10344, Vienna, Austria. Association for Com-
+putational Linguistics.
+Yuhang Zhou, Mingrui Zhang, Ke Li, Mingyi Wang,
+Qiao Liu, Qifei Wang, Jiayi Liu, Fei Liu, Serena
+Li, Weiwei Li, Mingze Gao, Abhishek Kumar, Xi-
+angjun Fan, Zhuokai Zhao, and Lizhu Zhang. 2026.
+Mixture-of-minds: Multi-agent reinforcement learn-
+ing for table understanding. In Proceedings of the
+64th Annual Meeting of the Association for Compu-
+tational Linguistics (Volume 1: Long Papers), pages
+2424–2439, San Diego, California, United States.
+Association for Computational Linguistics.
+10
+
+
+Appendix
+A
+EviDA Details
+A.1
+Prompt Details
+We present the detailed prompt templates for the
+Evidence Construction Agent and the Reasoning
+and Answering Agent in EviDA, as shown in Fig-
+ure 5.
+A.2
+Compact Representation of Tables
+Directly exposing all cells from the input tables to
+the agents would reintroduce the context-expansion
+problem that EviDA is designed to alleviate. We
+therefore represent each table Ti using only its
+schema and one representative row, denoted as
+eTi = (Schema(Ti), SampleRow(Ti)), and define
+the compact multi-table representation as T cmp =
+eT1, eT2, . . . , eTn.
+The EC Agent primarily needs to understand
+the schema of each table and the relational schema
+across tables to identify relevant columns, infer
+potential primary–foreign key relationships and se-
+mantic correspondences, and generate executable
+table operations. Such structural information is
+largely conveyed by table and column names. The
+representative row serves a complementary role by
+grounding these schema descriptions in concrete
+values, allowing the agent to infer data types, value
+formats, identifier patterns, and appropriate oper-
+ations over heterogeneous fields such as numbers,
+dates, strings, and entity identifiers. Since addi-
+tional rows usually provide little new structural
+information while substantially increasing context
+length, a single representative row provides suffi-
+cient semantic grounding while preserving effective
+context compression.
+The RA Agent likewise receives T cmp together
+with the constructed evidence. While the evidence
+contains the question-specific records required for
+reasoning, the compact representation supplements
+the evidence with schema information, cross-table
+relations, column semantics, and representative
+value patterns needed to interpret that evidence
+correctly. Their combination therefore enables the
+RA Agent to understand both the provenance and
+semantic context of the extracted evidence and to
+derive the final answer without processing the com-
+plete tables. The generated program is executed
+over the full table collection, so compact represen-
+tation reduces the agents’ input contexts without
+restricting the generated program’s access to the
+underlying tables during execution.
+Evidence Construction Agent (System)
+You are an expert in table understanding and a Python
+Code Generator for Data Retrieval. ### TASK Given
+a user question and table schemas, understand the
+relations of tables and generate Python code to ex-
+tract a self-contained and verifiable evidence region
+that is sufficient for downstream reasoning. ### IN-
+PUT - ‘tables‘: A dictionary of DataFrames. - Table
+names are available as variables (e.g., if table name
+is ’Orders’, use ‘Orders‘ directly). ### OUTPUT
+- Return ONLY a SINGLE Markdown code block
+(```python ... ```). - The code MUST define
+a variable ‘evidence‘ which is a pandas DataFrame
+containing the data needed to answer the question. -
+Handle data types carefully.
+Evidence Construction Agent (User)
+Question: {question} Structure of Table: {schema-str,
+SampleRow} Generate executable Python code (using
+pandas) to define ‘evidence‘.
+Reasoning and Answering Agent (System)
+You are a professional data analyst in a multi-agent
+reasoning system.
+### MODE SPECIFICATION
+Each mode defines the quality of evidence available
+and the reasoning strategy you must apply:
+- **Mode1: evidence** A code agent successfully
+extracted a focused evidence DataFrame from the
+tables. Reason strictly from this evidence. If the
+evidence is insufficient (missing columns needed for
+the logic), set ‘need-more-evidence‘ to true.
+- **Mode2: fallback** Evidence-based reasoning was
+not possible. You are provided with the complete
+table data. Reason directly from the full tables. ###
+Output format: Output ONE valid JSON object. The
+‘mode‘ field must exactly match the current mode
+label. { "mode": "evidence"|"fallback", "reasoning-
+trace": "Step-by-step logic...", "need-more-evidence":
+boolean, "answer": ONLY the exact answer arranged
+in order, NO other words (string | array | null) }
+Reasoning and Answering Agent - Evidence (User)
+Mode: {mode} Question: {question} Table Schemas:
+{schema-str} Row Samples: {sample-str} Extracted
+Evidence (DataFrame): {evidence-str}
+Reasoning and Answering Agent - Fallback (User)
+Mode: {mode} Question: {question} Full-Tables:
+{full-tables}
+Figure 5: System and user prompt templates for EC
+Agent and RA Agent in EviDA.
+A.3
+SFT Details.
+Using the EviDA prompts described in Figure 5, we
+distill EC and RA trajectories for all 2,123 training
+11
+
+
+instances. For EC, we retain trajectories with suc-
+cessfully executed code and assign sample weights
+of 1.0 and 0.4 when the RA Agent’s Evidence
+Mode answer is correct and incorrect, respectively.
+This weighting prioritizes evidence that supports
+correct reasoning while retaining executable code
+as auxiliary supervision. For RA, we retain only
+correctly answered trajectories from both Evidence
+Mode and Fallback Mode. As a cold start for alter-
+nating RL, SFT establishes basic code generation
+and answering capabilities, helps reduce execution
+failures to enable informative utility feedback, and
+initializes both agents with supervision that favors
+successful task completion.
+A.4
+Reward Details.
+For the Evidence Construction Agent, the reward
+is defined as RE = Iexec(0.20rcol + 0.70rutil +
+0.10rfmt −0.25pfull −0.10prep). Here, Iexec is an
+execution gate: code that fails to execute receives
+zero reward, while execution success itself is not
+treated as an additional reward. The column reward
+rcol assesses whether the constructed evidence re-
+tains question-relevant columns, thereby implicitly
+capturing relational dependencies and semantic cor-
+respondences across tables. The utility reward rutil
+measures whether the constructed evidence enables
+the frozen RA Agent to derive the correct answer,
+thereby aligning evidence construction with down-
+stream task performance. pfull penalizes returning
+unfiltered or nearly complete tables, whereas prep
+acts as a regularization term that discourages repeti-
+tive outputs and prevents the policy from collapsing
+into degenerate behaviors.
+Column Completeness Reward.
+For each sam-
+ple, we use GPT-5.5 to identify the minimal set
+of columns required to answer the question, us-
+ing the question and the first ten rows of each
+table as input. Each column is represented by a
+table-qualified identifier, i.e., (table name, column
+name). Let C∗denote this minimal reference col-
+umn set. The constructed evidence retains a set of
+columns C(e). We define a binary completeness
+signal: rcol = I[C∗⊆C(e)], which equals 1 if and
+only if the generated evidence contains all columns
+in the LLM-provided minimal column list, and
+0 otherwise. These required columns implicitly
+encode both table-level semantics and relational
+semantics across tables, including semantic corre-
+spondences and potential join dependencies.
+Utility Reward.
+The constructed evidence is
+evaluated through the frozen RA Agent in evidence
+mode, ˆy = πevi
+R (q, T cmp, e), and rutil = I[ˆy = y∗].
+This reward receives the largest weight because it
+directly aligns evidence construction with down-
+stream answer correctness rather than proxy-level
+evidence properties.
+Repetition Penalty.
+To suppress degenerate
+code generation, we measure code repetitive-
+ness using the zlib compression ratio ρ(c) =
+| zlib. compress(c, 9)|/|c|, where lower ratios in-
+dicate stronger verbatim repetition. The repetition
+penalty is defined as
+prep(c) =
+
+
+
+
+
+
+
+
+
+
+
+0,
+ρ(c) ≥τn,
+τn −ρ(c)
+τn −τd
+γ
+,
+τd < ρ(c) < τn,
+1,
+ρ(c) ≤τd,
+where τn = 0.3, τd = 0.1, and γ = 2. Finally,
+for highly repetitive outputs with ρ(c) ≤τd, the
+penalty is clamped at prep(c) = 1. This thresh-
+olded regularizer leaves normal executable code
+unpenalized and activates only when the policy
+degenerates into long repeated spans or collapses
+toward repetitive outputs.
+B
+Experimental Details
+B.1
+Data Processing Details
+We use a fixed random seed of 81 for all data-
+processing procedures.
+MMQA.
+For the Multi-Table Multi-Hop QA sub-
+set, we first examine samples with empty answer
+fields using DeepSeek-V4-Flash, which determines
+whether the question is genuinely unanswerable
+from the tables and provides a candidate answer
+when it can be derived; such labels are corrected
+accordingly.
+For samples with annotated SQL
+queries, we execute the SQL and identify discrep-
+ancies between the execution results and gold an-
+swers. Only samples for which the SQL execu-
+tion results are inconsistent with the annotated an-
+swers are further verified by DeepSeek-V4-Flash,
+and the gold answers for these cases are corrected
+based on its judgment. We further remove dupli-
+cate instances and a small number of length out-
+liers exceeding 20 times the average sample length
+in tokens. After preprocessing, the MMQA train-
+ing portion contains 2,553 instances. We reserve
+430 instances for validation and use the remaining
+12
+
+
+2,123 instances for parameter optimization. The
+test set contains 323 instances. Thus, the 2,553
+training instances reported in the main paper refer
+to the complete processed training portion before
+the internal training–validation split.
+TQABench.
+The training set contains 1,400 sam-
+ples across ten domains, with 140 samples drawn
+from each domain. For each of the 8K and 64K
+scales, we randomly select database with dbIdx
+∈{8, 9}, randomly sample five sampleIdx val-
+ues, and include all 14 questionIdx values, yield-
+ing 10 × 2 × 1 × 5 × 14 = 1,400 samples. The
+validation set contains 280 randomly sampled in-
+stances from both scales with dbIdx ∈{6, 7}, un-
+restricted sampleIdx, and complete coverage of
+all questionIdx values. We construct separate
+8K and 64K test sets of 500 samples each using
+dbIdx ∈{0, . . . , 5}, unrestricted sampleIdx, and
+complete questionIdx coverage.
+B.2
+Metrics Details
+Partial Match(PM).
+We follow the partial-
+match evaluation protocol adopted in MMQA, us-
+ing DeepSeek-V4-Flash as the evaluator.
+Evidence Sufficiency Rate (ES).
+To evaluate the
+quality of the intermediate evidence constructed by
+the EC Agent, for every instance with successful
+evidence construction, we use DeepSeek-V4-Flash
+to assess whether the evidence contains the critical
+rows, columns, cell values, and cross-table relation-
+ships required to answer the question completely.
+ES is computed as the number of samples satisfy-
+ing these criteria divided by the total number of
+successfully constructed evidence samples. As a
+key metric for the evidence-construction objective,
+ES measures the quality and sufficiency of the veri-
+fiable intermediate evidence produced by EviDA.
+B.3
+Baseline Details & Analysis
+Implementation.
+For Mixture-of-Minds, we use
+the publicly released code and follow its original
+prompts, training procedure, and reported hyperpa-
+rameters. For Table-R1, we follow the two DAPO
+techniques specified in the original work: token-
+level loss computation and asymmetric decoupled
+clipping.
+Detailed Analysis.
+As reported in the main
+results, Mixture-of-Minds performs poorly on
+MMQA, achieving only 40.72% and 34.31% EM
+on two- and three-table questions with Qwen3-8B;
+a similar trend is observed with Llama-3.1-8B-
+Instruct. A likely reason is that its intermediate
+supervision relies on MCTS-style data generation,
+which is difficult to scale on complex multi-table,
+multi-hop questions. Among the 2,553 instances in
+the processed MMQA training portion, comprising
+2,123 optimization instances and 430 held-out vali-
+dation instances, the plan, code, and answer agents
+produce only 423, 345, and 579 valid trajectories,
+respectively; this limited supervision likely con-
+tributes substantially to the weaker performance.
+B.4
+Training Details
+Hardware Settings.
+We train EviDARL on four
+NVIDIA A100 80GB GPUs with 400GB of system
+memory and 48 CPU cores. Mixture-of-Minds and
+Table-R1 are trained on eight NVIDIA A100 80GB
+GPUs with 800GB of system memory and 96 CPU
+cores.
+Hyperparameters.
+For GRPO optimization, we
+use a rollout group size of 8, a batch size of 32, a
+learning rate of 3×10−5, and a rollout temperature
+of 0.8. We train EviDARL for 6 epochs correspond-
+ing to 396 steps. The hyperparameter K controls
+the number of complete alternation cycles(see Sec-
+tion C.1 for detailed experiments). We set K = 3,
+corresponding to three complete alternation cycles,
+each comprising one epoch of RA-Agent optimiza-
+tion followed by one epoch of EC-Agent optimiza-
+tion.
+Parameter-Efficient Training and Deployment.
+Notably, in EviDARL, both agents share the same
+frozen backbone, and each agent maintains one dis-
+tinct trainable LoRA adapter. For Qwen3-8B and
+Llama-3.1-8B-Instruct, each role-specific adapter
+contains approximately 87.3M and 83.4M trainable
+parameters, respectively, accounting for about 1%
+of the corresponding backbone. Across the two
+agents, the total adapter parameters are approxi-
+mately 174.6M and 166.8M, respectively, although
+only one adapter is optimized at a time during al-
+ternating training. This parameter-efficient design
+significantly reduces optimization cost while pre-
+serving strong task-specific adaptation capability
+across agents. Importantly, compared with Mixture-
+of-Minds, which instantiates separate full back-
+bones for its three roles, EviDARL uses a sin-
+gle shared backbone with two lightweight role-
+specific adapters, substantially reducing the model-
+parameter footprint for training and deployment.
+13
+
+
+Training Setting
+MMQA
+2-table
+3-table
+EM
+ECS
+ES
+EM
+ECS
+ES
+Sequential
+44.80
+97.74
+45.83
+31.68
+92.09
+34.78
+By-Epoch (ours) 70.59
+95.02
+72.38
+61.76
+88.24
+68.89
+By-Half-Epoch
+69.23
+95.48
+71.09
+61.76
+87.25
+70.79
+By-Step
+65.16
+94.12
+69.23
+59.80
+88.24
+67.78
+Table 5: Comparison of sequential and alternating dual-
+agent training schedules on MMQA. The By-Epoch and
+By-Half-Epoch variants switch the optimized agent ev-
+ery epoch and half-epoch, respectively. The By-Step
+variant first completes one epoch-level alternation cycle
+and then switches the active agent after every optimiza-
+tion step.
+B.5
+Supplementary Analysis
+PM Analysis.
+The PM results further confirm
+the effectiveness of EviDARL beyond strict exact-
+match accuracy.
+With Qwen3-8B, EviDARL
+achieves 81.90 and 71.57 PM on two- and three-
+table questions, respectively, yielding an average
+PM of 78.64 that ranks second among all evaluated
+methods and approaches GPT-5.5 (80.80) despite
+using a substantially smaller backbone. It also ex-
+ceeds Table-R1 and Mixture-of-Minds by 14.86
+and 20.40 average PM points, respectively, with
+similar gains observed with Llama-3.1-8B-Instruct.
+The gap between PM and EM mainly reflects pre-
+dictions that are semantically or partially correct
+but fail exact matching because of numerical preci-
+sion or rounding differences, incomplete enumer-
+ation in list-type questions, or minor formatting
+variations. These results indicate that EviDARL
+improves not only exact-answer accuracy but also
+the semantic correctness and information coverage
+of predictions that do not satisfy the stricter EM
+criterion.
+C
+Supplementary Results
+C.1
+Analysis of RL Training Settings
+Analysis.
+In the Sequential setting, we first opti-
+mize the EC Agent and then optimize the RA Agent
+once, without returning to update the EC Agent. As
+shown in Table 5, all alternating schedules substan-
+tially outperform sequential training in EM and ES,
+although Sequential achieves the highest ECS. This
+indicates that one-pass optimization can produce
+executable programs but cannot continuously im-
+prove their downstream sufficiency: after the RA
+Agent adapts to the trained EC Agent, the frozen
+Method
+MMQA
+Thinking
+E2E
+LLM
+Code
+TTFT(ms)
+Gen.
+Tokens
+Table-R1
+12.67
+12.67
+0.000
+31.68
+1821
+✓
+EviDARL
+5.67
+5.66
+0.014
+5670.6
+523
+✗
+EC Agent
+4.93
+4.91
+0.014
+24.6
+457
+✗
+RA Agent
+0.75
+0.75
+0.000
+53.7
+66
+✗
+Table 6: Inference latency of Table-R1 and EviDARL
+and the two EviDARL agent stages. E2E, LLM, and
+Code denote the runtime of the entire workflow, LLM
+inference, and code execution, respectively, measured
+in seconds.
+EC Agent can no longer incorporate the resulting
+utility feedback. Alternating optimization instead
+enables reciprocal co-adaptation, whereby evolv-
+ing evidence distributions improve the RA Agent
+and its downstream feedback subsequently refines
+the EC Agent. We further analyze the sensitivity to
+the number of alternations and find that the epoch-
+and half-epoch schedules yield comparable results,
+while the By-Step schedule shows weaker perfor-
+mance. We therefore adopt epoch-level alternation
+because it achieves the highest two-table EM and
+ties for the highest three-table EM while maintain-
+ing competitive ECS and ES. In the By-Step setting,
+training first completes one round of epoch-level
+alternation and then switches the active agent after
+every optimization step. Its weaker results sug-
+gest that such high-frequency switching provides
+insufficient consecutive updates for either agent to
+adapt to a temporarily stable partner, preventing the
+newly acquired policy changes and utility signals
+from being adequately consolidated.
+C.2
+Inference Latency
+Settings.
+We
+measure
+inference
+latency
+on four NVIDIA A100 80 GB GPUs with
+400 GB of system memory and 48 CPU cores.
+Consistent with our evaluation settings, Table-
+R1 uses thinking mode,
+whereas EviDARL
+does not.
+Both methods based on Qwen3-
+8B run with the same vLLM version and
+configuration:
+tensor_parallel_size=4,
+gpu_memory_utilization=0.85,
+max_model_len=16384, BF16 precision, CUDA
+Graph, seed=0, and greedy decoding, with prefix
+caching disabled. Each sample is processed by
+an independent coroutine, with a semaphore
+controlling
+in-flight
+concurrency;
+thus,
+the
+serial overhead of EviDARL arises only from
+intra-sample dependencies between agents rather
+14
+
+
+MMQA
+TQA
+20
+40
+60
+80
+EM/Accuracy (%)
+Qwen3-8B
+MMQA
+TQA
+Llama-3.1-8B-Instruct
+EviDA
+EC Agent+
+RA Agent+
+EviDARL
+Figure 6: Ablation results on MMQA and TQABench
+with Qwen3-8B and Llama-3.1-8B-Instruct. We com-
+pare EviDARL without task-specific post-training, EC
+Agent+ with only the EC Agent trained, RA Agent+
+with only the RA Agent trained, and EviDARL with
+both agents optimized through alternating RL.
+than cross-sample batching barriers.
+Analysis.
+As shown in Table 6, EviDARL re-
+duces end-to-end latency from 12.67 s to 5.67 s
+compared with Table-R1, corresponding to a 55.2%
+reduction. Although EviDARL invokes the model
+multiple times and has a higher time to first token
+(TTFT), measured from when Agent 1 receives the
+input to when Agent 2 generates its first token, its
+agents operate without a thinking mode, thereby
+avoiding test-time scaling (TTS) and substantially
+reducing computational overhead while potentially
+achieving higher accuracy. This is the primary rea-
+son its overall latency remains lower than that of
+Table-R1. The shorter input contexts provided by
+compact table representations offer an additional
+efficiency gain. Moreover, EviDARL generates
+substantially fewer tokens (523 vs. 1,821), while
+code execution contributes only 0.014 s, demon-
+strating that its dual-agent workflow maintains low
+inference cost despite the additional stage depen-
+dency.
+C.3
+Ablation Study of Agent-Specific Training
+Analysis.
+MMQA reports average EM over the
+two- and three-table subsets, while TQABench re-
+ports average accuracy over the 8K and 64K set-
+tings. EC Agent+ denotes the variant in which only
+the EC Agent is optimized with RL, while the RA
+Agent is frozen at its base initialization (without
+any training). RA Agent+ is defined analogously.
+As shown in Figure 6, training the EC Agent yields
+substantially larger and more consistent gains over
+EviDA than training the RA Agent alone, espe-
+cially on MMQA: EC Agent+ improves Qwen3-8B
+from 20.4 to 50.8 and Llama-3.1-8B-Instruct from
+16.4 to 28.9, whereas RA Agent+ reaches only
+22.3 and 17.7, respectively. This trend indicates
+that EviDA relies heavily on constructing accurate
+and sufficient evidence, which directly determines
+the information available for downstream reason-
+ing. RA Agent training provides smaller gains,
+likely by improving evidence interpretation and
+downstream answer reasoning, although its effect
+is more visible on TQABench. EviDARL achieves
+the best performance in all settings, demonstrating
+that jointly improving evidence construction and
+evidence-grounded reasoning through alternating
+optimization produces complementary benefits.
+15

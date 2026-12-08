@@ -1,0 +1,1545 @@
+Goal-Guided Reinforcement Learning via Fine-Tuning Vision-Language Models
+Yajie Qi1,
+Wei Wei1,
+Lin Li1,
+Lijun Zhang1,
+Jianye Hao2
+1 Key Laboratory of Computational Intelligence and Chinese Information Processing of Ministry
+of Education, School of Computer and Information Technology, Shanxi University
+2 College of Intelligence and Computing, Tianjin University
+Abstract
+Exploration remains a major challenge for reinforcement
+learning (RL) agents in Craftax-style environments due to
+sparse rewards and long horizons. Large language mod-
+els (LLMs) can guide exploration by generating high-level
+goals, but methods using models without explicit task adap-
+tation often rely on carefully designed prompts and may
+produce inconsistent or contextually inappropriate goals.
+We introduce CCGP-2M, a multimodal goal-preference
+dataset constructed from interaction trajectories in Craftax-
+Classic, and propose a vision-language model (VLM)-
+guided RL framework that learns environment-specific goal
+guidance from this dataset. The framework consists of two
+stages: offline VLM fine-tuning and online goal-guided RL.
+In the offline stage, we align the VLM with goal preferences
+using Kullback-Leibler Token-level Direct Preference Opti-
+mization (KLTDPO), which combines token-level KL regu-
+larization with distributionally robust reweighting. Experi-
+ments on Craftax-Classic show that our method collects di-
+amonds earlier than state-of-the-art baselines, achieves the
+highest score and reward, and attains the highest success
+rates on most achievements.
+1. Introduction
+Reinforcement learning (RL) has achieved remarkable
+success in a wide range of sequential decision-making
+tasks [18, 19, 26]. However, these successes have largely
+been achieved in closed environments characterized by
+predefined tasks, explicit goals, and immediate feedback,
+whereas efficient exploration remains challenging in open-
+world environments such as Minecraft [8, 15] and Craftax-
+Classic [17, 28].
+In these environments, sparse rewards
+and long horizons make trial-and-error exploration ineffi-
+cient. Recently, LLM-guided RL has emerged as a promis-
+ing method for addressing this challenge, driven by the re-
+markable capabilities of LLMs in complex decision-making
+and reasoning tasks [24, 35].
+Existing LLM-guided RL methods mainly follow two
+(a)
+(b) 
+(c) 
+LLM Planner
+Env
+RL Agent
+ Planner
+Env
+RL Agent
+LLM
+Structural
+Knowledge/Code
+Planner
+Env
+RL Agent
+Dataset
+Fine-Tuned
+VLM 
+Figure 1. Comparison of existing methods and our framework.
+Prior work either (a) directly uses cloud-based LLM planners for
+RL guidance or (b) enhances local planners with LLM-derived
+structured knowledge or code. (c) Our framework fine-tunes a lo-
+cal VLM planner with goal-preference data to provide RL guid-
+ance.
+categories. The first category, illustrated in Fig. 1(a), di-
+rectly queries LLMs to generate goals that guide RL explo-
+ration [7, 10, 33]. These methods often rely on models that
+have not been explicitly adapted to the target environment.
+To obtain useful guidance, they must convey environment
+rules, agent states, and task requirements through carefully
+designed prompts. Even with such prompts, the generated
+goals may be inconsistent across queries or poorly matched
+to the current state. Frequent queries to large-scale or com-
+mercial models can also introduce latency and financial
+costs. The second category uses LLMs to extract reusable
+structured task knowledge or generate executable planning
+code for local planners [3, 9, 21], as illustrated in Fig. 1(b).
+By moving knowledge extraction or code generation offline,
+these methods reduce reliance on frequent LLM queries.
+However, constructing useful knowledge or planning code
+still requires task-specific prompts, and the resulting guid-
+ance depends on the quality of the LLM outputs. Errors
+or omissions in these outputs may lead to impractical goals
+during exploration.
+These limitations motivate an alternative that learns
+environment-specific goal guidance from interaction data.
+As illustrated in Fig. 1(c), we construct CCGP-2M, a mul-
+timodal goal preference dataset derived from environment
+interaction trajectories, and use it to fine-tune a local VLM
+1
+arXiv:2611.25742v1  [cs.LG]  19 Nov 2026
+
+
+that generates goals to guide RL exploration. Our main con-
+tributions are summarized as follows:
+• We construct a large-scale multimodal dataset, called the
+Craftax-Classic Goal Preference dataset (CCGP-2M), de-
+rived from goal-conditioned interaction trajectories with-
+out manual annotation.
+CCGP-2M contains 2 million
+preference samples with 43 distinct goals, covering all 22
+achievements, diverse environment states and task stages
+in Craftax-Classic.
+• We propose a two-stage VLM-guided RL framework
+consisting of offline VLM fine-tuning and online goal-
+guided RL. In the offline stage, we introduce KLTDPO,
+which integrates token-level sequential KL regulariza-
+tion with distributionally robust reweighting to fine-tune
+a lightweight VLM on CCGP-2M dataset. In the online
+stage, the fine-tuned VLM serves as a planner and gener-
+ates high-level goals to guide RL exploration.
+• We evaluate our method on Craftax-Classic across all 22
+achievements. Compared with state-of-the-art baselines,
+our method collects diamonds earlier, achieves higher
+score and reward, and ranks first in success rate on 15
+achievements and second on the remaining achievements.
+2. Preliminaries
+2.1. Goal-Conditioned POMDP
+A
+goal-conditioned
+partially
+observable
+Markov
+de-
+cision process (GC-POMDP) is defined by M
+=
+(S, G, A, Ω, P, O, R, γ) [34], where S, G, A, and Ωde-
+note the state, goal, action, and observation spaces, respec-
+tively. The transition kernel P : S × A →∆(S) gov-
+erns the environment dynamics, while the observation ker-
+nel O : S × A →∆(Ω) generates the agent’s partial obser-
+vations.
+At each time step t, the agent’s observation is ot ∈Ω,
+and the goal is g ∈G. The agent takes an action at ∈A
+according to the policy πθ(· | ot, g), causing the environ-
+ment to transition to a new state st+1 according to P(st+1 |
+st, at). The agent aims to maximize the expected sum of
+discounted rewards under goal g:
+J(πθ) = Eπθ
+" ∞
+X
+t=0
+γtrt(st, at)
+#
+.
+(1)
+2.2. Direct Preference Optimization
+Direct Preference Optimization (DPO) [22] aligns a policy
+by comparing pairwise preferences without explicitly learn-
+ing a reward model. Specifically, starting from the follow-
+ing KL-regularized RL objective:
+max
+πθ Ex∼D[Ey∼πθ(·|x)[r (x, y)
+−βDKL (πθ(· | x)∥πref(· | x))]],
+(2)
+where D is the preference dataset, r∗(x, y) is the underly-
+ing reward for response y to prompt x, πθ is the policy to
+be optimized, and πref is a fixed reference policy, typically
+chosen as a supervised fine-tuned model. The coefficient
+β > 0 controls the strength of the reverse KL penalty.
+Preference probabilities are modeled using the Bradley-
+Terry (BT) pairwise comparison [2]:
+PBT (yc ≻yr | x) =
+exp (r∗(x, yc))
+exp (r∗(x, yc)) + exp (r∗(x, yr)),
+(3)
+where yc ≻yr | x indicates that the chosen response yc is
+preferred over the rejected response yr for prompt x.
+DPO establishes a direct functional mapping between the
+reward model and the optimal policy:
+r∗(x, y) = β log π∗
+θ(y | x)
+πref(y | x) + β log Z(x),
+(4)
+where π∗
+θ denotes the optimal policy and Z(x) is the corre-
+sponding partition function.
+Substituting this mapping into the BT model yields the
+DPO preference loss for a parameterized policy πθ:
+LDPO (πθ; πref) = −E(x,yc,yr)∼D [log σ (∆M)] ,
+(5)
+where σ is the sigmoid function and ∆M is the difference
+between the implicit rewards assigned by πθ relative to πref:
+∆M = β log πθ (yc | x)
+πref (yc | x) −β log πθ (yr | x)
+πref (yr | x).
+(6)
+Minimizing this objective increases the relative likeli-
+hood of chosen responses while maintaining proximity to
+the reference policy. Building upon DPO, TDPO [32] in-
+troduces token-level KL regularization, while KLDPO [30]
+improves preference optimization through robust loss
+weighting. Details of these variants are provided in Ap-
+pendix A.
+3. Method
+In this section, we develop a novel VLM-guided RL ap-
+proach. Specifically, we first construct CCGP-2M, a mul-
+timodal goal preference dataset containing 2 million mul-
+timodal preference samples and covering all 22 achieve-
+ments, a broad range of environment states, and diverse
+task goals. Second, as illustrated in Fig. 2, we propose a
+two-stage VLM-guided RL framework that combines of-
+fline VLM fine-tuning and online goal-guided RL.
+3.1. Dataset Construction
+In this subsection, we construct CCGP-2M, a multimodal
+goal preference dataset derived from goal-conditioned in-
+teraction trajectories without manual goal annotations. Its
+2
+
+
+Offline Stage
+Online Stage
+Training Dataset
+Query: �� = {��, ��, �} 
+ 
+Plan top 3 goals 
+w i t h p r i o r i t y 
+scores from the 
+current state.
+(goal: score)
+You see: 
+stone, diamond, ..., cows
+Inventory: 
+wood: 1, ..., wood pickaxe: 1
+Status: 
+Health: 9, ..., Wakefulness: 9
+Response:�= {(��, ��), (��, ��), (��, ��)} 
+Craft wood sword:                      0.6
+Collect stone for stone pickaxe:0.3
+Collect coal:                               0.1
+Collect stone for iron pickaxe:0.4
+Collect iron:                             0.4
+Eat cow:                                   0.2
+��
+��
+≻
+Good Goals
+Bad Goals
+observation �� 
+instruction  �
+VLM Fine-Tuning
+Environment
+You see: 
+stone, diamond, ..., cows
+Inventory: 
+wood: 1, ..., wood pickaxe: 1
+Status: 
+Health: 9, ..., Wakefulness: 9
+RL Agent 
+Response
+Craft wood sword:                          0.5
+Collect stone for stone pickaxe:    0.3
+Collect wood:                                0.2
+Fine-Tuned VLM
+Query
+�� = {��, ��, �} 
+��
+��    ��−1
+ℒSFT =−�(�,�)~�[log ��(�|�) ]
+Base VLM
+Qwen3-VL-8B
+�= {(�1, �1), (�2, �2), (�3, �3)}
+��≻��
+SFT
+KLTDPO
+Fine-Tuned VLM
+��(�) →�= {(�1, �1), (�2, �2), (�3, �3)} 
+ℒKLTDPO = min
+�
+max
+�∈�(ρ;�°) −�z~�[log�(��−��)]
+0.00
+0.75
+1.00
+0.50
+0.25
+Score
+�1
+�2
+�3
+0.00
+0.75
+1.00
+0.50
+0.25
+�’1
+�’2
+�’3
+�� ~ ��{��, ��
+���} 
+textual observation �� 
+VLM-Guided RL
+Craftax-Classic 
+Goal Preference Dataset
+��= {(�1, �1), (�2, �2), (�3, �3)} 
+Figure 2. Overview of our framework.
+Table 1. Trajectory collection statistics under random and partial
+initialization.
+Statistic
+Random
+partial
+Total
+Environment steps
+60M
+30M
+90M
+Trajectories
+27,355
+360
+27,715
+Observations
+8,858,665
+77,816
+8,936,481
+Observations with diamond
+12,675
+41,608
+54,283
+construction faces three challenges: (1) difficult achieve-
+ments require long prerequisite behaviors and are hard
+to collect; (2) raw trajectories contain redundant observa-
+tions and repeated goals; and (3) preference learning re-
+quires structurally valid yet contextually inappropriate re-
+jected responses.
+To address these challenges, we col-
+lect diverse trajectories under random and partial initial-
+ization, apply quality-aware sample selection to retain in-
+formative samples, and construct preference pairs by con-
+trasting trajectory-consistent plans with carefully designed
+rejected alternatives.
+Trajectory Collection.
+Following the implementation of
+SGRL [21], we collect goal-conditioned interaction trajec-
+tories in the Craftax-Classic environment, where the ex-
+ploration goals for the RL agent are specified by plan-
+ning codes generated by DeepSeek-R1 [12] and Claude-
+Opus-4.7 [1]. Each collected trajectory is represented as
+τi = {(ot, dt, yt, rt, scoret)}Ti
+t=1, where ot is the observa-
+tion, dt is its textual description, yt is the goal set, rt is the
+reward, and scoret is the score at time step t. Here, Ti de-
+notes the length of the i-th trajectory. Notably, we employ
+two environment initialization strategies to increase trajec-
+tory diversity and ensure sufficient coverage of states that
+enable the completion of deep achievements. Specifically,
+we use random initialization together with a manually spec-
+ified setting in which the agent starts with an iron pickaxe
+to facilitate diamond-related exploration. Under these two
+settings, we collect 60M and 30M environment steps, re-
+spectively, and retain approximately 27,000 and 360 valid
+trajectories, yielding a dataset containing over 8.9 million
+observations. Statistics of the collected goal-conditioned in-
+teraction trajectories are summarized in Tab. 1. More details
+are provided in Appendix B.1.
+Quality-Aware Sample Selection.
+Raw trajectories con-
+tain redundant and low-quality records, such as repeated ob-
+servations, malformed planner outputs, and persistent local
+goals, which may bias planner fine-tuning toward frequent
+but less informative behaviors.
+Invalid and duplicated records are first removed accord-
+ing to observation validity, goal format consistency, priority
+constraints, and normalized observation-goal uniqueness.
+For each remaining candidate at step t, we compute a qual-
+3
+
+
+ity score Squality
+t
+= Bt min(Rt, Rmax)P goal
+t
++ ϵt, where Bt
+captures informative trajectory events, including goal tran-
+sitions, achievement proximity, state changes, and survival
+needs; Rt is a frequency-based rarity multiplier; Rmax con-
+trols the maximum contribution of goal rarity; P goal
+t
+penal-
+izes recently repeated goals; and ϵt breaks ties between can-
+didates with identical deterministic scores.
+To avoid overrepresenting long trajectories while pre-
+serving the empirical state distribution, each episode is as-
+signed a sampling quota
+Mi =
+$
+T
+ 
+λ 1
+Nep
++ (1 −λ)
+Ni
+P
+j Nj
+!%
+,
+(7)
+where Mi denotes the sampling quota assigned to episode i,
+T represents the total sampling budget, and Nep is the total
+number of episodes. Ni denotes the number of valid can-
+didates extracted from episode i. The coefficient λ ∈[0, 1]
+controls the trade-off between uniform episode-level cover-
+age and candidate-proportional allocation. Then, all valid
+candidates within episode i are ranked according to Squality
+t
+and the top min(Mi, Ni) candidates are retained. We set
+Rmax = 4.0 and sample ϵt from U(0, 0.15) only for tie
+breaking. The exact signal weights and decision rules are
+reported in Appendix B.2.
+Preference Pair Construction.
+For each retained query
+x at trajectory step t, we use the recorded planner response
+yt as the chosen response yc. A rejected response yr is then
+constructed to preserve the required output format while be-
+ing less suitable for the current state or task stage. Specif-
+ically, yr is sampled from a mixture of context-dependent
+negative construction strategies:
+yr ∼qneg(· | τ, t, yc),
+(8)
+where qneg = λfqfuture+λpqpast+λmqmixed+λsqpriority+
+λgqglobal, the nonnegative weights satisfy λf + λp + λm +
+λs +λg = 1. Here, qfuture and qpast sample responses from
+nearby future and past steps to create premature or obso-
+lete plans. qmixed replaces part of yc with subgoals from
+neighboring steps, qpriority changes goal ordering or prior-
+ity scores while preserving the goal set, and qglobal samples
+a different response from the same trajectory. These strate-
+gies produce hard negatives that remain fluent and struc-
+turally valid but differ from yc in temporal relevance, goal
+composition, or priority assignment. Then, the resulting
+preference dataset is named CCGP-2M, which is denoted
+by
+Dpref =
+
+(xi, yi
+c, yi
+r)
+	N
+i=1 ,
+(9)
+where yi
+c ≻yi
+r. The CCGP-2M dataset contains 2 million
+preference samples covering 43 distinct goals. The distri-
+bution of goal types in CCGP-2M is illustrated in Fig. 3.
+24.6%
+12.4%
+7.5%
+7.4%
+6.8%
+4.6%
+3.0%
+2.0%
+25.6%
+Goals
+place furnace
+collect stone
+collect iron
+collect coal
+drink water
+collect diamond
+collect water
+collect wood
+collect wood for stone pickaxe
+collect wood for iron pickaxe
+craft stone sword
+collect stone for stone pickaxe
+other (31 goals)
+Figure 3.
+Distribution of the goals in CCGP-2M preference
+dataset.
+In practice, for SFT, we ignore the rejected responses
+and use only the preferred pairs: (x, yc) ∼D+
+pref, where
+D+
+pref denotes the positive subset extracted from Dpref. For
+preference optimization, the complete preference samples
+in Dpref are used to optimize the preference objective. More
+details are provided in Appendix B.3.
+3.2. VLM-guided RL framework
+The VLM-guided RL framework consists of two stages: of-
+fline VLM fine-tuning and online goal-guided RL. In the of-
+fline stage, we introduce KLTDPO, which integrates token-
+level sequential KL regularization with distributionally ro-
+bust reweighting to fine-tune a lightweight VLM on CCGP-
+2M dataset. In the online stage, the fine-tuned VLM serves
+as a planner and generates high-level goals to guide RL ex-
+ploration.
+VLM Fine-tuning.
+In this subsection, we focus on how
+to further fine-tune the VLM model that has undergone SFT
+with the loss
+LSFT = −E(x,yc)∼D+
+pref
+
+
+|yc|
+X
+t=1
+log πθ
+ yt
+c | x, y<t
+c
+
+
+,
+(10)
+using the CCGP-2M preference dataset.
+Specifically, we first use DPO and KLDPO to fine-tune
+the VLM and find thatboth methods rapidly distinguish cho-
+sen responses from rejected ones, as shown by their increas-
+ing reward margins and reward accuracies that approach 1
+in Fig. 4. However, when the fine-tuned VLMs are used
+as planners to guide RL exploration, the performance gains
+of the RL agent remain limited, as shown in Tab. 2. We
+hypothesize that this may be attributed to the distinctive
+data distribution of CCGP-2M. Specifically, the chosen re-
+sponse is a trajectory-consistent plan, whereas the rejected
+responses are diverse but often constitute easy negatives
+generated by modifying the goals, their ordering, or their
+priority scores.
+4
+
+
+0
+1
+2
+3
+Training steps (1e3)
+0
+10
+20
+Reward (chosen)
+(a)
+DPO
+KLDPO
+KLTDPO
+0
+1
+2
+3
+Training steps (1e3)
+−10
+0
+10
+20
+Reward (Rejected)
+(b)
+0
+1
+2
+3
+Training steps (1e3)
+0.8
+0.9
+1.0
+Reward Accuracy
+(c)
+0
+1
+2
+3
+Training steps (1e3)
+0
+5
+10
+Reward Margin
+(d)
+Figure 4. The reward curves for VLMs fine-tuned with DPO, KLDPO, and KLTDPO.
+Motivated by TDPO [32],
+we propose KLTDPO,
+which combines token-level sequential KL regularization
+with the distributionally robust reweighting mechanism of
+KLDPO [30] to emphasize difficult preference samples and
+enable finer-grained preference optimization for planning
+decisions. The detailed training procedure is as follows.
+Training procedure.
+We first formulate autoregressive
+response generation as an augmented preference-based
+MDP, where the state at time step t includes the prompt
+x and the first t −1 tokens y<t of the response, de-
+noted as st
+= [x, y<t], the action corresponds to the
+next generated token, denoted as at = yt, and the re-
+ward function r(x, y) of the entire prompt-response can
+be decomposed into token-wise rewards, i.e., r(x, y) =
+PT
+t=1 γt−1R ([x, y<t], yt).
+Then, the state-action value
+function and state value function can be defined as:
+Qπ
+ [x, y<t], yt
+= Eπ
+" T −t
+X
+m=0
+γmRt+m
+ [x, y<t], yt
+#
+,
+(11)
+Vπ
+ [x, y<t]
+
+= Ez∼π(·|[x,y<t])
+
+Qπ([x, y<t], z)
+
+.
+(12)
+The advantage function can be expressed as follows:
+Aπ
+ [x, y<t], yt
+= Qπ
+ [x, y<t], yt
+−Vπ
+ [x, y<t]
+
+.
+(13)
+Since token generation is formulated as an undiscounted
+finite-horizon process, we set γ = 1. Following TDPO [32],
+we consider the following KL-regularized token-level ob-
+jective:
+max
+πθ
+E
+(x,y<t)∼D
+a∼πθ(·|[x,y<t])
+h
+Aπref([x, y<t], a)
+−βDKL
+ πθ(· | [x, y<t])∥πref(· | [x, y<t])
+i
+.
+(14)
+Here, a denotes the next generated token and πref is the
+fixed reference policy.
+Then, based on Lemma 4.5 in [32], we can establish the
+equivalence between the BT model and the Regret Prefer-
+ence Model as shown in the following lemma.
+Lemma 3.1 Given a prompt x and pairwise responses
+(yc, yr), the Bradley-Terry model expresses the preference
+probability in terms of the goal-conditioned optimal policy
+π∗
+θ and reference policy πref:
+P ∗
+BT (yc ≻yr | x) = σ (∆M ∗−∆K∗)
+(15)
+where ∆M is the difference in implicit rewards defined in
+Eq. (6), ∆K represents the difference in sequential KL di-
+vergence between two pairs (x, yc) and (x, yr), expressed
+as:
+∆K =βDSeqKL (x, yr; πref∥πθ)
+−βDSeqKL (x, yc; πref∥πθ) .
+(16)
+The sequential KL divergence is defined in Appendix A.2.
+Drawing on Lemma 3.1, we reformulate the BT model
+into a structure solely relevant to the policy, which enables
+us to formulate a likelihood maximization objective for a
+parametrized policy πθ. The loss function is given by:
+min
+θ
+max
+P∈P(ρ;Po) −Ez∼P [log σ (∆M −∆K)] .
+(17)
+where P◦is the empirical preference-sample distribution
+and
+P(ρ; P◦) = {P : DKL(P∥P◦) ≤ρ} .
+(18)
+VLM-Guided RL.
+In the online stage, we use the fine-
+tuned VLM as a goal planner to guide the RL agent. At
+each time step t, the VLM planner receives the query xt =
+(ot, dt, l), where ot is the current visual observation, dt is
+the textual description of the observation, and l is the task
+instruction. Then, the VLM planner generates a prioritized
+goal set yt = {(gk
+t , ρk
+t )}K
+k=1, where gk
+t is the k-th candidate
+goal, and ρk
+t is its priority score. The RL agent selects the
+action according to at ∼πϕ(· | ot, yemb
+t
+) to maximize the
+expected sum of discounted rewards, where yemb
+t
+is the text
+embedding of the prioritized goal set.
+The policy is optimized using PPO [25] with goal-
+conditioned state augmentation. Here, the probability ratio
+is defined as
+ηt(ϕ) =
+πϕ(at | ot, yemb
+t
+)
+πϕold(at | ot, yemb
+t
+),
+(19)
+5
+
+
+where πϕold is the policy before the update. The clipped
+PPO surrogate objective is
+LPPO(ϕ) =
+Et
+"
+min
+
+ηt(ϕ) ˆAt, clip(ηt(ϕ), 1 −ϵ, 1 + ϵ) ˆAt
+ #
+,
+(20)
+where ˆAt is the estimated advantage function and ϵ is the
+clipping coefficient.
+4. Experiments
+We conduct experiments on the open-world environment
+Craftax-Classic [17].
+Our experiments aim to assess
+whether the fine-tuned VLM can generate effective goals
+that guide the RL agent toward efficient exploration and im-
+proved task performance.
+4.1. Experimental Setup
+Environment.
+Craftax-Classic is a JAX-based reimple-
+mentation of Crafter [13] with open-world survival and
+crafting mechanics [17].
+It features a procedurally gen-
+erated 2D world in which the agent explores, gathers re-
+sources, crafts tools, combats hostile entities, and unlocks
+achievements. The environment includes 22 achievements,
+63 × 63 × 3 visual observations, and 17 discrete actions,
+providing a challenging benchmark for goal-guided explo-
+ration and long-horizon planning. Further details about the
+environment can be found in Appendix C.1.
+Baselines.
+We compare against three groups of base-
+lines: conventional RL without language-model guidance
+(PPO [25]); cloud-based LLM-guided methods (ELLM [7]
+and AdaRefiner [33]), which use DeepSeek-V3 as the plan-
+ner; and methods with locally deployed planners (Causal-
+aware LLMs [3] and SGRL [21]).
+Causal-aware LLMs
+use the same base VLM as our method without fine-tuning.
+For SGRL, we report results using planning code gener-
+ated by Qwen3-Coder-30B-A3B-Instruct and DeepSeek-
+R1, respectively. We also compare planners based on the
+base VLM and versions fine-tuned with SFT, DPO [22],
+TDPO [32], and KLDPO [30].
+Training
+Configuration.
+We
+use
+Qwen3-VL-8B-
+Instruct1 as the base model and compute the goal-text
+embeddings
+using
+paraphrase-MiniLM-L6-v22.
+All VLM fine-tuning experiments are conducted on
+four NVIDIA H100 GPUs with 80 GB of memory
+each.
+Detailed PPO hyperparameters and VLM training
+configurations are provided in Appendix C.1.
+1https : / / huggingface . co / Qwen / Qwen3 - VL - 8B -
+Instruct
+2https://huggingface.co/sentence-transformers/
+paraphrase-MiniLM-L6-v2
+Table 2.
+Performance on Craftax-Classic (mean ± std) at 5M
+steps.
+Method
+Score (%)
+Reward
+PPO [25]
+24.8 ± 5.7
+11.9 ± 1.1
+ELLM [7]
+28.4 ± 2.5
+12.2 ± 1.0
+AdaRefiner [33]
+28.5 ± 2.3
+12.3 ± 0.9
+Causal-aware LLMs [3]
+31.8 ± 0.5
+12.9 ± 0.4
+SGRL (Qwen3-Coder-30B-
+A3B-Instruct) [21]
+30.6 ± 2.7
+12.8 ± 0.6
+SGRL (DeepSeek-R1) [21]
+33.8 ± 1.5
+13.0 ± 0.3
+Base VLM
+26.7 ± 3.3
+11.8 ± 0.5
+SFT
+32.1 ± 0.7
+13.0 ± 0.2
+DPO
+31.9 ± 1.1
+13.1 ± 0.3
+TDPO
+32.6 ± 1.0
+13.4 ± 0.2
+KLDPO
+33.7 ± 1.0
+13.5 ± 0.3
+KLTDPO (Ours)
+34.9 ± 0.7
+14.0 ± 0.2
+Evaluation Metrics.
+We evaluate RL agent performance
+using three metrics: cumulative reward, overall score and
+achievement success rate. The cumulative reward measures
+achievement completion and survival feedback, with the
+agent receives +1 for each newly unlocked achievement
+and +0.1 or −0.1 for recovering or losing health points.
+The overall score aggregates achievement difficulties using
+the log-space average: S .= exp
+
+1
+N
+PN
+i=1 ln(1 + si)
+
+−1,
+where si ∈[0; 100] is the success rate of the i-th achieve-
+ment and N = 22.
+The success rate of each achieve-
+ment is computed as the proportion of episodes in which
+the achievement is unlocked.
+4.2. Main Results
+We evaluate the proposed method on Craftax-Classic us-
+ing score, reward, and achievement success rates. Table 2
+reports the mean and standard deviation of the score and
+reward on Craftax-Classic at 5M steps. PPO achieves the
+lowest score, while the language-guided baselines improve
+upon it. Among these baselines, SGRL with DeepSeek-R1-
+generated planning code achieves the highest score. For
+VLM-based planners, SFT substantially improves perfor-
+mance over the base VLM, and TDPO and KLDPO fur-
+ther improve both score and reward over SFT. KLTDPO
+achieves the highest mean score and reward among all eval-
+uated methods, with relatively small standard deviations
+across runs. These results suggest that KLTDPO provides
+effective goal guidance and improves downstream RL per-
+formance at 5M steps.
+Fig. 5 compares learning curves across all 22 achieve-
+ments. Our method reaches higher success rates than SGRL
+with Qwen3-Coder-generated planning code and Causal-
+aware LLMs on several intermediate achievements, includ-
+6
+
+
+0
+1
+2
+3
+4
+5
+0
+20
+40
+60
+80
+100
+Success Rate (%)
+(a)
+Eat Cow (1)
+0
+1
+2
+3
+4
+5
+0
+15
+30
+45
+60
+75
+(b)
+Collect Drink (1)
+0
+1
+2
+3
+4
+5
+0
+20
+40
+60
+80
+100
+(c)
+Wake Up (1)
+0
+1
+2
+3
+4
+5
+0
+20
+40
+60
+80
+100
+(d)
+Collect Sapling (1)
+0
+1
+2
+3
+4
+5
+0
+20
+40
+60
+80
+100
+(e)
+Collect Wood (1)
+0
+1
+2
+3
+4
+5
+0
+20
+40
+60
+80
+100
+(f)
+Defeat Zombie (1)
+0
+1
+2
+3
+4
+5
+0
+8
+16
+24
+32
+40
+Success Rate (%)
+(g)
+Defeat Skeleton (1)
+0
+1
+2
+3
+4
+5
+0
+20
+40
+60
+80
+100
+(h)
+Place Plant (2)
+0
+1
+2
+3
+4
+5
+0
+20
+40
+60
+80
+100
+(i)
+Place Table (2)
+0
+1
+2
+3
+4
+5
+0.00
+0.15
+0.30
+0.45
+0.60
+(j)
+Eat Plant (3)
+0
+1
+2
+3
+4
+5
+0
+20
+40
+60
+80
+100
+(k)
+Make Wood Sword (3)
+0
+1
+2
+3
+4
+5
+0
+20
+40
+60
+80
+100
+(l)
+Make Wood Pickaxe (3)
+0
+1
+2
+3
+4
+5
+0
+15
+30
+45
+60
+75
+Success Rate (%)
+(m)
+Collect Coal (4)
+0
+1
+2
+3
+4
+5
+0
+20
+40
+60
+80
+100
+(n)
+Collect Stone (4)
+0
+1
+2
+3
+4
+5
+0
+20
+40
+60
+80
+(o)
+Place Stone (5)
+0
+1
+2
+3
+4
+5
+0
+20
+40
+60
+80
+(p)
+Place Furnace (5)
+0
+1
+2
+3
+4
+5
+0
+20
+40
+60
+80
+(q)
+Make Stone Sword (5)
+0
+1
+2
+3
+4
+5
+0
+15
+30
+45
+60
+75
+(r)
+Make Stone Pickaxe (5)
+0
+1
+2
+3
+4
+5
+0
+6
+12
+18
+24
+30
+Success Rate (%)
+Steps (M)
+(s)
+Collect Iron (6)
+0
+1
+2
+3
+4
+5
+0.00
+0.15
+0.30
+0.45
+0.60
+Steps (M)
+(t)
+Make Iron Sword (7)
+0
+1
+2
+3
+4
+5
+0.0
+0.8
+1.6
+2.4
+3.2
+Steps (M)
+(u)
+Make Iron Pickaxe (7)
+0
+1
+2
+3
+4
+5
+0.0
+0.1
+0.2
+0.3
+0.4
+0.5
+Steps (M)
+(v)
+Collect Diamond (8)
+Ours
+SGRL (DeepSeek-R1)
+SGRL (Qwen3-Coder-30B-A3B-Instruct)
+Causal-aware LLMs
+Figure 5. Success rate curves for all 22 achievements (ranked by depth and importance) on Craftax-Classic. All results are the mean (solid
+lines) and standard deviation (shaded areas) over five seeds.
+eat cow
+collect drink
+wake up
+collect sapling
+collect wood
+defeat zombie
+defeat skeleton
+place plant
+place table
+eat plant
+make wood sword
+make wood pickaxe
+collect coal
+collect stone
+place stone
+place furnace
+make stone sword
+make stone pickaxe
+collect iron
+make iron sword
+make iron pickaxe
+collect diamond
+0.01
+0.1
+1
+10
+100
+Success Rate (%)
+Ours
+SGRL (DeepSeek-R1)
+SGRL (Qwen3-Coder-30B-A3B-Instruct)
+Causal-aware LLMs
+Figure 6. Success rates across all 22 achievements on Craftax-Classic at 5M steps. Blue and orange achievement names denote the tasks
+where our method ranks first and second, respectively.
+ing placing stone, making stone tools, and collecting iron
+(see Fig. 5(o)–(s)). Compared with SGRL using DeepSeek-
+R1-generated planning code, our method remains competi-
+tive across many achievements and reaches higher success
+rates on several tasks from approximately 4.5M to 5M steps
+(see Fig. 5(g), (m)–(s)).
+Notably, our method first col-
+lects diamonds at 3.38M environment steps, earlier than
+SGRL with DeepSeek-R1-generated planning code, which
+first collects diamonds at 3.71M steps.
+Fig. 6 presents the success rates for all 22 achievements
+at 5M steps. Among the methods compared in the figure,
+our method achieves the highest success rate on 15 achieve-
+ments and the second-highest on the remaining achieve-
+ments. These results show competitive performance across
+achievements of varying depth, with particularly strong re-
+sults on several tool-crafting tasks. However, success rates
+on the deepest achievements remain low, indicating that re-
+liable completion of these tasks is still challenging. Fur-
+ther comparisons with other baselines and VLM fine-tuning
+methods are provided in Appendix C.2.
+Overall, these results suggest that a planner fine-tuned
+with KLTDPO on CCGP-2M provides effective goal guid-
+ance for downstream RL, achieving competitive perfor-
+mance across a range of achievements.
+4.3. Data Quality Analysis
+Fig. 7 presents the scores, rewards, and highest success rate
+(HSR) counts of RL agents guided by VLMs fine-tuned
+7
+
+
+SFT
+KLDPO
+Ours
+25
+30
+35
+40
+Score (%)
+28.1
+31.9
+32.8
+32.1
+33.7
+34.9
+(a)
+CCGP-2M-Raw
+CCGP-2M
+SFT
+KLDPO
+Ours
+12.0
+12.5
+13.0
+13.5
+14.0
+14.5
+15.0
+Reward
+12.3
+13.1
+13.5
+13.0
+13.5
+14.0
+(b)
+SFT
+KLDPO
+Ours
+0
+5
+10
+15
+20
+HSR Count
+8
+3
+5
+13
+17
+17
+(c)
+Figure 7. The scores, rewards, and highest success rate (HSR) counts of RL agents guided by different VLMs on the CCGP-2M-Raw and
+CCGP-2M datasets at 5M steps.
+with SFT, KLDPO, and KLTDPO on the CCGP-2M-Raw3
+and CCGP-2M datasets, respectively. Across all three train-
+ing methods, using CCGP-2M leads to higher scores and
+rewards than using CCGP-2M-Raw.
+These results indi-
+cate that removing redundant and low-quality records pro-
+vides more reliable supervision for VLM fine-tuning and
+improves downstream RL performance. More details are
+provided in Appendix C.3.
+5. Related Work
+5.1. LM-Guided RL
+In recent years, large language models (LLMs) have been
+leveraged to guide RL agents in addressing the challenges
+of sparse rewards and long-horizon challenges in open-
+world environments [24, 35]. One line of research lever-
+ages cloud-based LLMs as external planners to guide RL
+agents by generating auxiliary rewards or goals [7], re-
+fining decisions from agent feedback [33], or producing
+subgoal sequences and planning programs [11, 21, 27].
+However, their reliance on large-scale external models lim-
+its local deployment and frequent interaction.
+Another
+line of research explores locally deployable planners us-
+ing task-specific prompts [23], structured planning knowl-
+edge such as causal relations and subgoal graphs [3, 9, 31],
+or self-correction mechanisms [4, 6]. Nevertheless, these
+approaches mainly enhance general planning capabilities
+without explicitly learning environment-specific goal pref-
+erences. Recent VLM-based RL methods further incorpo-
+rate visual-semantic understanding through reward model-
+ing [14], trajectory feedback [16], or representation learn-
+ing [29]. Unlike these approaches, we learn environment-
+specific goal preferences from interaction trajectories and
+align a local VLM planner through preference optimization
+for adaptive RL guidance.
+5.2. Preference Optimization
+Beyond SFT, preference-based methods align models by
+learning from comparisons between preferred and rejected
+3CCGP-2M-Raw is a preference dataset constructed by randomly se-
+lecting two million samples from the complete preference dataset.
+responses. RLHF first learns a reward model from prefer-
+ence data and then optimizes the policy using RL [5, 20].
+DPO simplifies this process by directly optimizing the pol-
+icy from preference samples without training an explicit re-
+ward model [22]. Subsequent methods improve DPO from
+different perspectives. KLDPO formulates preference opti-
+mization under distributional uncertainty and assigns larger
+weights to preference samples with higher losses, improv-
+ing robustness to preference shifts [30]. TDPO introduces
+token-level sequential KL regularization to control policy
+deviations at each generation step [32]. However, KLDPO
+still evaluates each response as a whole, while TDPO does
+not account for differences in preference-pair difficulty. We
+therefore propose KLTDPO, which combines token-level
+sequential KL regularization with distributionally robust
+loss reweighting.
+This design is tailored to CCGP-2M,
+where chosen and rejected plans may share most of their
+valid content and differ only in a goal, ordering decision, or
+priority score.
+6. Conclusion
+In this paper, we present a VLM-guided RL framework that
+learns environment-specific goal guidance from interaction
+trajectories. We construct CCGP-2M, a multimodal dataset
+containing 2 million goal-preference samples collected in
+Craftax-Classic. The proposed framework combines offline
+VLM fine-tuning with online goal-guided RL. In the offline
+stage, KLTDPO aligns the VLM with goal preferences by
+combining token-level KL regularization with distribution-
+ally robust reweighting. In the online stage, the fine-tuned
+VLM generates high-level goals to guide the RL agent’s ex-
+ploration. Experiments on Craftax-Classic show that our
+method collects diamonds earlier, attains the highest score
+and reward, ranks first on 15 achievements and second on
+the remaining achievements. Further analysis shows that
+quality-aware data selection improves downstream perfor-
+mance. Together, these results suggest a viable path toward
+learning environment-specific goal guidance from interac-
+tion data to support exploration in open-world RL. Never-
+theless, the deepest achievements remain challenging, and
+our evaluation is limited to Craftax-Classic. Future work
+8
+
+
+will investigate more cost-efficient data collection and train-
+ing methods, and evaluate the framework in a broader range
+of environments.
+References
+[1] Anthropic. Claude opus 4.7. Anthropic Blog Post, 2026.
+[2] Ralph Allan Bradley and Milton E Terry. Rank analysis of
+incomplete block designs: I. the method of paired compar-
+isons. Biometrika, 39(3/4):324–345, 1952.
+[3] Wei Chen, Jiahao Zhang, Haipeng Zhu, Boyan Xu, Zhifeng
+Hao, Keli Zhang, Junjian Ye, and Ruichu Cai. Causal-aware
+large language models: enhancing decision-making through
+learning, adapting and acting. In IJCAI, 2025.
+[4] Haotian Chi, Songwei Zhao, Ivor Tsang, Yew-Soon Ong,
+Hechang Chen, Yi Chang, and Haiyan Yin. LLMV-age: ver-
+ifying LLM-guided planning for agentic exploration in open-
+world RL. In ICLR 2025 Workshop: VerifAI: AI Verification
+in the Wild, 2025.
+[5] Paul F Christiano, Jan Leike, Tom Brown, Miljan Martic,
+Shane Legg, and Dario Amodei. Deep reinforcement learn-
+ing from human preferences. In NeurIPS, 2017.
+[6] Zhihao Dou, Dongfei Cui, Jun Yan, Weida Wang, Benteng
+Chen, Haoming Wang, Zeke Xie, and Shufei Zhang. Dsadf:
+Thinking fast and slow for decision making. International
+Journal of Computer Vision, 134(6):270, 2026.
+[7] Yuqing Du, Olivia Watkins, Zihan Wang, C´edric Colas,
+Trevor Darrell, Pieter Abbeel, Abhishek Gupta, and Jacob
+Andreas. Guiding pretraining in reinforcement learning with
+large language models. In ICML, 2023.
+[8] Linxi Fan, Guanzhi Wang, Yunfan Jiang, Ajay Mandlekar,
+Yuncong Yang, Haoyi Zhu, Andrew Tang, De-An Huang,
+Yuke Zhu, and Anima Anandkumar.
+Minedojo: Building
+open-ended embodied agents with internet-scale knowledge.
+In NeurIPS, 2022.
+[9] Shanwei Fan, Bin Zhang, Zhiwei Xu, Yingxuan Teng,
+Siqi Dai, Lin Cheng, and Guoliang Fan.
+Subgoal graph-
+augmented planning for LLM-guided open-world reinforce-
+ment learning. arXiv preprint arXiv:2511.20993, 2025.
+[10] Jiarun Fu, Lizhong Ding, Qiuning Wei, Yuhan Guo, Yurong
+Cheng, and Junyu Zhang. Counterfactual planning for gen-
+eralizable agents’ actions. In AAAI, 2026.
+[11] Chengyang Gu, Yuxin Pan, Hui Xiong, and Yize Chen. STO-
+RL: Offline RL under sparse rewards via LLM-guided sub-
+goal temporal order. arXiv preprint arXiv:2601.08107, 2026.
+[12] Daya Guo, Dejian Yang, Haowei Zhang, Junxiao Song,
+Ruoyu Zhang, Runxin Xu, Qihao Zhu, Shirong Ma, Peiyi
+Wang, Xiao Bi, et al. DeepSeek-R1 incentivizes reasoning in
+LLMs through reinforcement learning. Nature, 645(8081):
+633–638, 2025.
+[13] Danijar Hafner. Benchmarking the spectrum of agent capa-
+bilities. In ICLR, 2022.
+[14] Haobin Jiang, Junpeng Yue, Hao Luo, Ziluo Ding, and
+Zongqing Lu.
+Reinforcement learning friendly vision-
+language model for minecraft. In European Conference on
+Computer Vision, 2024.
+[15] Jiajian Li, Qi Wang, Yunbo Wang, Xin Jin, Yang Li, Wen-
+jun Zeng, and Xiaokang Yang. Open-world reinforcement
+learning over long short-term imagination. In ICLR, 2025.
+[16] Tung Minh Luu, Younghwan Lee, Donghoon Lee, Sunho
+Kim, Min Jun Kim, and Chang D Yoo. Enhancing rating-
+based reinforcement learning to effectively leverage feed-
+back from large vision-language models. In ICML, 2025.
+[17] Michael Matthews, Michael Beukman, Benjamin Ellis,
+Mikayel Samvelyan, Matthew Thomas Jackson, Samuel
+Coward, and Jakob Nicolaus Foerster. Craftax: A lightning-
+fast benchmark for open-ended reinforcement learning. In
+ICML, 2024.
+[18] Volodymyr Mnih, Koray Kavukcuoglu, David Silver, An-
+drei A Rusu, Joel Veness, Marc G Bellemare, Alex Graves,
+Martin Riedmiller, Andreas K Fidjeland, Georg Ostrovski,
+et al. Human-level control through deep reinforcement learn-
+ing. Nature, 518(7540):529–533, 2015.
+[19] Junhyuk Oh, Gregory Farquhar, Iurii Kemaev, Dan A
+Calian, Matteo Hessel, Luisa Zintgraf, Satinder Singh, Hado
+Van Hasselt, and David Silver. Discovering state-of-the-art
+reinforcement learning algorithms. Nature, 648(8093):312–
+319, 2025.
+[20] Long Ouyang, Jeff Wu, Xu Jiang, Diogo Almeida, Car-
+roll L Wainwright, Pamela Mishkin, Chong Zhang, Sand-
+hini Agarwal, Katarina Slama, Alex Ray, et al. Training lan-
+guage models to follow instructions with human feedback.
+In NeurIPS, 2022.
+[21] Yajie Qi, Wei Wei, Lin Li, Lijun Zhang, Zhidong Gao, Da
+Wang, and Huizhong Song.
+Structured goal-guided rein-
+forcement learning with large language models. Neural Net-
+works, 206:109769, 2026.
+[22] Rafael Rafailov, Archit Sharma, Eric Mitchell, Christo-
+pher D Manning, Stefano Ermon, and Chelsea Finn. Direct
+preference optimization: Your language model is secretly a
+reward model. In NeurIPS, 2023.
+[23] Unai Ruiz-Gonzalez,
+Alain Andres,
+Pedro G Bascoy,
+and Javier Del Ser.
+Words as beacons:
+guiding RL
+agents with high-level language prompts.
+arXiv preprint
+arXiv:2410.08632, 2024.
+[24] Sheila Schoepp, Masoud Jafaripour, Yingyue Cao, Tianpei
+Yang, Fatemeh Abdollahi, Shadan Golestan, Zahin Sufiyan,
+Osmar R Zaiane, and Matthew E Taylor.
+The evolving
+landscape of llm- and vlm-integrated reinforcement learning.
+arXiv preprint arXiv:2502.15214, 2025.
+[25] John Schulman, Filip Wolski, Prafulla Dhariwal, Alec Rad-
+ford, and Oleg Klimov. Proximal policy optimization algo-
+rithms. arXiv preprint arXiv:1707.06347, 2017.
+[26] Ashish Kumar Shakya,
+Gopinatha Pillai,
+and Sohom
+Chakrabarty.
+Reinforcement learning algorithms: A brief
+survey.
+Expert Systems with Applications, 231:120495,
+2023.
+[27] Yash Shukla, Wenchang Gao, Vasanth Sarathy, Alvaro Ve-
+lasquez, Robert Wright, and Jivko Sinapov. LgTS: Dynamic
+task sampling using LLM-generated sub-goals for reinforce-
+ment learning agents. In AAMAS, 2024.
+[28] Riley Simmons-Edler, Ryan Badman, Felix Berg, Raymond
+Chua, John Vastola, Joshua Lunger, William Qian, and
+9
+
+
+Kanaka Rajan.
+Deep RL needs deep behavior analysis:
+Exploring implicit planning by model-free agents in open-
+ended environments. In NeurIPS, 2025.
+[29] Haoran Xu, Peixi Peng, Guang Tan, Yiqian Chang, Luntong
+Li, and Yonghong Tian. Vlms-guided representation distil-
+lation for efficient vision-based reinforcement learning. In
+CVPR, 2025.
+[30] Zaiyan Xu,
+Sushil Vemuri,
+Kishan Panaganti,
+Dileep
+Kalathil, Rahul Jain, and Deepak Ramachandran.
+Robust
+LLM alignment via distributionally robust direct preference
+optimization. In NeurIPS, 2025.
+[31] Haoqi Yuan, Chi Zhang, Hongcheng Wang, Feiyang Xie,
+Penglin Cai, Hao Dong, and Zongqing Lu. Skill reinforce-
+ment learning and planning for open-world long-horizon
+tasks. 2023.
+[32] Yongcheng Zeng, Guoqing Liu, Weiyu Ma, Ning Yang,
+Haifeng Zhang, and Jun Wang. Token-level direct prefer-
+ence optimization. In ICML, 2024.
+[33] Wanpeng Zhang and Zongqing Lu.
+Adarefiner: Refining
+decisions of language models with adaptive feedback.
+In
+NAACL, 2024.
+[34] Siyan Zhao and Aditya Grover. Decision stacks: Flexible
+reinforcement learning via modular generative models. In
+NeurIPS, 2023.
+[35] Jiehan Zhou, Yang Zhao, Jiahong Liu, Peijun Dong, Xiaoyu
+Luo, Hang Tao, Shi Chang, and Hanjiang Luo. LLM4RL:
+Enhancing reinforcement learning with large language mod-
+els. In CCECE, 2024.
+10

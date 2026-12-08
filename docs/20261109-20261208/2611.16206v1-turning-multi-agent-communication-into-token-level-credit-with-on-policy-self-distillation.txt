@@ -1,0 +1,1864 @@
+Turning Multi-Agent Communication into Token-Level Credit
+with On Policy Self Distillation
+Zixu Wang1,∗
+Yu Zhao1,∗
+Xing Zheng3
+Bingbing Xu1
+Tian Xueyun1
+JiaTang Luo2
+Weiqiang Wang3
+Bowen Song3,†
+Huawei Shen1
+Xueqi Cheng1,†
+1Institute of Computing Technology, Chinese Academy of Sciences
+2University of Chinese Academy of Sciences
+3Ant Group
+∗Equal contribution.
+†Corresponding authors.
+wangzixu22s@ict.ac.cn
+bowen.sbw@antgroup.com
+cxq@ict.ac.cn
+Abstract
+Reinforcement learning improves problem solv-
+ing in large language model multi-agent sys-
+tems. Existing approaches overlook communi-
+cation knowledge or compress it into scalar re-
+wards, leaving coarse credit with little guidance
+on which decisions each agent should reinforce
+or revise. OPSD4MAS converts future com-
+munication into fine-grained token-level credit
+through On Policy Self Distillation (OPSD). An
+external model extracts facts and assesses their
+trajectory relations for coarse-grained filtering,
+followed by fine-grained leave-one-out filter-
+ing of target-token influence against agent-wise
+outcome advantages. The fact-conditioned pol-
+icy supplies token-level credit, combined with
+GRPO through a linearly annealed joint ob-
+jective. Our method improves mathematical
+pass@4 over GRPO by up to 20.00 percent-
+age points. Ablations support complete filter-
+ing, while frozen-history injection diagnostics
+support fact utility. Together, these results sup-
+port combining agent-level outcome guidance
+with communication-derived token-level credit.
+Code is available at https://github.com/
+Camel-Prince/OPSD4MAS.
+1
+Introduction
+Reinforcement learning (RL) improves large lan-
+guage model (LLM) reasoning by updating poli-
+cies from feedback on the quality of their gener-
+ated answers (Shao et al., 2024; Yu et al., 2025).
+Extending RL to LLM-based multi-agent systems
+(MAS) trains interacting agents to reason and com-
+municate for joint success (Liu et al., 2025; Feng
+et al., 2026). Most approaches derive scalar re-
+wards from task outcomes or agent communication,
+assign credit to participating agents, and update
+(a) From scalar to token-level credit
++0.8
+Scalar-reward RL
+1 Outcome only
+Scalar Reward
+2 Outcome & Communication
+Compression
+Ours
+Communication
+FEHF
+Facts
+Privileged 
+Teacher
+Token-Level 
+Credit
+...
+OPSD
+Outcome
+RLVR
+Training steps
+Linear annealing joint
+RLVR
+Scalar Credit
+-0.5
+RLVR
++0.6
+-0.3
+(b) Test performance
+AMC23 AIME24 AIME25
+0
+25
+50
+75
+100
+Pass@1 (%)
+AMC23 AIME24 AIME25
+Pass@4 (%)
+GRPO
+DAPO
+CoMAS
+FW2
+FW4
+Figure 1: (a) Two scalar-reward RL routes versus our
+RLVR–OPSD combination. (b) Test pass@1/pass@4
+for CoMAS, DrMAS (GRPO/DAPO), and OPSD4MAS.
+FW2/FW4 denote OPSD4MAS with future windows of
+two/four responses, both trained with OPSD and GRPO.
+their policies to improve multi-turn reasoning and
+coordination within each task.
+Many recent MAS training methods follow
+scalar-reward RL. Methods such as MAGRPO,
+M-GRPO, and MARTI turn task outcomes, in-
+termediate evaluations, or judgments of agent in-
+teractions into scalar rewards for policy updates
+1
+arXiv:2611.16206v1  [cs.AI]  12 Nov 2026
+
+
+(Liu et al., 2025; Hong et al., 2025; Zhang et al.,
+2026a). Figure 1(a) contrasts two common routes.
+Outcome-derived rewards assign task-success sig-
+nals to responses, as in the agent-wise advan-
+tage normalization of DrMAS (Feng et al., 2026).
+Communication-informed rewards additionally use
+signals from discussions, as in MAPoRL and Co-
+MAS, while retaining scalar feedback (Park et al.,
+2025; Xue et al., 2026).
+These scalar-reward
+approaches either leave communication-derived
+knowledge unused in reward construction or com-
+press it into scores, losing a valuable source of
+learning signal. For an intermediate response in a
+MAS, future communication can explain an error,
+validate a claim, or suggest a repair. Scalar rewards
+also yield coarse credit assignment: a response-
+level advantage indicates whether to reinforce a
+response, but cannot itself distinguish which to-
+kens a correction supports or challenges, even when
+token gradients differ.
+To
+address
+this
+limitation,
+we
+propose
+OPSD4MAS, which converts future communi-
+cation into token-level credit using On Policy
+Self Distillation (OPSD), in which the current
+policy conditioned on selected future information
+acts as a privileged teacher for the same policy
+under its ordinary context.
+Comparing their
+probabilities on student-generated tokens supplies
+token-level credit, as shown in Figure 1(a),
+incorporating communication-derived knowledge
+into agent parameters without future information
+at inference time.
+The key to OPSD4MAS is constructing use-
+ful privileged context. Unfiltered communication
+mixes useful corrections with errors and irrelevant
+remarks. We therefore introduce Fact Extraction
+and Hierarchical Filtering (FEHF). For each tar-
+get response, an external model extracts facts from
+its future communication window and labels their
+relations to same-query trajectories. Association
+filtering ranks candidate facts by their relevance to
+solving the current query, assessed from whether
+following or violating each fact aligns with the
+outcome advantages of trajectories for that query.
+Facts followed in higher-advantage trajectories or
+violated in lower-advantage trajectories receive
+higher scores. Leave-one-out (LOO) filtering then
+checks whether each candidate fact changes the tar-
+get response’s token probabilities in the direction
+favored by that response’s GRPO outcome advan-
+tage. Retained facts provide privileged context
+without external teacher logits. We combine OPSD
+with reinforcement learning with verifiable rewards
+(RLVR), using GRPO and linearly decreasing the
+OPSD loss weight.
+Across six benchmarks in Table 1, OPSD4MAS
+with a future window of four responses (FW4) im-
+proves mean pass@1 by 8.87 and 6.14 percent-
+age points over GRPO and DAPO, respectively.
+Mean pass@4 gains are 9.54 and 8.48 percent-
+age points. Figure 1(b) shows three representative
+datasets. We also inject selected facts into frozen
+histories and regenerate the final Solver answer.
+With Relaxed filtering, accuracy exceeds no injec-
+tion by 1.98–6.13 percentage points across four
+checkpoints in Figure 4. The training ablations
+in Table 2 compare raw communication, extracted
+facts, and the two filtering stages. Extraction, Asso-
+ciation, and LOO improve mean pass@1 over their
+preceding ablated settings by 9.33, 0.42, and 21.92
+percentage points, respectively, with the largest
+gain from target-specific LOO.
+Overall, our contributions are threefold:
+• We turn communication into token-level
+credit. We identify knowledge lost or com-
+pressed by scalar-reward MAS training and
+use future communication as privileged con-
+text for token-level credit.
+• We develop fact-guided joint OPSD–RLVR
+training.
+FEHF combines fact extraction
+with coarse- and fine-grained filtering. The
+fact-guided teacher supplies OPSD credit
+alongside RLVR, instantiated with GRPO, un-
+der a linearly annealed joint objective.
+• We show performance gains and down-
+stream fact utility. OPSD4MAS (FW4) im-
+proves both metrics across six benchmarks
+over all three trained baselines, with gains
+up to 20.00 percentage points. Ablations and
+frozen-history injection diagnostics support
+the filtering design and the downstream utility
+of selected facts.
+2
+Related Work
+Multi-agent systems.
+LLM-based MAS coordi-
+nate specialized agents through role-based com-
+munication, debate, and shared task execution (Li
+et al., 2023; Wu et al., 2023; Du et al., 2023).
+Beyond manually specified interactions, AFlow
+and ADAS search for effective agent organizations
+(Zhang et al., 2025; Hu et al., 2025). These ap-
+proaches address how agents collaborate. A com-
+2
+
+
+plementary question is how post-training can im-
+prove the policies participating in that collabora-
+tion.
+Reinforcement learning for multi-agent systems.
+RL post-training improves LLM policies using
+feedback on generated answers. GRPO, RLOO,
+and DAPO offer policy-gradient approaches with
+different advantage estimators and optimization de-
+signs (Shao et al., 2024; Ahmadian et al., 2024; Yu
+et al., 2025). Extending reward-based learning to
+interacting agents introduces the problem of assign-
+ing credit across roles and turns. MAGRPO opti-
+mizes cooperative policies using shared rewards,
+while DrMAS normalizes outcome rewards with
+agent-specific statistics (Liu et al., 2025; Feng
+et al., 2026). To account for collaboration, MA-
+PoRL shapes verifier rewards using changes in an-
+swer correctness and influence across discussions,
+while CoMAS derives scalar action rewards from
+interaction-based judgments (Park et al., 2025; Xue
+et al., 2026). However, these methods reduce task
+feedback to scalar rewards rather than use com-
+munication content directly for task-specific token-
+level credit. OPSD4MAS addresses this gap by
+conditioning a privileged teacher on selected com-
+munication while retaining outcome credit.
+On Policy Self Distillation.
+On Policy Distil-
+lation (OPD) is an emerging LLM post-training
+paradigm that queries a teacher on student-
+generated trajectories, providing token-level learn-
+ing signals on states visited by the student (Song
+and Zheng, 2026).
+In On Policy Self Distilla-
+tion (OPSD), the student model or a copy acts
+as teacher with additional information unavailable
+to the ordinary-context student. Related methods
+differ in their teachers and privileged information.
+OPCD studies frozen and shared-weight context
+teachers (Ye et al., 2026). MOPD uses successful
+and failed same-question rollouts with self or exter-
+nal teachers (Yu et al., 2026). GEAR uses a ground-
+truth-conditioned self-model to reweight outcome
+advantages, not a direct distillation loss (Li et al.,
+2026). TurnOPD uses a frozen external teacher
+on student-visited multi-turn histories (Zhou et al.,
+2026). EDGE-OPD masks updates by privileged-
+context evidence, whereas AR-OPD controls full-
+view residual guidance around a partial-privilege
+anchor (Lazaridis et al., 2026; Zhang, 2026). Our
+focus is selecting reliable, target-specific facts from
+mixed-quality future communication, rather than
+directly adopting complete answers or alternative
+rollouts as privileged context.
+OPD for MAS.
+Recent work applies OPD to
+multi-agent learning. MAS-OPD supplies a frozen
+external teacher with verifier-produced attributions
+of past-turn conflicts (Zhong et al., 2026).
+π-
+Play conditions an EMA self-teacher on an exam-
+iner’s question-construction paths (Zhang et al.,
+2026b). OPSD4MAS instead extracts facts from
+future inter-agent communication during task solv-
+ing. Cross-trajectory association and target-specific
+LOO filtering select these facts as privileged con-
+text for each role’s privileged teacher.
+3
+Problem Formulation
+A language-model multi-agent system (MAS) co-
+ordinates communicating agents through a prede-
+fined workflow, graph, or autonomous decisions.
+In the role-specific setting, each role r ∈R has
+parameters θr, and Θ = {θr : r ∈R} collects all
+trainable parameters. We write πr
+θ = πθr for its
+policy. For query q, index sampled trajectories by
+j. Stochastic execution gives
+τj = MASΘ(q),
+τj = (yj,1, . . . , yj,Tj). (1)
+Response yj,i is generated by role r(i), which can
+act repeatedly. Token t has context (q, yj,<i, yj,i,<t)
+under shared history. Restricted communication ex-
+poses only the permitted prefix. MAS RL updates
+all participating agents’ parameters, not only the
+final answering agent. With outcome reward R(τ),
+the objective is
+max
+Θ
+Eq, τ∼MASΘ(q)[R(τ)].
+(2)
+DrMAS (Feng et al., 2026) normalizes outcome
+rewards by agent within each query group to obtain
+Ar(i)
+j,i = sj,i −µq,r(i)
+σq,r(i) + ϵ .
+(3)
+Here sj,i is the outcome reward assigned to re-
+sponse yj,i in GRPO training. Mean µ and standard
+deviation σ pool all same-agent responses across
+trajectories for query q, counting repeated turns
+separately. This agent-wise advantage weights ev-
+ery valid response token in GRPO’s clipped surro-
+gate. Communication-informed CoMAS instead
+optimizes interaction-derived action rewards with
+REINFORCE++ and a clipped surrogate (Xue et al.,
+2026). Its parameters index agents that can perform
+different interaction roles. Appendix A details their
+normalization and KL terms.
+3
+
+
+4
+Method
+4.1
+Motivation
+Scalar-reward MAS training discards or com-
+presses communication knowledge useful for col-
+laboration. We use future communication as privi-
+leged context for token-level OPSD credit. Mixing
+corrections with errors and irrelevant remarks moti-
+vates fact extraction and two filtering stages. Com-
+munication also lacks verified outcome feedback,
+motivating annealed joint OPSD–GRPO training.
+Following Figure 2, we describe privileged-context
+construction, then joint training.
+4.2
+Fact Extraction and Hierarchical Filtering
+Fact extraction.
+Given trajectory τj, consider
+its i-th response yi, omitting j below and writ-
+ing r = r(i). An external model examines com-
+munication in yi+1, . . . , ymin(i+W,T) and extracts
+atomic corrections, warnings, validated claims, and
+strategies (Figure 2, panels 1–2). Facts retain their
+source and target identities. The terminal response
+can supply facts to earlier steps but has no future
+source itself. Appendix C gives the Extractor and
+Relationer prompts. Extraction converts commu-
+nication into individual facts, and two filters then
+select the target’s privileged information.
+Association filtering.
+Association filtering (Fig-
+ure 2, panel 3) uses fact–trajectory relations for
+the same query, labeled by the external model:
+rj(f) ∈{+1, −1, 0} for followed, violated, and
+unrelated. For fact ranking, we separately compute
+A(τj) = (R(τj) −µq)/(σq + ϵ), counting each
+trajectory once in the query group’s reward statis-
+tics. Unlike the response-occurrence normalization
+in Equation 3, this does not weight repeated agent
+turns. We compute
+assoc(f) =
+P
+j A(τj)rj(f)
+P
+j |A(τj)| |rj(f)| + ϵ.
+(4)
+Following a fact at positive advantage or violat-
+ing it at negative advantage contributes positively,
+whereas the reverse contributes negatively. Un-
+related labels contribute neither term. The score
+ranks facts by outcome association on the query
+rather than weighting the actor loss. Retaining a
+limited number forms Ci, without a positive-score
+threshold. Appendix A details normalization, ex-
+clusions, and tie-breaking.
+Target-specific
+LOO
+filtering.
+From
+the
+Association-ranked candidates, LOO retains facts
+with sufficient influence on the target’s tokens,
+predominantly aligned with its outcome advantage
+(Figure 2, panel 4). It compares the full candidate
+set with one fact removed, using cached pre-update
+policy scores. Write
+gi,t(S) = log πr
+θ(yi,t | q, y<i, yi,<t, S).
+We define the removal effect and its outcome-
+directed value as
+δLOO
+f,i,t = gi,t(Ci) −gi,t(Ci \ {f}),
+zf,i,t = Ar
+i δLOO
+f,i,t .
+(5)
+Here Ar
+i is the target’s DrMAS agent-wise ad-
+vantage used by GRPO (Equation 3, j omit-
+ted), not Association’s A(τj).
+Let m+
+=
+Et[max(zf,i,t, 0)] and m−= Et[max(−zf,i,t, 0)],
+where expectations include only active response
+tokens. We measure effect, directional precision,
+and net alignment:
+E(f) =
+q
+Et[(δLOO
+f,i,t )2],
+(6)
+P(f) =
+m+
+m+ + m−+ ϵ,
+(7)
+N(f) = m+ −λcm−.
+(8)
+E measures influence on token log probabilities,
+while m+ and m−measure its advantage-aligned
+and opposing mass. P is the positive influence
+share, not a token fraction, and N penalizes op-
+posing mass. Useful facts should have sufficient
+influence, a high positive share, and a large net ef-
+fect. For this target, a fact passes when E ≥Emin,
+P ≥Pmin, and N > Nmin. Top-K ranking gives
+the final set Fi ⊆Ci. We use λc = 1 by default
+and rescore Fi for OPSD. Context-matching and
+budget details appear in Appendix A.
+4.3
+Fact-Conditioned OPSD and Annealed
+Joint Training
+Fact-conditioned token-level credit.
+The privi-
+leged teacher and ordinary-context student are two
+views of the same role policy. Using the selected
+set Fi, we compute
+δi,t = log πr
+θ(yi,t | q, y<i, yi,<t, Fi)
+−log πr
+θ(yi,t | q, y<i, yi,<t).
+(9)
+Scores are cached before actor updates.
+The
+token-dependent coefficient is AOPSD
+i,t
+= sg(λOδi,t),
+4
+
+
+FACT-GUIDED OPSD JOINT WITH GRPO
+GRPO
+Reward
+<ANS>
+STUDENT
+TEACHER
+Query
+Solver
+P₁
+p
+v
+token t
+y₁
+Query
+F₁
+Solver
+P₁
+p
+v
+token t
+OPSD
+Query
+y₁
+Verifier
+P₂
+p
+v
+token t
+y₂
+Query
+y₁
+F₂
+Verifier
+P₂
+p
+v
+token t
+OPSD
+Query
+y , …, yᵢ
+₁
+₋₁
+Solver
+Pᵢ
+p
+v
+token t
+yᵢ
+Query
+y , …, yᵢ
+₁
+₋₁
+Fᵢ
+Solver
+Pᵢ
+p
+v
+token t
+OPSD
+…
+For each role r:
+FACT EXTRACTION and HIERARCHICAL FILTERING
+1
+Group Rollout
+τ₁
+q
+y₁
+S
+y₂
+V
+y₃
+S
+y₄
+V
+y₅
+S
+A(τ₁)
+τ₂
+q
+y₁
+S
+y₂
+V
+y₃
+S
+y₄
+V
+y₅
+S
+A(τ₂)
+τᴳ
+q
+y₁
+S
+y₂
+V
+y₃
+S
+y₄
+V
+y₅
+S
+A(τᴳ)
+target y₂
+future window FW = 2
+target y₃
+future window FW = 2
+S : Solver Agent
+V : Verifier Agent
+A
+: Trajectory-Level Advantage
+2
+Future communication → Facts f
+Extractor
+Future
+Communication
+f
+correction
+f
+warning
+f
+validated
+claim
+f
+strategy
+f
+Fact f
+Trajectory τⱼ
+Relationer
+rⱼ(f) = +1 followed
+rⱼ(f) = −1 violated
+rⱼ(f) = 0
+unrelated
+Extracted Facts
+3
+Coarse-Grained Filtering via Association
+Retain the most relevant facts
+f
+f₁
+assoc(f₁) = 0.86
+f
+f₂
+assoc(f₂) = 0.71
+f
+f₃
+assoc(f₃) = 0.24
+f
+f₄
+assoc(f₄) = −0.5
+Candidates
+reject
+4
+Fine-Grained Filtering via Leave-One-Out
+f
+Fact’s Leave
+one out score:
++0.8
++1.2
++0.4
++1.2
+−0.2
++1.2
++0.6
++1.2
+−0.5
++1.2
++0.1
++1.2
++0.7
++1.2
+−0.3
++1.2
+E(f): effect
+P(f): precision
+N(f): alignment
+Filtered Privileged Facts:
+assoc(f) =
+Σj A(τj) rj(f)
+Σj |A(τj)| |rj(f)| + ε
+Ci
+δLOO
+f,i,t = log πr
+θ(yi,t | q, y<i, yi,<t, Ci) − log πr
+θ(yi,t | q, y<i, yi,<t, Ci \ {f})
+δLOO
+f,i,t :
+Ar
+i :
+Fᵢ
+Figure 2: OPSD4MAS combines agent-wise GRPO credit with token-level OPSD credit. Future communication is
+converted into facts, ranked by association with query-normalized trajectory advantage A(τj), and filtered by LOO
+against DrMAS agent-wise advantage Ar
+i , also used by GRPO. The selected set Fi conditions each role’s privileged
+teacher. Probability displays and numerical examples are illustrative.
+where sg stops gradients and λO = 1 by default. It
+is zero when no facts are selected. Unlike either
+outcome advantage, this coefficient comes from
+token log-probability differences.
+Role-wise OPSD objective.
+Within one role-
+homogeneous loss-reduction batch, let Ir contain
+role r’s responses, mi,t be the active-token mask,
+and Zr = P
+i∈Ir
+P
+t mi,t. For Zr > 0,
+L(r)
+OPSD = −1
+Zr
+X
+i∈Ir
+X
+t
+mi,tAOPSD
+i,t
+· log πr
+θ(yi,t | q, y<i, yi,<t).
+(10)
+Only ordinary-context probabilities carry gradients
+to θr. OPSD uses neither ratios nor clipping. Ap-
+pendix A gives the caching and reduction details.
+Joint training and linear annealing.
+Our
+experiments combine GRPO’s clipped policy-
+gradient loss with OPSD, as illustrated in
+Figure 2’s upper panel:
+L(r)(s) = L(r)
+GRPO + wO(s)L(r)
+OPSD,
+wO(s) = max(w0 −sρ, wmin).
+(11)
+Here s is the training step, while w0, ρ, and wmin
+set the initial weight, decay, and floor. Both terms
+update θr: GRPO and LOO share DrMAS agent-
+wise advantage Ar
+i , whereas OPSD supplies fact-
+conditioned token-varying credit. Annealing re-
+duces the OPSD contribution while keeping veri-
+fied outcome feedback active. Appendix A gives
+implementation details and loss aggregations. In-
+ference uses ordinary contexts, without future com-
+munication or the external model.
+5
+
+
+Method
+AMC23
+AIME24
+AIME25
+MATH-500
+Olympiad
+Minerva
+p1
+p4
+p1
+p4
+p1
+p4
+p1
+p4
+p1
+p4
+p1
+p4
+Base Model
+60.24
+74.70
+25.83
+43.33
+19.17
+23.33
+82.40
+90.40
+41.04
+53.04
+24.72
+31.99
+Frozen-weight MAS: no LLM parameter updates
+Solver–Verifier MAS
+56.63
+71.08
+22.50
+36.67
+16.67
+26.67
+83.50
+91.80
+46.81
+59.26
+33.27
+41.18
+AFlow
+61.44
+77.11
+27.50
+46.67
+22.50
+26.67
+79.15
+88.60
+45.44
+58.07
+30.61
+39.34
+GPTSwarm
+61.44
+74.70
+20.83
+36.67
+20.83
+30.00
+80.75
+89.60
+44.33
+54.22
+24.72
+34.19
+Scalar-reward RL: sparse credit assignment
+DrMAS-GRPO
+68.07
+83.13
+48.33
+63.33
+32.50
+53.33
+90.95
+94.60
+56.11
+68.30
+36.76
+42.65
+DrMAS-DAPO
+78.01
+85.54
+46.67
+66.67
+38.33
+53.33
+90.35
+94.40
+58.93
+68.00
+36.86
+43.75
+CoMAS
+71.29
+81.93
+43.33
+60.00
+36.67
+50.00
+90.90
+94.20
+56.59
+68.44
+36.40
+41.18
+Ours: token-level credit assignment
+OPSD4MAS (FW2)
+74.10
+87.95
+50.83
+70.00
+41.67
+73.33
+89.00
+95.20
+55.59
+67.11
+38.42
+47.06
+OPSD4MAS (FW4)
+82.23
+91.57
+62.50
+83.33
+50.00
+73.33
+91.50
+96.60
+60.30
+69.93
+39.43
+47.79
+Table 1: Test performance (%): p1/p4 denote pass@1/pass@4. Bold underlined and italic underlined values rank
+first and second in each column. All nine methods are evaluated on six datasets. Olympiad denotes English
+text-only OlympiadBench mathematics. Evaluation protocols and scoring qualifications appear in Section 5.1 and
+Appendix B.1.
+5
+Experiments
+5.1
+Setup
+Models and data.
+We initialize trained agents
+from Qwen3-4B (Yang et al., 2025), and all set-
+tings use non-thinking mode. AFlow (Zhang et al.,
+2025) and GPTSwarm (Zhuge et al., 2024) also use
+Qwen3-4B executors. AFlow’s search optimizer
+is Qwen3-235B-A22B-Instruct-2507-Pro (Qwen
+Team, 2025). For policy training, we use DAPO-
+MATH-17k (Yu et al., 2025). We test on six other
+datasets: AMC23, AIME24, AIME25 (Mathemat-
+ical Association of America, n.d.), MATH-500
+(Lightman et al., 2023), the English text-only math-
+ematics subset of OlympiadBench (He et al., 2024),
+and Minerva (Lewkowycz et al., 2022).
+Compared methods.
+(1) Base Model: Qwen3-
+4B answers directly without multi-agent interac-
+tion. (2) Frozen-weight MAS: Solver–Verifier MAS
+uses the autonomous interaction loop shared by
+DrMAS and OPSD4MAS, with model-decided ter-
+mination and no LLM parameter updates. AFlow
+and GPTSwarm optimize collaboration structures
+or prompts while retaining fixed LLM weights. (3)
+Scalar-reward RL: DrMAS (Feng et al., 2026) with
+GRPO (Shao et al., 2024) or DAPO (Yu et al.,
+2025) uses outcome rewards. CoMAS (Xue et al.,
+2026) derives scalar rewards from interactions. (4)
+OPSD4MAS: FW2 and FW4 combine OPSD with
+GRPO, using future windows of two and four re-
+sponses. Table 1 reports pass@1 and pass@4 as
+percentages. Appendix B.1 gives protocols for
+evaluation and selection.
+5.2
+Main Results
+Gains over scalar-reward RL.
+FW4 leads all
+six datasets in Table 1. With equal dataset weights,
+mean pass@1 exceeds GRPO, DAPO, and CoMAS
+by 8.87, 6.14, and 8.46 percentage points. Mean
+pass@4 gains are 9.54, 8.48, and 11.13 percentage
+points, respectively. The gains over CoMAS ex-
+tend this comparison to communication-informed
+rewards. Across both scalar-reward routes, these
+results support combining outcome credit with
+communication-derived token-level credit.
+Gains over frozen-weight MAS.
+FW4 also ex-
+ceeds every reported frozen-weight result, includ-
+ing both the shared Solver–Verifier loop and opti-
+mized collaboration structures. On MATH-500, it
+reaches 91.50% pass@1 and 96.60% pass@4, im-
+proving on Solver–Verifier MAS by 8.00 and 4.80
+percentage points. On Olympiad, the respective
+gains are 13.49 and 10.67 percentage points. With
+Qwen3-4B executors throughout, these results fa-
+vor learning agent policies over relying solely on
+fixed-weight collaboration.
+Benefits of a larger future window.
+FW2 is al-
+ready competitive with scalar-reward RL. Across
+six datasets, its mean pass@1 is close to DAPO’s,
+while its mean pass@4 is 4.83 percentage points
+higher. Expanding the window to four responses
+raises mean pass@1 and pass@4 by 6.06 and 3.65
+percentage points. The observed gains support a
+broader span of future communication as a valuable
+source of information for fact selection.
+6
+
+
+5.3
+Ablating Future Communication
+Processing
+Table 2 compares five FEHF training variants. No
+OPSD uses GRPO alone. Raw future communica-
+tion supplies unprocessed text as privileged con-
+text. Unfiltered Facts extracts facts without filter-
+ing. Coarse-filtered Facts adds Association but
+omits LOO, while Full applies both filters.
+Only Full exceeds No OPSD in both equal-
+dataset means, by 15.28 and 16.15 percentage
+points. Every tested incomplete variant falls be-
+low scalar-reward RL alone: access to future com-
+munication can therefore hurt training when the
+privileged context is inadequately processed. Ex-
+traction improves mean pass@1/pass@4 over raw
+communication by 9.33/13.52 percentage points,
+and Association adds 0.42/1.21 percentage points.
+Adding LOO produces the largest further gains,
+21.92/17.56 percentage points.
+These results
+support the complete pipeline: extraction makes
+knowledge individually assessable, Association pri-
+oritizes outcome-related facts, and LOO selects
+facts with favorable target-specific influence.
+5.4
+Fact Injection: Utility and Task Matching
+We vary LOO filtering strength and inject the re-
+sulting facts as privileged context to assess their
+downstream utility. At four FW4 checkpoints, we
+freeze saved histories and regenerate only the fi-
+nal active Solver on training questions. Facts en-
+ter historical and final-input slots. None supplies
+no facts, while Strict and Relaxed apply differ-
+ent LOO thresholds. All bypasses LOO on the
+post-association candidate pool.
+Task matching under quantity controls.
+For
+each filtering profile, Shuffled replaces the original
+facts with facts from other questions. The paired
+design keeps injection slots and visible fact counts
+the same, with approximate length matching, to test
+whether appropriate content helps beyond adding
+more text. As shown in Figure 3, Relaxed yields the
+largest matched–shuffled advantage at every check-
+point, 2.86–8.12 percentage points. This contrast
+supports task-appropriate selection, rather than ex-
+tra text alone, as a source of benefit.
+An intermediate filtering strength works best.
+Figure 4 compares the ordered settings None,
+Strict, Relaxed, and All.
+Relative to the no-
+injection baseline, Relaxed improves accuracy by
+6.13/4.27/1.98/2.10 percentage points at check-
+Condition
+E
+A
+L
+p1
+p4
+No OPSD
+–
+–
+–
+49.63
+66.60
+Raw Commun.
+–
+–
+–
+33.24
+50.46
+Unfiltered Facts
+✓
+–
+–
+42.57
+63.97
+Coarse-filtered Facts
+✓
+✓
+–
+42.99
+65.18
+Full
+✓
+✓
+✓
+64.91
+82.74
+Table 2: Training ablations: mean pass@1/pass@4
+(p1/p4, %) on AMC23, AIME24, and AIME25, with
+equal dataset weights.
+Raw Commun.
+abbrevi-
+ates Raw future communication.
+E/A/L: extrac-
+tion/Association/LOO. No OPSD and Full reuse GRPO
+and FW4 from Table 1.
+Strict Relaxed
+All
+70
+74
+78
+82
+Checkpoint 100
+Strict Relaxed
+All
+56
+60
+64
+68
+Checkpoint 110
+Strict Relaxed
+All
+84
+86
+88
+90
+Checkpoint 120
+Strict Relaxed
+All
+82
+84
+86
+88
+Checkpoint 130
+Answer accuracy (%)
+Matched facts
+Shuffled
+Figure 3: Quantity-matched control design: Relaxed
+has the largest matched–shuffled gains. Nonzero y-axis
+ranges differ across panels, so compare numerical values
+across checkpoints. Protocol: Appendix B.3.
+points 100/110/120/130. Accuracy rises from Strict
+to Relaxed and falls from Relaxed to All at every
+checkpoint. Neither very restrictive selection nor
+removing the LOO gate gives the best result: useful
+privileged context requires an appropriate filtering
+strength, not simply a larger fact pool.
+None
+Strict
+Relaxed
+All
+60
+65
+70
+75
+80
+85
+90
+Answer accuracy (%)
+100
+110
+120
+130
+Figure 4: Filtering-strength trend (60–90% axis): Re-
+laxed is best at all checkpoints. None is the no-injection
+reference, and Strict through All relax LOO. Category
+spacing does not encode fact quantity.
+7
+
+
+a Drop a progress-only fact
+Low A: fails coarse filtering
+Query
+Tetrahedron ABCD: BC=2,
+AB⟂BC, CD⟂BC;
+Angle between AB, CD: 60°.
+Circumsphere radius: √5.
+Maximize volume (√3/6)|AB||CD|.
+Extracted from Verifier y2
+Privileged context for Solver y1
+Max. |AB||CD| not found;
+no final answer; solution incomplete.
+A = -1.000
+E, N, P: not scored
+DROP · association ranking
+Content check
+Only restates that work is unfinished.
+No missing constraint, bound, or
+corrected calculation is supplied.
+b Reject an incorrect formula
+High A, low P: fails fine filtering
+Query
+a1 =a2 =a3 =1;
+bn =an +an+1 +an+2
+is geometric with ratio 3.
+Find a100.
+Extracted from Solver y3
+Privileged context for Verifier y2
+an =(3n −10)/13
+for n≡1 (mod 3).
+A = 1.000    E = 0.295
+N = -0.141    P = 0.320
+REJECT · LOO direction
+Content check
+n=1⇒(3−10)/13= −7/13≠1.
+Contradicts the initial condition;
+would endorse an incorrect formula.
+c Retain a concrete correction
+High A, high P: passes both filters
+Query
+Rectangle with integer sides a, b:
+ab−5×2(a+b)=2023.
+Find its minimum perimeter
+2(a+b).
+Hence (a−10)(b−10)=2123.
+Extracted from Solver y5
+Privileged context for Verifier y4
+13 × 163 = 2119, not 2123.
+2123 = 11 × 193.
+A = 1.000    E = 0.522
+N = +0.246    P = 0.795
+RETAIN · LOO aligned
+Content check
+11×193⇒(a,b)=(21,203).
+21×203−5×448=2023.
+Pinpoints the error; supplies a repair.
+Figure 5: Selected cases connect filtering decisions to fact content: (a) no actionable repair, (b) a falsifiable error,
+(c) a concrete correction. Queries and facts are abridged. Boxed facts are proposed privileged contexts for the
+named responses. DROP/REJECT denotes non-retention, not injection. A/E/N/P denote association, RMS effect,
+net alignment, and directional precision. Content checks are independent of logged selection, with sources and
+scores in Appendix D.
+5.5
+Case Study: Understanding Fact Selection
+We examine representative facts to explain what
+our filters remove and retain. Figure 5 connects
+each decision to the fact’s content, source response,
+and proposed target.
+Low association: no actionable repair.
+Panel
+(a) asks for a tetrahedron’s maximum volume. The
+fact extracted from Verifier y2 tells Solver y1 only
+that the optimization is unfinished. It supplies no
+missing constraint, bound, or corrected calculation.
+With A = −1, this progress description is dropped
+before LOO scoring.
+High association, unfavorable local direction.
+Panel (b) specifies a1 = a2 = a3 = 1 and geo-
+metric consecutive triple sums with ratio 3. Solver
+y3 supplies Verifier y2 with the claim an = (3n −
+10)/13 for n ≡1 (mod 3). At n = 1, it gives
+−7/13, contradicting the initial condition. Despite
+A = 1 and substantial effect E = 0.295, negative
+alignment N = −0.141 and low directional preci-
+sion P = 0.320 lead to rejection. Strong teacher
+influence alone is insufficient, so the local screen
+also tests its direction relative to outcome credit.
+High association, favorable local direction.
+Panel (c) factors (a −10)(b −10) = 2123 to mini-
+mize a rectangle’s perimeter. The fact from Solver
+y5 for Verifier y4 corrects 13 × 163 = 2119 and
+supplies 2123 = 11 × 193, yielding sides 21 and
+203 and perimeter 448. The repair is retained with
+A = 1, E = 0.522, N = 0.246, and P = 0.795.
+These cases illustrate how FEHF turns future
+communication into privileged context. In par-
+ticular, LOO selects facts by their token-level in-
+fluence relative to the target’s agent-wise GRPO
+advantage. The annealed OPSD–RLVR objective
+then combines agent-wise outcome credit with fact-
+conditioned token-level credit.
+6
+Conclusion
+We observe that scalar-reward MAS training com-
+presses or ignores communication and assigns
+coarse credit. To address this limitation, we pro-
+pose OPSD4MAS, using Fact Extraction and Hier-
+archical Filtering (FEHF) to turn future communi-
+cation into privileged context. Its linearly annealed
+joint objective combines OPSD token-level credit
+with GRPO outcome guidance. Supporting this de-
+sign, OPSD4MAS with a future window of four re-
+sponses (FW4) leads all baselines across six math-
+8
+
+
+ematical benchmarks. Ablations support complete
+FEHF, while injection diagnostics highlight task
+matching and filtering strength. Together, FEHF
+converts future communication into privileged con-
+text, enabling annealed OPSD–RLVR joint training
+to combine agent-wise outcome credit with fact-
+conditioned token-level credit.
+Limitations
+Our evaluation focuses on mathematical reason-
+ing with Qwen3-4B agents.
+Extending the ap-
+proach to other tasks, model scales, and inter-
+action structures remains future work. Fact ex-
+traction and relation labeling rely on an external
+model, so the quality of privileged context can
+depend on that model and on filtering thresholds,
+context budgets, and annealing.
+The injection diagnostic evaluates selected
+facts at fixed weights and frozen histories.
+Its
+four checkpoints belong to one training run
+rather than independent training seeds, so the
+observed checkpoint differences do not measure
+variation across training runs.
+Ethical Considerations
+This work studies reinforcement learning on
+competition-mathematics data and does not use per-
+sonal or sensitive information. External model calls
+receive problem-solving traces, so deployments
+should ensure that traces contain no confidential
+data and comply with the provider’s data policy.
+More broadly, multi-agent self-improvement can
+amplify incorrect feedback shared between agents.
+The proposed filters are intended to mitigate this
+risk, but a reduction has not been demonstrated.
+Selected facts should not be interpreted as verified
+truth outside the evaluated domain.
+OpenAI Codex was used to assist with code de-
+velopment and debugging, language revision, fig-
+ure prototyping, and consistency checking. All
+AI-assisted material included in this submission
+was reviewed by the authors, who remain fully re-
+sponsible for the content, claims, citations, code,
+and reported results.
+References
+Arash Ahmadian, Chris Cremer, Matthias Gall´e,
+Marzieh Fadaee, Julia Kreutzer, Olivier Pietquin, Ah-
+met ¨Ust¨un, and Sara Hooker. 2024. Back to basics:
+Revisiting REINFORCE style optimization for learn-
+ing from human feedback in LLMs. arXiv preprint
+arXiv:2402.14740.
+Yilun Du, Shuang Li, Antonio Torralba, Joshua B.
+Tenenbaum, and Igor Mordatch. 2023. Improving
+factuality and reasoning in language models through
+multiagent debate. arXiv preprint arXiv:2305.14325.
+Lang Feng, Longtao Zheng, Shuo He, Fuxiang Zhang,
+and Bo An. 2026.
+Dr. MAS: Stable reinforce-
+ment learning for multi-agent LLM systems. arXiv
+preprint arXiv:2602.08847.
+Chaoqun He, Renjie Luo, Yuzhuo Bai, Shengding Hu,
+Zhen Thai, Junhao Shen, Jinyi Hu, Xu Han, Yujie
+Huang, Yuxiang Zhang, Jie Liu, Lei Qi, Zhiyuan
+Liu, and Maosong Sun. 2024.
+OlympiadBench:
+A challenging benchmark for promoting AGI with
+olympiad-level bilingual multimodal scientific prob-
+lems. In Proceedings of the 62nd Annual Meeting of
+the Association for Computational Linguistics (Vol-
+ume 1: Long Papers), pages 3828–3850.
+Dan Hendrycks, Collin Burns, Saurav Kadavath, Akul
+Arora, Steven Basart, Eric Tang, Dawn Song, and Ja-
+cob Steinhardt. 2021. Measuring mathematical prob-
+lem solving with the MATH dataset. arXiv preprint
+arXiv:2103.03874.
+Haoyang Hong, Jiajun Yin, Yuan Wang, Jingnan Liu,
+Zhe Chen, Ailing Yu, Ji Li, Zhiling Ye, Hansong
+Xiao, Yefei Chen, Hualei Zhou, Yun Yue, Minghui
+Yang, Chunxiao Guo, Junwei Liu, Peng Wei, and
+Jinjie Gu. 2025. Multi-agent deep research: Train-
+ing multi-agent systems with M-GRPO. Preprint,
+arXiv:2511.13288.
+Shengran Hu, Cong Lu, and Jeff Clune. 2025. Auto-
+mated design of agentic systems. In International
+Conference on Learning Representations.
+Aristotelis Lazaridis, Dylan Bates, Aman Sharma,
+Brian King, Vincent Lu, and Jack FitzGerald. 2026.
+EDGE-OPD: Internalizing privileged context with ev-
+idence guided on-policy distillation. arXiv preprint
+arXiv:2605.23493.
+Aitor Lewkowycz, Anders Andreassen, David Dohan,
+Ethan Dyer, Henryk Michalewski, Vinay Ramasesh,
+Ambrose Slone, Cem Anil, Imanol Schlag, Theo
+Gutman-Solo, Yuhuai Wu, Behnam Neyshabur, Guy
+Gur-Ari, and Vedant Misra. 2022. Solving quantita-
+tive reasoning problems with language models. In
+Advances in Neural Information Processing Systems,
+volume 35.
+Guohao Li, Hasan Abed Al Kader Hammoud, Hani
+Itani, Dmitrii Khizbullin, and Bernard Ghanem. 2023.
+CAMEL: Communicative agents for “mind” explo-
+ration of large language model society. In Advances
+in Neural Information Processing Systems.
+Sijia Li, Yuchen Huang, Zifan Liu, Yanping Li, Jingjing
+Fu, Li Zhao, Jiang Bian, Ling Zhang, Jun Zhang, and
+Rui Wang. 2026. GEAR: Granularity-adaptive advan-
+tage reweighting for LLM agents via self-distillation.
+arXiv preprint arXiv:2605.11853.
+9
+
+
+Hunter Lightman, Vineet Kosaraju, Yura Burda, Harri
+Edwards, Bowen Baker, Teddy Lee, Jan Leike,
+John Schulman, Ilya Sutskever, and Karl Cobbe.
+2023.
+Let’s verify step by step.
+arXiv preprint
+arXiv:2305.20050.
+Shuo Liu, Tianle Chen, Zeyu Liang, Xueguang Lyu, and
+Christopher Amato. 2025. LLM collaboration with
+multi-agent reinforcement learning. arXiv preprint
+arXiv:2508.04652.
+Mathematical Association of America. n.d. American
+mathematics competitions. Accessed October 10,
+2026.
+Chanwoo Park, Seungju Han, Xingzhi Guo, Asuman E.
+Ozdaglar, Kaiqing Zhang, and Joo-Kyung Kim. 2025.
+MAPoRL: Multi-agent post-co-training for collab-
+orative large language models with reinforcement
+learning. In Proceedings of the 63rd Annual Meet-
+ing of the Association for Computational Linguistics,
+pages 30215–30248.
+Qwen Team. 2025. Qwen3-235B-A22B-Instruct-2507
+model card. Hugging Face. Accessed October 13,
+2026.
+Zhihong Shao, Peiyi Wang, Qihao Zhu, Runxin Xu,
+Junxiao Song, Xiao Bi, Haowei Zhang, Mingchuan
+Zhang, Y. K. Li, Y. Wu, and Daya Guo. 2024.
+DeepSeekMath: Pushing the limits of mathematical
+reasoning in open language models. arXiv preprint
+arXiv:2402.03300.
+Mingyang Song and Mao Zheng. 2026. A survey of on-
+policy distillation for large language models. arXiv
+preprint arXiv:2604.00626.
+Qingyun Wu, Gagan Bansal, Jieyu Zhang, Yiran Wu,
+Beibin Li, Erkang Zhu, Li Jiang, Xiaoyun Zhang,
+Shaokun Zhang, Jiale Liu, et al. 2023. AutoGen:
+Enabling next-gen LLM applications via multi-agent
+conversation. arXiv preprint arXiv:2308.08155.
+Xiangyuan Xue, Yifan Zhou, Guibin Zhang, Zaibin
+Zhang, Yijiang Li, Chen Zhang, Zhenfei Yin, Philip
+Torr, Wanli Ouyang, and Lei Bai. 2026. CoMAS: Co-
+evolving multi-agent systems via interaction rewards.
+In International Conference on Learning Representa-
+tions.
+An Yang, Anfeng Li, Baosong Yang, Beichen Zhang,
+Binyuan Hui, Bo Zheng, Bowen Yu, Chang Gao,
+Chengen Huang, Chenxu Lv, et al. 2025. Qwen3
+technical report. arXiv preprint arXiv:2505.09388.
+Tianzhu Ye, Li Dong, Xun Wu, Shaohan Huang, and
+Furu Wei. 2026. On-policy context distillation for
+language models. arXiv preprint arXiv:2602.12275.
+Qiying Yu, Zheng Zhang, Ruofei Zhu, Yufeng Yuan, Xi-
+aochen Zuo, Yu Yue, Weinan Dai, Tiantian Fan, Gao-
+hong Liu, Lingjun Liu, Xin Liu, et al. 2025. DAPO:
+An open-source LLM reinforcement learning system
+at scale. arXiv preprint arXiv:2503.14476.
+Weichen Yu, Xiaomin Li, Yizhou Zhao, Xiaoze
+Liu, Ruowang Zhang, Haixin Wang, Yinyi Luo,
+Chen Henry Wu, Gaurav Mittal, Matt Fredrikson,
+and Yu Hu. 2026. Multi-rollout on-policy distilla-
+tion via peer successes and failures. arXiv preprint
+arXiv:2605.12652.
+Jiayi Zhang, Jinyu Xiang, Zhaoyang Yu, Fengwei Teng,
+Xionghui Chen, Jiaqi Chen, Mingchen Zhuge, Xin
+Cheng, Sirui Hong, Jinlin Wang, Bingnan Zheng,
+Bang Liu, Yuyu Luo, and Chenglin Wu. 2025.
+AFlow: Automating agentic workflow generation.
+In International Conference on Learning Representa-
+tions.
+Kaiyan Zhang, Kai Tian, Runze Liu, Sihang Zeng,
+Xuekai Zhu, Guoli Jia, Yuchen Fan, Xingtai Lv,
+Yuxin Zuo, Che Jiang, Yuru Wang, Jianyu Wang,
+Ermo Hua, Xinwei Long, Junqi Gao, Youbang Sun,
+Zhiyuan Ma, Ganqu Cui, Ning Ding, and 2 others.
+2026a. MARTI: A framework for multi-agent LLM
+systems reinforced training and inference. In The
+Fourteenth International Conference on Learning
+Representations.
+Wenhao Zhang. 2026. Beyond absolute imitation: An-
+chored residual guidance for privileged on-policy
+distillation. arXiv preprint arXiv:2606.10385.
+Yaocheng Zhang, Yuanheng Zhu, Wenyue Chong,
+Songjun Tu, Qichao Zhang, Jiajun Chai, Xiaohan
+Wang, Wei Lin, Guojun Yin, and Dongbin Zhao.
+2026b. π-play: Multi-agent self-play via privileged
+self-distillation without external data. arXiv preprint
+arXiv:2604.14054.
+Qiyong Zhong, Mao Zheng, Mingyang Song, Houcheng
+Jiang, Jiajie Su, Huwei Ji, Li Zhang, and Jun-
+feng Fang. 2026.
+MAS-OPD: On-policy distil-
+lation for multi-agent systems.
+arXiv preprint
+arXiv:2609.34234.
+Yuhang Zhou, Kai Zheng, Haoling Li, Dengyun Peng,
+Can Xu, and Jingjing Chen. 2026.
+TurnOPD:
+Making on-policy distillation turn-aware for effi-
+cient long-horizon agent training. arXiv preprint
+arXiv:2607.05804.
+Mingchen
+Zhuge,
+Wenyi
+Wang,
+Louis
+Kirsch,
+Francesco Faccio, Dmitrii Khizbullin, and J¨urgen
+Schmidhuber. 2024. GPTSwarm: Language agents
+as optimizable graphs. In Proceedings of the 41st
+International Conference on Machine Learning, vol-
+ume 235 of Proceedings of Machine Learning Re-
+search, pages 62743–62767. PMLR.
+A
+Implementation and Reproducibility
+Computing environment.
+The project used a
+computing environment with 24 NVIDIA A100
+GPUs, each with 80 GB of memory. This describes
+the available project resources, not the allocation
+of every individual run.
+10
+
+
+Baseline objectives and parameter indexing.
+DrMAS uses a clipped importance-ratio objective
+for each agent, with outcome credit normalized
+by agent action statistics (Feng et al., 2026). We
+follow its query-and-agent response grouping in
+Equation 3. CoMAS instead collects agent out-
+puts and interaction-derived rewards into a buffer
+and optimizes a REINFORCE++ clipped surrogate
+(Xue et al., 2026). For output o and input p, its
+pre-normalization advantage includes a cumulative
+KL term,
+At = r(o) −β
+|o|
+X
+u=t
+log πθk(ou | p, o<u)
+πref(ou | p, o<u).
+(12)
+After batch normalization, the objective sums
+min(ρt bAt, clip(ρt, 1 −ϵ, 1 + ϵ) bAt) over tokens,
+with current/old-policy ratio ρt. The reported zero-
+KL-weight configuration has a token-constant re-
+ward component. CoMAS agents can take different
+interaction roles, whereas θr in our formulation in-
+dexes a fixed role policy.
+Cached scores and loss reduction.
+Teacher and
+ordinary-context token scores are cached before ac-
+tor updates, and their difference is computed with-
+out gradient tracking. The OPSD coefficient is
+detached, so gradients flow only through ordinary-
+context token log probabilities in the actor loss. Ex-
+traction and filtering do not receive gradients. The
+default OPSD loss averages over active response to-
+kens in each role-homogeneous worker microbatch
+before gradient accumulation. Prompt and inac-
+tive tokens are excluded. GRPO instead averages
+each response’s masked token mean over nonempty
+responses of that role and uses the clipped ordinary-
+policy likelihood ratio. OPSD uses neither ratios
+nor clipping. These distinct reductions are retained
+in the joint objective.
+Two outcome advantages.
+Association com-
+putes A(τj) from one episode reward per trajectory
+within query q. Its statistics use trajectories identi-
+fied by the query’s relation maps, with population
+standard deviation and ϵ = 10−6. Zero-variance
+groups, including singletons, receive zero. These
+values weight fact–trajectory relations rather than
+the actor loss.
+GRPO computes the DrMAS agent-wise advan-
+tage from response rewards sj,i = P
+t rj,i,t, group-
+ing responses by query and agent ID. Repeated
+turns count separately. For at least two responses,
+normalization uses the sample standard deviation
+with denominator n −1. A singleton uses mean
+zero and standard deviation one. Equal-reward
+groups of at least two responses receive zero. As-
+sociation uses episode rewards, while GRPO uses
+the trainer’s response reward tensor, including any
+configured reward processing. LOO reads the same
+cached advantages grpo as the actor loss rather
+than recomputing an Association advantage.
+Candidate selection and ranking.
+A source fact
+can reach earlier active non-judger responses in
+the same trajectory within W positions. Validated
+claims from entirely unsuccessful groups are ex-
+cluded, and duplicate normalized lesson text is col-
+lapsed. Candidate ranking uses descending Associ-
+ation, relation coverage, and type priority (correc-
+tion, warning, validated claim, strategy), followed
+by shorter future distance and ascending fact ID.
+Duplicate ties retain the larger ID. Facts passing
+LOO are ranked by descending net alignment, pre-
+cision, and RMS effect, then shorter distance and
+ascending ID before top-K truncation. All LOO to-
+ken averages use active response masks. The final
+selected set receives a fresh teacher-forced scoring
+pass for OPSD.
+Teacher-context construction.
+The serializer ap-
+pends [Privileged Future Lessons] and numbered
+facts to the last user message, then applies the chat
+template with a generation marker. To meet the
+context budget, it first removes lessons from the
+end of their supplied order. If necessary, it removes
+older unprotected history messages while retain-
+ing the first message, first user message, and lat-
+est message, then removes further lessons. Full-
+candidate and leave-one-out prompts are serialized
+separately. Their difference isolates a single fact
+when the retained history and all other facts match.
+Under truncation, it reflects the resulting serialized
+contexts. For a single candidate, an unavailable
+removal score is replaced by the cached ordinary
+score. A missing full score or a missing removal
+score for multiple candidates causes rejection. An
+unavailable selected teacher score leaves the OPSD
+coefficient zero.
+B
+Supplementary Results and Evaluation
+Protocols
+B.1
+Benchmark and Baseline Protocols
+Agents initialize from Qwen3-4B and train on
+DAPO-MATH-17k. All settings use non-thinking
+mode. FW2 and FW4 denote future windows of
+11
+
+
+two and four responses. Trained checkpoints are
+selected by validation and then evaluated on the
+test sets.
+Dataset coverage and aggregation.
+Table 1
+reports all nine methods on AMC23, AIME24,
+AIME25, MATH-500, Olympiad, and Minerva.
+Main-result means weight the six datasets equally,
+whereas ablation means use the three named com-
+petition datasets. MATH-500 is the held-out subset
+used by Lightman et al. (2023), not the complete
+MATH test set (Hendrycks et al., 2021). Olympiad
+denotes OlympiadBench’s English text-only math-
+ematics subset (He et al., 2024). Minerva follows
+the mathematical evaluation setting of Lewkowycz
+et al. (2022). The reported Base evaluation covers
+83, 30, 30, 500, 675, and 272 questions, respec-
+tively. Accuracy is reported in percent, and dif-
+ferences are percentage points. A pass@4 sample
+is a complete trajectory producing a final answer,
+not an individual agent response within a shared
+interaction.
+Fixed-weight comparisons.
+Base Model an-
+swers directly. Solver–Verifier MAS retains the
+initial weights in the model-terminated interaction
+loop shared by DrMAS and OPSD4MAS. AFlow
+and GPTSwarm use Qwen3-4B executors and op-
+timize collaboration structures or prompts with-
+out LLM parameter updates. AFlow’s search op-
+timizer uses the service identifier Qwen3-235B-
+A22B-Instruct-2507-Pro, with the underlying pub-
+lished model documented by the Qwen team (Qwen
+Team, 2025). The service suffix is retained for re-
+producibility. All baseline scores are evaluations
+in this study rather than numbers copied from the
+original method papers.
+B.2
+Dataset-Level Ablation Results
+Table 3 gives the dataset-level results underlying
+Table 2. Each metric averages AMC23, AIME24,
+and AIME25 equally, using full supplied preci-
+sion before rounding. No OPSD and Full reuse
+the DrMAS-GRPO and OPSD4MAS (FW4) re-
+sults from Table 1, respectively. The intermediate
+settings compare raw future communication, ex-
+traction alone, and extraction with Association.
+B.3
+Four-Checkpoint Injection Diagnostic
+Evaluation setting.
+Figures 3 and 4 use FW4
+checkpoints 100, 110, 120, and 130 with their saved
+trajectories and facts. The evaluator freezes the
+MAS history, inserts facts at targeted historical
+positions and the final Solver input, and regenerates
+only the final active Solver on training questions.
+Model weights remain fixed during this diagnostic.
+Filtering profiles.
+Strict requires RMS effect
+E ≥0.10, directional precision P ≥0.65, and net
+alignment N > 0.001. Relaxed uses E ≥0.005,
+P ≥0.50, and N > −0.001, with configuration
+name loose. All uses the post-association can-
+didate pool without a LOO gate, including candi-
+dates with missing LOO scores. It does not restore
+Association-rejected facts. None is the no-injection
+reference.
+Matched controls and statistical unit.
+For each
+profile, Shuffled uses facts from other questions at
+corresponding injection slots, matching visible fact
+counts with approximate type and length matching.
+It does not sample random facts from the current
+question. Queries are the independent units for
+statistical inference, with trajectories and repeated
+answers nested within them. The four checkpoints
+are from one training run. Comparisons are de-
+scriptive, without significance tests.
+Figure scales.
+Figure 3 uses checkpoint-specific
+nonzero ranges of 70–82%, 56–68%, 84–90%, and
+82–88%. Numerical values, rather than bar heights
+across panels, should be compared. Figure 4 uses
+60–90%. Its category spacing does not represent
+equal fact-count increments.
+C
+Extractor and Relationer Prompts
+These literal templates are exported from the imple-
+mentation. Braced uppercase slots denote runtime
+substitutions, not example data. The accompanying
+source bundle records the builder path and SHA256
+hash.
+Extractor
+input.
+RECORDS JSON
+is
+an
+array
+of
+records
+containing
+record id,
+problem, evaluated response, and comment.
+MAX FACTS and EXTRACTION VERSION
+come from configuration.
+You are a mathematical Fact Card
+extractor. Analyze every record
+independently and output only the most
+decision-relevant mathematical lessons.
+The comment is fallible evidence, not an
+authority: verify the evaluated response
+against the problem yourself, even when
+the comment approves it or fails to
+mention an error. When comment is
+12
+
+
+Condition
+AMC23
+AIME24
+AIME25
+p1
+p4
+p1
+p4
+p1
+p4
+No OPSD
+68.07
+83.13
+48.33
+63.33
+32.50
+53.33
+Raw future communication
+57.22
+74.70
+25.00
+46.67
+17.50
+30.00
+Unfiltered Facts
+63.55
+81.92
+40.83
+66.67
+23.33
+43.33
+Coarse-filtered Facts
+65.63
+85.54
+34.17
+63.33
+29.17
+46.67
+Full
+82.23
+91.57
+62.50
+83.33
+50.00
+73.33
+Table 3: Per-dataset ablation results (%). Displayed values are rounded, whereas Table 2 averages the original
+supplied precision, not these rounded cells.
+Panel / ID
+Step
+Fact ID
+Fact / traj. line
+Source / target
+Decision
+(a) / B3
+130
+3a722f49767d87d137954ec5
+500 / 230
+2 / 1
+Association rejected
+(b) / C1
+130
+4c0f1ebe82fad73ec9e52a59
+652 / 248
+3 / 2
+LOO rejected
+(c) / A1
+130
+3fa5b26b4d135ef12d49acb0
+558 / 15
+5 / 4
+LOO aligned
+Table 4: Sources of the cases in Figure 5. Line numbers index the fact-card and trajectory exports from one.
+Source/target gives the response positions within each trajectory.
+empty, analyze evaluated response
+directly. Identify the decisive
+mathematical pivot, in both directions:
+the earliest invalid step that can make
+the final answer wrong, and the key
+successful step or result that materially
+makes the correct answer possible. A
+decisive success factor may be the right
+modeling reduction, theorem, invariant,
+formula, substitution, construction,
+bound, or feasibility constraint; prefer
+the smallest concrete step without which
+the conclusion would not follow, rather
+than routine algebra or a summary of the
+whole solution. Check formulas,
+theorem hypotheses, algebraic
+substitutions, signs, coefficients,
+arithmetic, domains, quantifiers,
+integrality or positivity constraints, and
+whether the conclusion is necessary and
+sufficient. Preserve exact equations and
+explicitly contrast an incorrect formula
+or substitution with its correct
+replacement. Do not merely restate the
+final answer. Order facts by priority: (1)
+decisive correction of the earliest
+root-cause error and decisive validated
+success factor or key step; (2) supporting
+verified formula, theorem, or derivation;
+(3) specific warning or validation check;
+(4) general strategy only when no more
+concrete mathematical lesson is
+available. Use fact type=correction for a
+specific mathematical error and its fix;
+validated claim only for a claim
+independently verified as correct,
+especially a decisive success-producing
+step; warning for a concrete failure
+mode; strategy for a specific reusable
+method. Each lesson must be atomic,
+actionable, self-contained, concise, and
+usable without the original response.
+Reject bare correctness verdicts, vague
+advice such as ’be rigorous’, duplicated
+lessons, and unsupported claims. If no
+reliable mathematical lesson exists,
+return an empty facts list. Return at
+most {MAX FACTS} facts per record
+in priority order. Return strict JSON
+only with schema {”records”:[{
+”record id”:”...”,”facts”:[{”lesson text”:
+”...”,”fact type”:”correction—warning—
+validated claim—strategy”}]}]}.
+Version: {EXTRACTION VERSION}
+Records:
+{RECORDS JSON}
+Relationer
+input.
+FACTS JSON
+contains
+fact id
+and
+lesson text.
+TRAJECTO-
+RIES JSON contains trajectory identifiers and
+ordered
+responses.
+RELATION VERSION
+comes from configuration.
+For each lesson, classify each
+trajectory’s observable behavior.
+followed means clear consistent
+behavior without a clear opposite;
+violated means clear opposite behavior
+not clearly corrected; unrelated means
+13
+
+
+absent, insufficient, or mixed behavior.
+Do not make causal claims. Return strict
+JSON only with schema {”facts”:[{
+”fact id”:”...”,”relations”:{
+”trajectory uid”:”followed—violated—
+unrelated”}}]}. Version: {
+RELATION VERSION}
+Facts:
+{FACTS JSON}
+Trajectories:
+{TRAJECTORIES JSON}
+D
+Fact-Selection Case Sources
+The three cases in Figure 5 come from the FW4
+checkpoint-130 export.
+Table 4 identifies the
+source records and decisions. Question text comes
+from saved student prompts. The accompanying
+records preserve full fact text, response identifiers,
+target scores, and input hashes.
+Content checks and recorded scores.
+In (a), the
+fact describes unfinished optimization without giv-
+ing a missing constraint or calculation. Its Associa-
+tion is approximately −1, and the target is rejected
+before LOO scoring. In (b), the proposed recur-
+rence yields a1 = −7/13 rather than the required
+a1 = 1. Its recorded scores are (A, E, N, P) ≈
+(1, 0.294626, −0.140895, 0.320246). In (c), 11 ×
+193 = 2123 gives sides 21 and 203 with perime-
+ter 448, and direct substitution verifies 21 ×
+203 −5 × 448 = 2023.
+The recorded scores
+for its fourth-response target are (A, E, N, P) ≈
+(1, 0.521616, 0.245840, 0.794624). These mathe-
+matical checks accompany the logged filtering de-
+cisions, not additional regenerated answers.
+14
