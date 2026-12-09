@@ -1,0 +1,787 @@
+Title: TARS: Transferable Assembly of Reusable Subtasks via Reinforcement Learning
+
+URL Source: https://arxiv.org/pdf/2612.01269v1
+
+Published Time: Wed, 02 Dec 2026 03:10:15 GMT
+
+Number of Pages: 23
+
+Markdown Content:
+# TARS: Transferable Assembly of Reusable Subtasks via Reinforcement Learning 
+
+## Namgi Kim 1,* Sungsu Hur 1,* Jinyoung Choi 1 Dongwan Kim 2,3 Bohyung Han 1,2
+
+> 1
+
+IPAI, Seoul National University 2ECE, Seoul National University 3Holiday Robotics 
+
+{rlaskarl77, sshuh1215, jychoi999, dongwan123, bhhan }@snu.ac.kr query decomposition   
+
+> object detection
+> relation reasoning
+> pixel segmentation
+> pixel segmentation verification summary captioning
+> query decomposition
+> relation reasoning
+> object detection
+> attribute recognition
+> Q. What part of a tree in the picture offers a suitable spot for birds to rest or observe their surroundings?
+
+VLM  
+
+> Reasoning Chain
+> GRPO
+> Verifiable Reward
+> A. GT mask
+> ⋅⋅⋅
+
+Figure 1. Overview of TARS (Transferable Assembly of Reusable Subtasks). Given an image and a textual query, the model produces a reasoning chain composed of subtasks drawn from a predefined library. TARS trains the model to assemble these subtasks for target tasks with a new compositional structure. The reward couples final-answer accuracy with the structural format of the subtask outputs, guiding the model to learn a transferable assembly policy. 
+
+## Abstract 
+
+We introduce TARS (Transferable Assembly of Reusable Subtasks), a reinforcement learning-based approach that enables Vision-Language Models (VLMs) to solve complex problems by dynamically assembling sequences of reusable, format-verifiable subtasks. To address the scarcity of super-visory signals for intermediate steps, which is the core chal-lenge in compositional reasoning, TARS employs a com-posite reward function that couples final-answer accuracy with the structural adherence of intermediate subtask out-puts. This design encourages the model to decompose com-plex problems into parsed, format-compliant segments, ef-fectively turning reasoning into an automatically checkable process without requiring costly human-annotated traces or external semantic verifiers. We evaluate cross-task trans-fer performance across segmentation, counting, and spa-tial VQA benchmarks. Our results across multiple train-ing seeds and two VLM backbones demonstrate that TARS achieves superior transfer proficiency compared to super-vised fine-tuning and free-form reasoning RL. These find-ings suggest that learning to assemble typed, verifiable sub-tasks is an effective strategy for improving cross-task trans-fer in VLMs. 
+
+> *
+
+Equal contribution. 
+
+## 1. Introduction 
+
+Research into universal, general-purpose Vision-Language Models (VLMs) has witnessed remarkable progress, largely driven by scaling up models and training data [1, 43]. While task-specific fine-tuning remains a prevalent paradigm, it incurs additional computational costs and data-labeling de-mands for each new application. More critically, this paradigm often yields narrowly specialized models that lack versatility: improving one task can distort pretrained capa-bilities [59], and the learned behavior may fail to transfer when a target task requires the same visual operations in a different composition [57]. Many vision-language tasks, though treated as distinct problems, can be decomposed into a sequence of com-mon subtasks. For instance, referring segmentation (e.g., 
+
+“find the person wearing a red shirt” ) and object count-ing (e.g., “count vehicles in the parking lot” ) both rely on fundamental visual capabilities such as object detection and attribute recognition. Prior works [2, 11] have demon-strated that explicit composition of primitive operations can improve transfer when tasks share underlying operations. From these insights, we posit that a VLM can learn an as-sembly policy over reusable subtasks from one source task, and then apply that policy to target tasks that demand new compositions of the same operations. The core challenge in enabling Vision-Language Mod-1arXiv:2612.01269v1 [cs.LG] 1 Dec 2026 els (VLMs) to perform compositional reasoning lies in the difficulty of acquiring effective supervisory signals for in-termediate steps. Two dominant paradigms, supervised fine-tuning (SFT) and reinforcement learning (RL), both fail to balance between supervision costs and learning sig-nal density. Expert reasoning demonstrations provide SFT with explicit intermediate guidance, yet this comes at the cost of preparing supervision and biases learning toward the demonstration experts, which can potentially hinder the discovery of novel strategies [58]. Conversely, while RL sidesteps the need for full process supervision by learning from final outcomes [21, 31], it suffers from the credit as-signment problem—where sparse success signals provide insufficient evidence regarding which specific intermediate actions contributed to the final result [19, 45]. Although relying on external verifiers can mitigate these issues, it in-troduces substantial computational overhead. This creates a clear need for a learning framework that guides structured reasoning without requiring exhaustive process supervision or suffering from the inefficiencies of sparse, outcome-based rewards. To overcome these challenges, we introduce TARS (Transferable Assembly of Reusable Subtasks), a frame-work that enables VLMs to solve complex problems by de-composing them into a sequence of typed, format-verifiable subtask outputs. Rather than relying on direct process su-pervision, we predefine a library of reusable subtasks and their corresponding output formats. This library exposes common visual operations as discrete intermediate steps, rendering reasoning traces inherently parseable. By cast-ing complex reasoning into a structured assembly of these typed subtasks, TARS allows the model to learn the com-positional logic required for problem-solving while treating visual operations as fundamental, reusable building blocks. Building on the insight that structural guidance enhances reasoning reliability [9, 48], TARS employs a composite re-ward function to provide automatic feedback without exter-nal semantic verifiers. This function couples final-answer accuracy with the structural adherence of subtask outputs, providing a fine-grained learning signal for the model to effectively select and recombine visual operations. We train the model using Group Relative Policy Optimization (GRPO) [35] to generate these structured reasoning chains. This approach avoids the need for costly human-annotated trajectories and external semantic verifiers, enabling the model to learn efficient problem-solving strategies through output-level reinforcement learning. We demonstrate the effectiveness of our method through extensive task-transfer experiments. Models trained ex-clusively on referring segmentation (RefCOCOg [54]) achieve robust zero-shot transfer to object counting bench-marks (CountBench [30]), while those trained on count-ing (PixMo-Point [5]) successfully generalize their ac-quired knowledge to complex segmentation tasks (Reason-Seg [16]), outperforming free-form reasoning RL in both directions. To specifically probe compositional counting transfer, we introduce ReasonCount, a diagnostic bench-mark comprising arithmetic and referring counting ques-tions. Furthermore, we evaluate the learned assembly pol-icy on spatial VQA benchmarks (EgoOrientBench [14], V*Bench [50])—tasks requiring grounding, relational rea-soning, and visual search operations that significantly di-verge from the source task supervision. Our contributions are twofold: (1) We introduce TARS, a structured RL-based approach for compositional VLM transfer, which utilizes a library of typed, rewardable sub-tasks to enable flexible problem decomposition; and (2) We design a novel composite reward function that facilitates the learning of subtask assembly by coupling final-answer ac-curacy with the structural adherence of intermediate out-puts. By learning typed subtask assemblies, TARS outper-forms matched free-form reasoning RL in cross-task trans-fer across the two backbones, while maintaining competi-tive source task performance. 
+
+## 2. Related Work 
+
+2.1. Cross-task Transfer in VLMs 
+
+While the dominant pre-training and fine-tuning paradigm for vision-language models yields strong in-domain perfor-mance [20, 44], it often fails to transfer learned capabilities across task boundaries [15, 49]. Previous approaches ei-ther require access to multiple tasks [4, 18, 26] or adapt via prompts and adapters [7, 41, 52, 56, 62], but both still strug-gle with zero-shot transfer to structurally different tasks. These limitations stem from structural disparities be-tween tasks [6, 57]. However, recent findings [11, 42] sug-gest that diverse vision tasks can be resolved through the assembly of common underlying sub-procedures. This mo-tivates redefining cross-task transfer as the recomposition of shared sub-unit capabilities rather than the adaptation of task-specific models. 
+
+2.2. Compositional Reasoning 
+
+In the vision-language domain, neural module networks [2, 10] pioneered the idea of composing specialized mod-ules for different subtasks. Recently, Chain-of-Thought (CoT) methods [28, 47] have shown that explicit step-by-step reasoning improves performance on complex tasks, and this has been further extended to multimodal inputs such as Visual CoT [27, 34, 63]. Applications to vision-centric tasks [22, 40] showed remarkable performance by successfully decomposing complex vision tasks into small subtasks. Another line of work trains VLMs via RL to invoke ex-ternal visual tools or pixel-space operations during reason-2Table 1. Reusable subtask library. Each subtask targets a distinct component and enforces a JSON output structure for format-based verification, allowing for flexible assembly in problem-solving. The full JSON schemas are provided in the supplementary material.               
+
+> Group Subtasks Role Scene-level understanding captioning, object counting Capture global scene context, image-level de-scriptions, and aggregate count information. Object-level understanding attribute recognition, relation reasoning Identify object-level attributes and relations that connect a query to visual entities. Object grounding object detection, pixel segmentation Localize candidate objects for segmentation, counting, and spatial reasoning. Reasoning control query decomposition, verification, summary Plan, check, and summarize a reasoning chain.
+
+ing [38, 39, 64]. However, these approaches still require massive amounts of supervision to learn the compositional reasoning process. Note that the proposed approach learns to assemble subtasks through reinforcement learning, re-quiring neither explicit decomposition labels nor external execution of intermediate subtasks. 
+
+2.3. Reinforcement Learning for VLMs 
+
+Reinforcement learning offers a promising alternative to su-pervised fine-tuning by allowing models to learn from re-ward signals rather than explicit labels. Recent advances in RL for large models, including RLHF [29] and DPO [32], have made RL training more stable and efficient. Notably, GRPO and its variants [23, 55] show remarkable improve-ments using verifiable rewards, which do not require di-rect supervision for the intermediate reasoning steps. This paradigm has been adapted to vision-language tasks, where rule-based rewards are defined on detection or classifica-tion outputs [24, 36]. However, one of the key limitations of these RL methods is the sparsity of reward signals [35]. This credit assignment problem is commonly mitigated ei-ther by training a process reward model to score interme-diate steps [19, 45, 46, 61], or by optimizing reasoning trajectories at the step level with constructed preferences or estimated step rewards [17, 60]. Both provide denser feedback, but incur additional costs for training and evalu-ating a scoring model or preparing step-level supervision. TARS couples deterministic format feedback on typed sub-task outputs with final-answer accuracy, training the model to assemble reusable visual operations for cross-task trans-fer without step-level annotations or a learned semantic ver-ifier. 
+
+## 3. Methodology 
+
+We propose TARS, a novel framework that trains the model to solve problems by assembling typed, reusable subtasks, thereby enabling effective cross-task transfer with shared underlying visual operations. To demonstrate this capabil-ity, we focus on two different vision tasks: referring seg-mentation and object counting. For this, we identify com-mon subtasks underlying vision-language problems and fine-tune a model using GRPO. As illustrated in Figure 1, given an image I and a tex-tual query Q, the model generates the output o. The output consists of a reasoning chain C = {s1, s 2, ..., s N } with N
+
+subtask outputs, followed by a final prediction ˆy. The entire process is trained end-to-end by maximizing the total re-ward for its generated outputs. First, we detail our subtask decomposition approach in Section 3.1. Then we briefly introduce the GRPO training framework in Section 3.2. Fi-nally, we present the reward function that enables the model to learn this decomposition in Section 3.3. 
+
+3.1. Subtask Library Design 
+
+Our core idea is to guide the model to learn an assembly policy without explicit supervision for the decomposition itself. We achieve this by training the model to generate a reasoning chain C as a sequence of structured, format-verifiable subtask outputs, which are then used to produce a final prediction ˆy. Given an image I and query Q, the model generates the reasoning chain by sequentially pro-ducing outputs for a series of subtasks si. The generation process is factorized as 
+
+p(ˆ y, C |Q, I ) = p(ˆ y|Q, I, C )
+
+> N
+
+Y
+
+> i=1
+
+p(si|Q, I, s 1: i−1), (1) where each si is a textual output corresponding to a subtask from a predefined library of subtasks. Table 1 summarizes the library. We group the library by the abstraction level of the visual operation: scene-level understanding captures global descriptions and aggregate counts, object-level understanding captures attributes and relations among entities, object grounding covers low-level localization and segmentation, and reasoning control han-dles planning, verification, and summary steps. This hier-archy separates what visual evidence is extracted from how the reasoning chain is organized. Our library encompasses fundamental subtasks underlying common vision-language 3tasks, each with a strict JSON schema enabling automatic validation without manual annotation of reasoning chains. Recognizing that VLMs are pretrained to generate struc-tured output, we align our subtask formulation with these structures to effectively exploit their inherent capabilities. Learning to assemble these typed subtasks under the composite reward enables cross-task transfer, allowing knowledge acquired on one task to be applied to target tasks that require different compositions of the same visual oper-ations. 
+
+3.2. GRPO Training Framework 
+
+We employ Group Relative Policy Optimization (GRPO) to fine-tune our policy model πθ . For each input (I, Q ), GRPO samples a group of G outputs {o1, ..., o G} from the policy. The reward function, which we will detail later, provides a scalar reward ri for each output oi. The core of GRPO lies in its advantage estimation. Instead of a learned value func-tion, it uses the statistics of the sampled group to calculate the advantage Ai:
+
+Ai = ri − mean ({rj }Gj=1 )
+
+std ({rj }Gj=1 ) . (2) The policy is then updated by maximizing a clipped surro-gate objective, similar to PPO, using this advantage. The full objective function, which includes a KL divergence penalty against a reference policy ( πref ) to prevent over-optimization, follows the standard formulation presented by Shao et al. [35]. As we do not perform task-specific super-vised fine-tuning, we set πref to be the initial policy πθinit 
+
+from the weights of the pretrained model. 
+
+3.3. Composite Reward Function 
+
+The model learns to produce meaningful decompositions through a composite reward that combines answer accuracy with output-level structured feedback over format-verifiable subtasks. For a generated output o = ( C, ˆy) and the ground-truth answer y, the reward is defined as 
+
+r = rreasoning (o) + rsubtask (C) · ranswer (y, ˆy). (3) 
+
+Reasoning format reward. The reasoning format reward 
+
+rreasoning ensures proper output structure through binary ver-ification. It checks whether the final answer follows the re-quired task-specific format within designated answer tags, and whether the reasoning process contains properly struc-tured subtask executions within thinking tags. This pro-vides immediate structural feedback without requiring ex-ternal evaluation. 
+
+Subtask format reward. The subtask format reward, de-noted by rsubtask , evaluates structural correctness and diver-sity of the generated subtasks: 
+
+rsubtask =
+
+ Nvalid 
+
+N
+
+
+
+×  1 − αNvalid | {z }
+
+> Exploration Bonus
+
+×  βNrepeated | {z }
+
+> Repetition Penalty
+
+, (4) where N is the total number of generated subtasks, Nvalid is the number that are correctly formatted, and Nrepeated is the number of subsequently repeated subtasks. The term Nvalid 
+
+> N
+
+ensures that only properly formatted subtasks contribute to the reward. The exploration bonus term (1 − αNvalid ) cre-ates an exponential reward structure that increasingly ben-efits models using more valid subtasks. This exponential structure provides diminishing returns as more subtasks are used, preventing the model from generating arbitrarily long reasoning chains while still facilitating meaningful task de-composition. Specifically, the reward increases rapidly for the first few valid subtasks but saturates as Nvalid grows larger, balancing between thorough task decomposition and concise reasoning. The repetition penalty βNrepeated discounts the excessive reuse of identical subtasks. Together, these components promote reasoning chains that are both struc-turally correct and strategically diverse, enabling the model to develop flexible problem-solving approaches rather than rigid, repetitive patterns. 
+
+Answer accuracy reward. The answer reward ranswer 
+
+scores the final prediction against the ground truth and is task-specific. For referring segmentation, the model predicts a bounding box and a point for the target, and 
+
+ranswer averages three signals: bounding-box IoU, corner-localization accuracy, and point-localization accuracy. For counting, the model predicts the object count and the per-instance points, and ranswer averages exact-count correctness with point-localization accuracy. The full details of rewards are provided in the supplementary material. Multiplying the subtask reward by task performance ensures that diverse, well-structured reasoning is rewarded only when it leads to the correct answer. This composite reward design is crucial as it creates a balanced learning signal. It simultaneously pushes the model to generate a correct final answer while also guid-ing it to produce a well-structured and format-verifiable rea-soning process. This coupling discourages purely format-driven or answer-only shortcuts, encouraging the model to learn reusable subtask assemblies that support successful task solving. 
+
+## 4. Experiments 
+
+We evaluate whether learning to assemble subtasks enables a VLM trained on one task to transfer to other tasks with shared underlying subtasks. 44.1. Experimental Setup 
+
+4.1.1. Training tasks 
+
+We select two training tasks that require fundamentally dif-ferent reasoning approaches yet share core reusable sub-tasks. RefCOCOg [54] requires models to decompose complex referring expressions and generate precise spa-tial masks through bounding box and point predictions. This task encourages learning subtasks like object detec-tion, attribute recognition, and spatial relationship reason-ing. PixMo-Point [5] presents a dual challenge where mod-els must both enumerate objects and predict their precise 2D coordinates for each instance. We additionally require the model to output the exact target-object count, making the task depend on both localization and quantitative reason-ing. Together, these tasks require multiple shared subtasks to solve. For each source task, we use 1,000 training sam-ples so that all trainable methods are compared under the same controlled adaptation budget. 
+
+4.1.2. Evaluation benchmarks 
+
+We evaluate on target benchmarks that reuse subtasks from the source tasks but require different task formulations and answer formats: segmentation and counting are tested in both transfer directions, and we add held-out spatial VQA benchmarks that neither source task was trained on. Segmentation tasks test fine-grained spatial reasoning and language understanding. We evaluate on Reason-Seg [16], which demands complex logical reasoning for mask generation. This benchmark evaluates whether counting-trained models can transfer learned subtasks like object detection and attribute recognition to precise local-ization tasks. Counting tasks assess quantitative reasoning and global scene understanding. CountBench [30] measures basic counting. To probe compositional counting, we construct ReasonCount, a diagnostic benchmark built from PixMo-Point [5] images to evaluate more complex subtask assem-bly. ReasonCount contains 2000 questions, comprised of two challenging tasks of (1) referring expression counting that integrates attribute recognition with spatial reasoning, and (2) multi-object arithmetic requiring object categoriza-tion and numerical computation. We report exact-count ac-curacy, and the ReasonCount images are disjoint from the 1K PixMo-Point examples used for training. Further con-struction details with human validation results are in the supplementary material. To test whether learned subtask assembly extends be-yond segmentation and counting, we additionally evaluate on spatial reasoning and visual search benchmarks. Specif-ically, we employ EgoOrientBench [14] for egocentric ori-entation understanding and V*Bench [50] for guided vi-sual search in high-resolution images. These benchmarks share the fundamental subtasks acquired during training but demand novel assembly patterns to test cross-task trans-fer. We evaluate on 500 randomly sampled examples from EgoOrientBench’s most challenging “choose” task and the full V*Bench validation set. This evaluation design tests our central hypothesis: amodel trained to assemble typed subtasks should trans-fer better when target tasks require new compositions of reusable subtasks, rather than the source task answer for-mat alone. 
+
+4.1.3. Baselines 
+
+We compare our method against the following baselines to assess the effectiveness of our learning approach. Pre-trained VLM serves as our zero-shot baseline, represent-ing the base model’s inherent capabilities across multiple vision-language tasks without any task-specific fine-tuning. SFT (supervised fine-tuning) is the standard approach, where models are trained to directly predict final answers without intermediate reasoning steps, serving as a conven-tional fine-tuning baseline. VCoT (visual chain-of-thought with RL) provides the most direct comparison to our approach, as it uses the same GRPO training framework but with unstructured natural language reasoning instead of structured subtasks. Like TARS, VCoT (RL) generates reasoning within <think> 
+
+tags before producing answers in <answer> tags, but its reward function consists only of format verification and fi-nal answer accuracy reward, lacking our subtask format re-ward component. This baseline tests the benefit of learning typed subtask assemblies under the same GRPO framework. Controlled analyses further examine the roles of the library and reward components. 
+
+4.1.4. Implementation details 
+
+We use Qwen2.5-VL-3B [3] and Qwen3-VL-4B [51] as the base models, with a frozen SAM2-Large [33] as the seg-mentation mask decoder for segmentation tasks in all meth-ods. Training is performed with GRPO using a batch size of 16 and the number of samples G = 8 per input. The learning rate is set to 10 −6 with weight decay of 0.01. We use α = 0 .5 for exploration bonus and β = 0 .9 for the repetition penalty term. More details of the training config-uration and an ablation study of α and β are provided in the supplementary material. 
+
+4.2. Main Results 
+
+Table 2 shows that typed subtask assembly consistently im-proves source-to-target transfer without sacrificing perfor-mance on the source task type. SFT shows limited improve-ment in either source or target task types, while VCoT (RL) can improve the trained task yet yields inconsistent gains on target tasks: trained on counting, it drops ReasonSeg by 16.8/11.8 GIoU on Qwen2.5-VL-3B, and trained on seg-mentation, it loses 5.0 and 6.2 points on CountBench with 5Table 2. Source task and cross-task performance. Each panel fixes the source task used for training; columns are grouped into the source task, cross-task, and spatial VQA. Scores for trained models are means over three seeds, with standard deviations provided in the supplementary material. Small numbers indicate changes from the corresponding zero-shot backbone. Metrics are GIoU for ReasonSeg and accuracy otherwise. Best trained result per backbone is in bold .
+
+(a) Trained on segmentation (RefCOCOg) 
+
+Model Source task Cross-task Spatial VQA ReasonSeg-val ReasonSeg-test CountBench ReasonCount EgoOrientBench V* Qwen2.5-VL-3B 54.5 47.6 72.5 14.0 28.2 70.7 + SFT 53.8 -0.7 47.8 +0.2 72.6 +0.1 14.0 +0.0 27.9 -0.3 70.9 +0.2 
+
++ VCoT (RL) 56.3 +1.8 55.5 +7.9 67.5 -5.0 14.8 +0.8 36.2 +8.0 70.0 -0.7 
+
++ TARS (Ours) 58.1 +3.6 55.9 +8.3 72.6 +0.1 14.9 +0.9 34.9 +6.7 74.2 +3.5 
+
+Qwen3-VL-4B 64.9 64.8 90.4 17.0 38.4 83.8 + SFT 66.6 +1.7 64.5 -0.3 90.5 +0.1 16.9 -0.1 38.2 -0.2 83.6 -0.2 
+
++ VCoT (RL) 63.9 -1.0 62.9 -1.9 84.2 -6.2 19.7 +2.7 51.1 +12.7 84.1 +0.3 
+
++ TARS (Ours) 68.7 +3.8 66.0 +1.2 93.5 +3.1 23.6 +6.6 46.9 +8.5 84.6 +0.8 
+
+(b) Trained on counting (PixMo-Point) 
+
+Model Source task Cross-task Spatial VQA CountBench ReasonCount ReasonSeg-val ReasonSeg-test EgoOrientBench V* Qwen2.5-VL-3B 72.5 14.0 54.5 47.6 28.2 70.7 + SFT 72.5 +0.0 14.1 +0.1 54.4 -0.1 47.6 +0.0 27.8 -0.4 72.3 +1.6 
+
++ VCoT (RL) 76.5 +4.0 18.0 +4.0 37.7 -16.8 35.8 -11.8 35.5 +7.3 71.0 +0.3 
+
++ TARS (Ours) 76.6 +4.1 20.1 +6.1 57.7 +3.2 54.8 +7.2 35.7 +7.5 73.5 +2.8 
+
+Qwen3-VL-4B 90.4 17.0 64.9 64.8 38.4 83.8 + SFT 89.8 -0.6 17.0 +0.0 63.6 -1.3 63.3 -1.5 38.1 -0.3 84.5 +0.7 
+
++ VCoT (RL) 88.5 -1.9 24.6 +7.6 67.2 +2.3 65.3 +0.5 52.1 +13.7 83.6 -0.2 
+
++ TARS (Ours) 94.4 +4.0 29.2 +12.2 67.8 +2.9 68.4 +3.6 52.1 +13.7 84.8 +1.0 
+
+Table 3. Controlled mechanism comparisons on RefCOCOg 1K training and ReasonSeg/CountBench evaluation. Reward columns indicate whether RL optimizes subtask-format or final-answer feedback. All RL rows additionally use the reasoning format re-ward, and the Sub./Ans. columns toggle only the subtask format and answer accuracy reward terms; H is the full TARS objective. 
+
+ID Subtask Library Train Reward ReasonSeg CountBench Sub. Ans. Val Test A – none – – 54.5 47.6 72.5 B ✓ none – – 21.1 16.4 19.1 C – SFT – – 55.3 47.9 72.3 D ✓ SFT – – 40.6 42.0 59.9 E – RL – ✓ 58.6 57.3 67.8 F ✓ RL ✓ – 45.3 44.1 51.9 G ✓ RL – ✓ 59.4 57.9 61.5 H ✓ RL ✓ ✓ 59.4 57.1 73.3 
+
+the two backbones. On Qwen3-VL-4B, it even falls below the zero-shot model on its own segmentation source task. In contrast, TARS improves every cross-task metric over the zero-shot backbone and outperforms VCoT (RL) in both transfer directions on both backbones, while achieving the best score on all source task benchmarks. On the held-out spatial VQA benchmarks, which neither source task covers, TARS improves over the zero-shot back-bone on both EgoOrientBench and V* across the two train-ing tasks and base VLMs, achieving the best V* accuracy in every setting, whereas the other two baselines earn no im-provements. This suggests that the learned subtask assem-bly is not merely a task-specific answer pattern, but can be reused when target tasks require different compositions of subtasks. Taken together, these findings indicate that TARS reduces source task-specific over-optimization by learning typed subtask assemblies that can be reused across target tasks. 
+
+4.3. Controlled Analyses of Subtask Assembly 
+
+We investigate how learning to assemble subtasks con-tributes to the transfer gains in Table 2. We first examine the roles of the typed library and reward design, then analyze how the learned policy adapts its subtask use to target tasks and whether its intermediate steps are semantically mean-ingful. The following analyses use the best-seed Qwen2.5-VL-3B checkpoints. 6Composite rewards are key to compositional transfer. 
+
+Table 3 isolates the contribution of each design choice, cat-egorized by the usage of the typed subtask library, the train-ing paradigm (none, SFT, or RL), and the optimized reward signals. Rows A–B serve as non-training controls: A rep-resents the zero-shot base model, while B augments it with a few-shot typed-decomposition prompt. Rows C–D rep-resent SFT baselines: C is trained solely on final answers, whereas D is trained to mimic structured reasoning traces from an external teacher (GPT-4o), utilizing the typed li-brary without RL. Rows E–H constitute the RL-based con-trols: E represents free-form VCoT (RL) without the typed library; F and G retain the library but optimize only the for-mat or final-answer signal, respectively; and H represents the full TARS objective, which combines both signals mul-tiplicatively. Details for each configuration are provided in the supplementary material. Among these configurations, RL methods with final-answer feedback improve source task segmentation perfor-mance. However, only H (TARS) successfully maintains performance on counting tasks (CountBench: 73.3, com-pared to 61.5 for answer-only G and 67.8 for free-form E). Notably, the typed library without RL (B) or via SFT (D) underperforms the base model on the cross-task met-ric, and optimizing either reward component in isolation (F, G) fails to enable transfer. This demonstrates that perfor-mance gains arise not from the library or formatting signal independently, but from the synergistic coupling of subtask-format feedback with final-answer accuracy, preventing the policy from over-fitting to source task answers. Additional counting-trained control results, which show similar ten-dencies, are in the supplementary material.              
+
+> Table 4. Reward component ablation. Models are trained on Ref-COCOg and evaluated on ReasonSeg.
+> Reward Components ReasonSeg Exploration Bonus Repetition Penalty val test ––47.9 44.5
+> ✓–58.2 54.0
+> ✓✓59.4 57.1
+
+Reward components shape reasoning chains. Table 4 analyzes the impact of the two shaping terms within rsubtask 
+
+using the RefCOCOg training set. We observe that remov-ing the exploration bonus reduces the model’s incentive to utilize a diverse subtask set, subsequently degrading zero-shot transfer performance on ReasonSeg. Furthermore, the inclusion of a repetition penalty yields additional perfor-mance gains, confirming that our full reward formulation does not simply enforce syntactic correctness but effectively regularizes the structure of the generated reasoning chains.       
+
+> (a) Segmentation →Counting.
+> (b) Counting →Segmentation.
+> Figure 2. Subtask-group usage before and after transfer. Bars represent absolute usage shares for source and target tasks, while bracket markers indicate the net change (in percentage points) from source to target task.
+
+TARS learns adaptive subtask assembly. A truly trans-ferable assembly policy should dynamically adapt its sub-task selection to the requirements of the target task, rather than replaying a rigid, source-specific sequence. To verify this, we track how TARS distributes its generated subtasks across the four categories defined in Table 1, comparing usage patterns between the source and target tasks in Fig-ure 2. We observe adaptive shifts aligned with target task demands: for instance, when a model trained for segmenta-tion is evaluated on counting, it reduces its reliance on ob-ject grounding in favor of scene-level understanding. Con-versely, a model for counting shifts toward object grounding when faced with segmentation tasks. This shows that TARS recomposes subtasks in response to the target task’s needs, rather than merely repeating a memorized reasoning chain. Removing any subtask group from the inference library of a fixed checkpoint reduces transfer performance, supporting the library’s functional role, as described in the group-wise knockout results in the supplementary material. 
+
+Typed subtasks yield meaningful semantic grounding. 
+
+Our reward couples subtask-format feedback with final-answer accuracy, allowing the model to learn subtask as-sembly without direct supervision of intermediate reason-ing. To examine the plausibility of this subtask semantics, we use GPT-4o as a semantic judge to evaluate each step, 7Q. What is the total count of 'Speech bubbles' and 'Avatars'?  
+
+> A. 13
+> <think>
+> I need to count the number of 'Speech bubbles' and 'Avatars' in the image.
+> <object_detection>
+> [{"id":1,"class":"speechbubble","bbox_2d":[46,335,194,464]}, {"id":2,"class":"speechbubble","bbox_2d":[172,162,331,312]}, …
+> </object_detection> <object_counting> [{"class":"speechbubble","count":5,"target_ids":[1,2,3,4,5]}]
+> </object_counting>
+> <object_detection>
+> [{"id":6,"class":"avatar","bbox_2d":[218,352,301,632]}, {"id":7,"class":"avatar","bbox_2d":[284,390,398,670]}, …
+> </object_detection> <object_counting> [{"class":"avatar","count":8,"target_ids":[6, 7,8,9,10,11,12,13]}] </object_counting> …</think> <answer>{"count": 13}</answer>
+> <think>
+> I will count the number of speech bubbles and avatars separately, then compare the totals to find the difference.
+> </think> <answer>{"count": 8}</answer>
+> 10. 8. QwenVL2.5 SFT VCoT (RL)
+
+TARS Figure 3. ReasonCount execution example. TARS solves the arithmetic counting query by decomposing the scene into explicit detection and counting subtasks, while SFT and VCoT (RL) produce incorrect counts. 
+
+Figure 4. GPT-4o-based semantic plausibility diagnostic for RefCOCOg-trained models evaluated on CountBench. Bars rep-resent the group-wise fraction of subtask steps judged semanti-cally plausible; the dotted line indicates the baseline performance of free-form VCoT (RL). 
+
+reporting the results in Figure 4. TARS achieves an average plausibility of 68.4%, outperforming the 63.4% observed in free-form VCoT (RL). Furthermore, a human audit reveals an 84.0% agreement rate with judge evaluations ( κ = 0 .59 ), validating this metric as a calibrated diagnostic rather than a primary performance indicator. Additionally, the judge finds 88.7% of correct-answer trajectories plausible while finding only 17.9% for incorrect traces, indicating that final-answer accuracy is correlated with the semantic content of traces, not just the schema. The detailed setup is provided in the supplementary material. These findings suggest that although TARS does not receive explicit rewards for se-mantic accuracy, its typed subtasks are more semantically grounded than free-form reasoning, even without direct su-pervision. Together with the subtask knockout analysis, the results demonstrate that the learned structure serves a func-tional role rather than being merely decorative. 
+
+4.4. Qualitative Results 
+
+Figure 3 shows that TARS makes the counting procedure explicit—detecting each object type, counting instances, then composing the totals—therefore its intermediate steps are traceable at the subtask level. SFT and VCoT (RL) in-stead produce incorrect counts, without exposing the same identifiable step-level evidence. This example illustrates how typed detection and counting outputs support the as-sembly of a correct solution. More qualitative examples are provided in the supplementary material. 
+
+## 5. Conclusion 
+
+We presented TARS, a structured RL framework that trains VLMs to assemble typed subtasks for cross-task transfer. By making intermediate reasoning parseable and automati-cally rewardable, TARS provides supervision beyond final-answer correctness without requiring human-written traces or external semantic verifiers. Across segmentation, count-ing, and spatial VQA transfer settings, learning an assem-bly policy over reusable visual operations transfers more stably than the same-backbone SFT or VCoT (RL). Com-pared with free-form reasoning RL, TARS outperforms it in both source and cross-task benchmarks, and extends these gains to spatial VQA tasks. These findings support sub-task assembly as a practical mechanism for moving VLM adaptation beyond task-specific answer fitting. TARS cur-rently uses a predefined subtask library, which keeps the in-termediate subtasks controllable and format-verifiable. We plan to extend this framework so that the subtask library can be discovered, merged, or adapted automatically while preserving the same format-verifiable training interface. 8References 
+
+[1] Josh Achiam, Steven Adler, Sandhini Agarwal, Lama Ah-mad, Ilge Akkaya, Florencia Leoni Aleman, Diogo Almeida, Janko Altenschmidt, Sam Altman, Shyamal Anadkat, et al. Gpt-4 technical report. arXiv preprint arXiv:2303.08774 ,2023. 1 [2] Jacob Andreas, Marcus Rohrbach, Trevor Darrell, and Dan Klein. Neural module networks. In CVPR , 2016. 1, 2 [3] Shuai Bai, Keqin Chen, Xuejing Liu, Jialin Wang, Wenbin Ge, Sibo Song, Kai Dang, Peng Wang, Shijie Wang, Jun Tang, et al. Qwen2.5-vl technical report. arXiv preprint arXiv:2502.13923 , 2025. 5 [4] Wenliang Dai, Junnan Li, Dongxu Li, Anthony Tiong, Junqi Zhao, Weisheng Wang, Boyang Li, Pascale N Fung, and Steven Hoi. Instructblip: Towards general-purpose vision-language models with instruction tuning. In NeurIPS , 2023. 2[5] Matt Deitke, Christopher Clark, Sangho Lee, Rohun Tri-pathi, Yue Yang, Jae Sung Park, Mohammadreza Salehi, Niklas Muennighoff, Kyle Lo, Luca Soldaini, et al. Molmo and pixmo: Open weights and open data for state-of-the-art vision-language models. In CVPR , 2025. 2, 5, 14 [6] Kshitij Dwivedi and Gemma Roig. Representation similarity analysis for efficient task taxonomy & transfer learning. In 
+
+CVPR , 2019. 2 [7] Peng Gao, Shijie Geng, Renrui Zhang, Teli Ma, Rongyao Fang, Yongfeng Zhang, Hongsheng Li, and Yu Qiao. Clip-adapter: Better vision-language models with feature adapters. IJCV , 2024. 2 [8] Raghav Goyal, Samira Ebrahimi Kahou, Vincent Michal-ski, Joanna Materzynska, Susanne Westphal, Heuna Kim, Valentin Haenel, Ingo Fruend, Peter Yianilos, Moritz Mueller-Freitag, Florian Hoppe, Christian Thurau, Ingo Bax, and Roland Memisevic. The “something something” video database for learning and evaluating visual common sense. In ICCV , 2017. 23 [9] Daya Guo, Dejian Yang, Haowei Zhang, Junxiao Song, Ruoyu Zhang, Runxin Xu, Qihao Zhu, Shirong Ma, Peiyi Wang, Xiao Bi, et al. Deepseek-r1 incentivizes reasoning in llms through reinforcement learning. Nature , 2025. 2 [10] Nitish Gupta, Kevin Lin, Dan Roth, Sameer Singh, and Matt Gardner. Neural module networks for reasoning over text. In 
+
+ICLR , 2020. 2 [11] Tanmay Gupta and Aniruddha Kembhavi. Visual program-ming: Compositional visual reasoning without training. In 
+
+CVPR , 2023. 1, 2 [12] Jiaqi Huang, Zunnan Xu, Jun Zhou, Ting Liu, Yicheng Xiao, Mingwen Ou, Bowen Ji, Xiu Li, and Kehong Yuan. Sam-r1: Leveraging sam for reward feedback in multimodal segmen-tation via reinforcement learning. In NeurIPS , 2025. 16 [13] Aaron Hurst, Adam Lerer, Adam P Goucher, Adam Perel-man, Aditya Ramesh, Aidan Clark, AJ Ostrow, Akila Weli-hinda, Alan Hayes, Alec Radford, et al. Gpt-4o system card. 
+
+arXiv preprint arXiv:2410.21276 , 2024. 19 [14] Ji Hyeok Jung, Eun Tae Kim, Seoyeon Kim, Joo Ho Lee, Bumsoo Kim, and Buru Chang. Is ‘Right’ Right? en-hancing object orientation understanding in multimodal large language models through egocentric instruction tuning. In 
+
+CVPR , 2025. 2, 5, 16 [15] Ananya Kumar, Aditi Raghunathan, Robbie Jones, Tengyu Ma, and Percy Liang. Fine-tuning can distort pretrained fea-tures and underperform out-of-distribution. In ICLR , 2022. 2[16] Xin Lai, Zhuotao Tian, Yukang Chen, Yanwei Li, Yuhui Yuan, Shu Liu, and Jiaya Jia. Lisa: Reasoning segmenta-tion via large language model. In CVPR , 2024. 2, 5, 16 [17] Xin Lai, Zhuotao Tian, Yukang Chen, Senqiao Yang, Xian-gru Peng, and Jiaya Jia. Step-dpo: Step-wise preference op-timization for long-chain reasoning of llms. arXiv preprint arXiv:2406.18629 , 2024. 3 [18] Bo Li, Yuanhan Zhang, Dong Guo, Renrui Zhang, Feng Li, Hao Zhang, Kaichen Zhang, Peiyuan Zhang, Yanwei Li, Zi-wei Liu, et al. Llava-onevision: Easy visual task transfer. 
+
+Transactions on Machine Learning Research , 2025. 2 [19] Hunter Lightman, Vineet Kosaraju, Yuri Burda, Harrison Ed-wards, Bowen Baker, Teddy Lee, Jan Leike, John Schulman, Ilya Sutskever, and Karl Cobbe. Let’s verify step by step. In 
+
+ICLR , 2024. 2, 3 [20] Haotian Liu, Chunyuan Li, Qingyang Wu, and Yong Jae Lee. Visual instruction tuning. In NeurIPS , 2023. 2 [21] Yuqi Liu, Bohao Peng, Zhisheng Zhong, Zihao Yue, Fanbin Lu, Bei Yu, and Jiaya Jia. Seg-zero: Reasoning-chain guided segmentation via cognitive reinforcement. arXiv preprint arXiv:2503.06520 , 2025. 2, 12, 16 [22] Zuyan Liu, Yuhao Dong, Yongming Rao, Jie Zhou, and Ji-wen Lu. Chain-of-spot: Interactive reasoning improves large vision-language models. arXiv preprint arXiv:2403.12966 ,2024. 2 [23] Zichen Liu, Changyu Chen, Wenjun Li, Penghui Qi, Tianyu Pang, Chao Du, Wee Sun Lee, and Min Lin. Understanding r1-zero-like training: A critical perspective. In Conference on Language Modeling (COLM) , 2025. 3 [24] Ziyu Liu, Zeyi Sun, Yuhang Zang, Xiaoyi Dong, Yuhang Cao, Haodong Duan, Dahua Lin, and Jiaqi Wang. Visual-rft: Visual reinforcement fine-tuning. In ICCV , 2025. 3 [25] Jieyi Long. Large language model guided tree-of-thought. 
+
+arXiv preprint arXiv:2305.08291 , 2023. 22 [26] Jiasen Lu, Christopher Clark, Rowan Zellers, Roozbeh Mot-taghi, and Aniruddha Kembhavi. Unified-io: A unified model for vision, language, and multi-modal tasks. In ICLR ,2023. 2 [27] Pan Lu, Swaroop Mishra, Tanglin Xia, Liang Qiu, Kai-Wei Chang, Song-Chun Zhu, Oyvind Tafjord, Peter Clark, and Ashwin Kalyan. Learn to explain: Multimodal reasoning via thought chains for science question answering. In NeurIPS ,2022. 2 [28] Lucie Charlotte Magister, Jonathan Mallinson, Jakub Adamek, Eric Malmi, and Aliaksei Severyn. Teaching small language models to reason. In ACL , 2023. 2 [29] Long Ouyang, Jeffrey Wu, Xu Jiang, Diogo Almeida, Car-roll Wainwright, Pamela Mishkin, Chong Zhang, Sandhini Agarwal, Katarina Slama, Alex Ray, et al. Training lan-guage models to follow instructions with human feedback. In NeurIPS , 2022. 3 
+
+9[30] Roni Paiss, Ariel Ephrat, Omer Tov, Shiran Zada, Inbar Mosseri, Michal Irani, and Tali Dekel. Teaching clip to count to ten. In ICCV , 2023. 2, 5, 16 [31] Jiazhen Pan, Che Liu, Junde Wu, Fenglin Liu, Jiayuan Zhu, Hongwei Bran Li, Chen Chen, Cheng Ouyang, and Daniel Rueckert. Medvlm-r1: Incentivizing medical reasoning ca-pability of vision-language models (vlms) via reinforcement learning. In MICCAI , 2025. 2 [32] Rafael Rafailov, Archit Sharma, Eric Mitchell, Christo-pher D Manning, Stefano Ermon, and Chelsea Finn. Direct preference optimization: Your language model is secretly a reward model. In NeurIPS , 2023. 3 [33] Nikhila Ravi, Valentin Gabeur, Yuan-Ting Hu, Ronghang Hu, Chaitanya Ryali, Tengyu Ma, Haitham Khedr, Roman R¨ adle, Chloe Rolland, Laura Gustafson, et al. Sam 2: Seg-ment anything in images and videos. In ICLR , 2025. 5 [34] Hao Shao, Shengju Qian, Han Xiao, Guanglu Song, Zhuofan Zong, Letian Wang, Yu Liu, and Hongsheng Li. Visual cot: Advancing multi-modal language models with a comprehen-sive dataset and benchmark for chain-of-thought reasoning. In NeurIPS , 2024. 2 [35] Zhihong Shao, Peiyi Wang, Qihao Zhu, Runxin Xu, Junxiao Song, Xiao Bi, Haowei Zhang, Mingchuan Zhang, YK Li, Yang Wu, et al. Deepseekmath: Pushing the limits of math-ematical reasoning in open language models. arXiv preprint arXiv:2402.03300 , 2024. 2, 3, 4 [36] Haozhan Shen, Peng Liu, Jingcheng Li, Chunxin Fang, Yibo Ma, Jiajia Liao, Qiaoli Shen, Zilun Zhang, Kangjia Zhao, Qianqian Zhang, et al. Vlm-r1: A stable and generaliz-able r1-style large vision-language model. arXiv preprint arXiv:2504.07615 , 2025. 3 [37] Guangming Sheng, Chi Zhang, Zilingfeng Ye, Xibin Wu, Wang Zhang, Ru Zhang, Yanghua Peng, Haibin Lin, and Chuan Wu. Hybridflow: A flexible and efficient rlhf frame-work. In EuroSys , 2025. 12 [38] Alex Su, Haozhe Wang, Weiming Ren, Fangzhen Lin, and Wenhu Chen. Pixel reasoner: Incentivizing pixel space reasoning via curiosity-driven reinforcement learning. In 
+
+NeurIPS , 2025. 3 [39] Zhaochen Su, Linjie Li, Mingyang Song, Yunzhuo Hao, Zhengyuan Yang, Jun Zhang, Guanjie Chen, Jiawei Gu, Jun-tao Li, Xiaoye Qu, et al. Openthinkimg: Learning to think with images via visual tool reinforcement learning. arXiv preprint arXiv:2505.08617 , 2025. 3 [40] Guangyan Sun, Mingyu Jin, Zhenting Wang, Cheng-Long Wang, Siqi Ma, Qifan Wang, Tong Geng, Ying Nian Wu, Yongfeng Zhang, and Dongfang Liu. Visual agents as fast and slow thinkers. In ICLR , 2025. 2 [41] Yi-Lin Sung, Jaemin Cho, and Mohit Bansal. Vl-adapter: Parameter-efficient transfer learning for vision-and-language tasks. In CVPR , 2022. 2 [42] D´ ıdac Sur´ ıs, Sachit Menon, and Carl Vondrick. Vipergpt: Vi-sual inference via python execution for reasoning. In ICCV ,2023. 2 [43] Gemini Team, Rohan Anil, Sebastian Borgeaud, Jean-Baptiste Alayrac, Jiahui Yu, Radu Soricut, Johan Schalkwyk, Andrew M Dai, Anja Hauth, Katie Millican, et al. Gemini: a family of highly capable multimodal models. arXiv preprint arXiv:2312.11805 , 2023. 1 [44] Tao Tu, Shekoofeh Azizi, Danny Driess, Mike Schaeker-mann, Mohamed Amin, Pi-Chuan Chang, Andrew Carroll, Charles Lau, Ryutaro Tanno, Ira Ktena, et al. Towards gen-eralist biomedical ai. Nejm Ai , 2024. 2 [45] Jonathan Uesato, Nate Kushman, Ramana Kumar, Francis Song, Noah Siegel, Lisa Wang, Antonia Creswell, Geof-frey Irving, and Irina Higgins. Solving math word problems with process-and outcome-based feedback. arXiv preprint arXiv:2211.14275 , 2022. 2, 3 [46] Weiyun Wang, Zhangwei Gao, Lianjie Chen, Zhe Chen, Jin-guo Zhu, Xiangyu Zhao, Yangzhou Liu, Yue Cao, Sheng-long Ye, Xizhou Zhu, et al. Visualprm: An effective pro-cess reward model for multimodal reasoning, 2025. URL https://arxiv. org/abs/2503.10291 , 2025. 3 [47] Jason Wei, Xuezhi Wang, Dale Schuurmans, Maarten Bosma, Fei Xia, Ed Chi, Quoc V Le, Denny Zhou, et al. Chain-of-thought prompting elicits reasoning in large lan-guage models. In NeurIPS , 2022. 2 [48] Xumeng Wen, Zihan Liu, Shun Zheng, Shengyu Ye, Zhirong Wu, Yang Wang, Zhijian Xu, Xiao Liang, Junjie Li, Ziming Miao, et al. Reinforcement learning with verifiable rewards implicitly incentivizes correct reasoning in base llms. arXiv preprint arXiv:2506.14245 , 2025. 2 [49] Mitchell Wortsman, Gabriel Ilharco, Jong Wook Kim, Mike Li, Simon Kornblith, Rebecca Roelofs, Raphael Gon-tijo Lopes, Hannaneh Hajishirzi, Ali Farhadi, Hongseok Namkoong, et al. Robust fine-tuning of zero-shot models. In CVPR , 2022. 2 [50] Penghao Wu and Saining Xie. V*: Guided visual search as a core mechanism in multimodal llms. In CVPR , 2024. 2, 5, 16 [51] An Yang, Anfeng Li, Baosong Yang, Beichen Zhang, Binyuan Hui, Bo Zheng, Bowen Yu, Chang Gao, Chengen Huang, Chenxu Lv, et al. Qwen3 technical report. arXiv preprint arXiv:2505.09388 , 2025. 5 [52] Lingxiao Yang, Ru-Yuan Zhang, Yanchen Wang, and Xiao-hua Xie. Mma: Multi-modal adapter for vision-language models. In CVPR , 2024. 2 [53] Shunyu Yao, Dian Yu, Jeffrey Zhao, Izhak Shafran, Thomas L. Griffiths, Yuan Cao, and Karthik Narasimhan. Tree of thoughts: Deliberate problem solving with large lan-guage models. In NeurIPS , 2023. 22 [54] Licheng Yu, Patrick Poirson, Shan Yang, Alexander C Berg, and Tamara L Berg. Modeling context in referring expres-sions. In ECCV , 2016. 2, 5 [55] Qiying Yu, Zheng Zhang, Ruofei Zhu, Yufeng Yuan, Xi-aochen Zuo, Yu Yue, Weinan Dai, Tiantian Fan, Gaohong Liu, Lingjun Liu, et al. Dapo: An open-source llm reinforce-ment learning system at scale. In NeurIPS , 2025. 3 [56] Tao Yu, Zhihe Lu, Xin Jin, Zhibo Chen, and Xinchao Wang. Task residual for tuning vision-language models. In CVPR ,2023. 2 [57] Amir R Zamir, Alexander Sax, William Shen, Leonidas J Guibas, Jitendra Malik, and Silvio Savarese. Taskonomy: Disentangling task transfer learning. In CVPR , 2018. 1, 2 
+
+10 [58] Eric Zelikman, Yuhuai Wu, Jesse Mu, and Noah Goodman. Star: Bootstrapping reasoning with reasoning. In NeurIPS ,2022. 2 [59] Yuexiang Zhai, Shengbang Tong, Xiao Li, Mu Cai, Qing Qu, Yong Jae Lee, and Yi Ma. Investigating the catastrophic for-getting in multimodal large language model fine-tuning. In 
+
+CPAL , 2024. 1 [60] Jingyi Zhang, Jiaxing Huang, Huanjin Yao, Shunyu Liu, Xikun Zhang, Shijian Lu, and Dacheng Tao. R1-vl: Learn-ing to reason with multimodal large language models via step-wise group relative policy optimization. arXiv preprint arXiv:2503.12937 , 2025. 3 [61] Jianghangfan Zhang, Yibo Yan, Kening Zheng, Xin Zou, Song Dai, and Xuming Hu. Gm-prm: A generative multi-modal process reward model for multimodal mathematical reasoning. In Proceedings of the 4th Workshop on Advances in Language and Vision Research (ALVR) , 2026. 3 [62] Renrui Zhang, Jiaming Han, Chris Liu, Peng Gao, Aojun Zhou, Xiangfei Hu, Shilin Yan, Pan Lu, Hongsheng Li, and Yu Qiao. Llama-adapter: Efficient fine-tuning of language models with zero-init attention. In ICLR , 2024. 2 [63] Zhuosheng Zhang, Aston Zhang, Mu Li, Hai Zhao, George Karypis, and Alex Smola. Multimodal chain-of-thought rea-soning in language models. Transactions on Machine Learn-ing Research , 2024. 2 [64] Ziwei Zheng, Minghao Yang, Jack Hong, Chenxiao Zhao, Guohai Xu, Le Yang, and Chao Shen. Deepeyes: Incentiviz-ing” thinking with images” via reinforcement learning. In 
+
+ICLR , 2026. 3 
+
+11 A. Implementation and Dataset Details 
+
+A.1. Training Configuration Details 
+
+Training settings. Table A5 provides default hyperpa-rameter configurations used in our experiments. We use VeRL [37] as the base codebase for implementing GRPO training. The RL training is conducted on 8 NVIDIA A6000 48GB GPUs, with a batch size of 16 and a GRPO group size of 8. The maximum generation length is set to 2000 tokens. We employ a constant learning rate of 1e-6 with an AdamW optimizer, and train for 250 steps. We apply the KL diver-gence term with a coefficient of 1e-2 to stabilize training. 
+
+Table A5. Default training hyperparameter settings.               
+
+> Hyperparameter Value Base Model Qwen2.5-VL-3B Optimizer AdamW Learning Rate 10 −6
+> Weight Decay 0.01 KL Coefficient 0.01 Batch Size 16 GRPO Samples per Input 8Maximum generation Length 2000 Total Training Steps 250
+> Reward Function Hyperparameters
+> α(exponential bonus) 0.5
+> β(repetition penalty) 0.9
+
+A.2. Reward Calculation Details 
+
+Reasoning format reward calculation. The reason-ing format reward rreasoning ensures proper output struc-ture through binary verification of two components. First, we check whether the reasoning process is prop-erly enclosed within <think> ... </think> tags. Sec-ond, we verify that the final answer is enclosed within 
+
+<answer> ... </answer> tags and contains a valid JSON format with required fields (“bbox 2d” and “point 2d” for segmentation tasks, “count” and “points” for counting tasks). The reasoning format reward is defined as 
+
+rreasoning = 0 .2 · 1[valid think ] + 0 .8 · 1[valid answer ], (5) where 1[·] returns 1 if the format is valid and 0 otherwise. We assign higher weight to the answer format to emphasize producing correctly structured final outputs. 
+
+Segmentation task accuracy reward calculation. For referring segmentation tasks, we follow the practice of Seg-Zero [21], including the threshold values in each reward component. The answer accuracy reward rseg answer evaluates three components of the predicted output: 
+
+rseg answer = 13 (rbbox + rcorner + rpoint ), (6) where each component is defined as 
+
+rbbox = 1[IoU (bbox pred , bbox gt ) > 0.5] , (7) 
+
+rcorner = 1[ 14
+
+> 4
+
+X
+
+> i=1
+
+d(corner pred  
+
+> i
+
+, corner gt  
+
+> i
+
+) < 10] , (8) 
+
+rpoint = 1[d(point pred , point gt ) < 30] . (9) Here, d(·, ·) denotes Euclidean distance in pixels, and 1[·]
+
+is the indicator function. 
+
+Counting task accuracy reward calculation. For count-ing tasks, the answer accuracy reward rcount answer combines count accuracy with a localization score: 
+
+rcount answer = 12 (rcount + rlocalization ), (10) where: 
+
+rcount = 1[count pred = count gt ], (11) 
+
+π∗ = argmin 
+
+> π∈Π|P| ,|G|
+
+X
+
+> (i,j )∈π
+
+d(pi, g j ), (12) 
+
+rlocalization = |{ (i, j ) ∈ π∗ : d(pi, g j ) < 50 }| 
+
+max( |P| , |G| ) . (13) Here, P = {p1, . . . , p |P| } represents the predicted 2D points, G = {g1, . . . , g |G| } represents the ground truth 2D points, Π|P| ,|G| is the set of one-to-one matchings be-tween the predicted and ground-truth points, and π∗ is the minimum-distance assignment obtained by Hungar-ian matching. The localization reward is the number of matched pairs within a 50-pixel threshold, normalized by the larger of the predicted and ground-truth counts. We set this tolerance based on preliminary pilot runs, where this value provided a stable localization reward signal during early training. 
+
+A.3. Full Subtask Output Schemas 
+
+Table A6 provides the complete schema version of the compact main-paper subtask table. These subtasks are grouped into four functional levels: scene-level understand-ing, object-level understanding, object grounding, and rea-soning control. Here we list its role and the exact typed JSON output it must emit for each subtask. These schemas define what the reasoning-format and subtask-format re-wards parse during training: a subtask is counted as valid only when its output matches the schema. 12 Table A6. Full predefined subtasks and output formats used by TARS.                              
+
+> Subtask Description Output Format Query Decomposition Decomposes the main query into smaller, manage-able sub-queries.
+> {"main query": str, "sub queries":[str, ...] }
+> Object Detection Detects all significant objects in the image and as-signs them a unique ID. [{"id": int, "class": str, "bbox 2d":[x1,y1,x2,y2] }]Pixel Segmentation Segments objects and their precise segmentation points. [{"id": int, "bbox 2d": [x1,y1,x2,y2], "point 2d":[x,y] }]Attribute Recognition Identifies specific attributes like color, state, or material for a detected object. [{"id": int, "attributes":[str,...] }]Captioning Makes a caption for the image based on the de-tected objects. [{"caption": str, "target ids": [int,...] }]Relation Reasoning Finds spatial or semantic relationships between two objects, e.g., “object 1 is on top of object 2”. [{"object 1":int, "relation":str, "object 2":int }]Object Counting Counts the number of objects of a specific class. [{"class": str, "count": int, "target ids": [int,...] }]Verification Verifies a previous step’s result and determines its validity.
+> {"claim": str, "verification": str, "status":"VALID|FAIL" }
+> Summary Summarizes the reasoning process. {"summary": str }
+
+A.4. Prompt Templates 
+
+Our prompt is designed to guide the model to initiate gener-ating structured reasoning chains using predefined subtasks. We define a system instruction that outlines the task, avail-able subtasks, and specific rules and an example for format-ting the output. To illustrate the expected behavior, we in-clude a detailed example demonstrating the use of subtasks within the reasoning process. 
+
+System Instruction 
+
+You are a helpful assistant. Your task is to accu-rately find objects or answer questions based on the user’s query. To do this, you must reason step-by-step within 
+
+<think></think> tags. During your reasoning, you will use structured subtask tags to organize your visual analysis and reasoning process. Follow a logical workflow: first understand the query and the scene, then analyze the visual details, reason about the findings, and finally synthesize your answer. **AVAILABLE SUBTASK TAGS** (Use these tools inside your <think> block whenever you need to perform a specific task): 
+
+{Subtasks }{Rules }{Example }
+
+User Prompt 
+
+<image> 
+
+Question: “Please find “ {Question }” with bboxs and points.” 
+
+Task-specific Rules 
+
+**IMPORTANT RULES**: - Your entire reasoning process MUST be enclosed in one <think> ... </think> block. - You MUST include explanatory text AND subtask tags within the <think> block. - Each subtask tag’s content MUST be a valid JSON object or array as specified, with NO extra text. - Your final output, outside the <think> block, MUST be in an <answer> ... </answer> tag and contain ONLY the JSON array of the final ob-jects, formatted as [ {“bbox 2d”: [x1,y1,x2,y2], “point 2d”: [x,y] }]. 
+
+Task-specific Example 
+
+**EXAMPLE**: Question: “Please find “‘the yellow taxi’” with bbox and points.” 
+
+<think> 
+
+Straightforward object detection task. Scanning for vehicles. 
+
+<object_detection> [{ “id”: 1, “class”: “taxi”, “bbox 2d”: [150, 280, 450, 420] }, {“id”: 2, “class”: “car”, “bbox 2d”: [500, 300, 700, 440] }]
+
+</object_detection> 
+
+Checking color attributes to confirm it’s yellow. 13 <attribute_recognition> 
+
+[{ “id”: 1, “attributes”: [ “color: yellow”, “taxi sign”, “license plate” ] }]
+
+</attribute_recognition> 
+
+Found it! Getting the center point. 
+
+<pixel_segmentation> [{ “id”: 1, “bbox 2d”: [150, 280, 450, 420], “point 2d”: [300, 350] }] </pixel_segmentation> </think> <answer> [{ “bbox 2d”: [150, 280, 450, 420], “point 2d”: [300, 350] }] </answer> 
+
+A.5. Details on ReasonCount Benchmark 
+
+We introduce ReasonCount, a benchmark that complements existing simple counting benchmarks like CountBench with more complex multi-step reasoning and visual understand-ing. While CountBench simply focuses on basic object counting, ReasonCount tests whether models can handle complex referring expression understanding and arithmetic reasoning across counts of different objects. Q: Please count all ‘golf balls on the ground in the grass’ in the image. Q: What is the total count of ‘dog’ and ‘nose’? Q: What is the count of ‘people’ minus the count of ‘men’? Q: What is the count of ‘reflective stripe on cone’ minus the count of ‘traffic cone’? 
+
+Figure A5. ReasonCount samples. This benchmark includes both arithmetic and referring counting tasks. 
+
+Dataset construction. ReasonCount is constructed by filtering and processing data from the PixMo-Point dataset [5], which contains diverse real-world scenes with annotated objects. We use ReasonCount as a test-only diag-nostic benchmark. It includes arithmetic counting and refer-ring expression counting questions, all built from PixMo-Point images. To prevent evaluation leakage, all images used in ReasonCount are excluded from the PixMo-Point source-task training subsets used for TARS and all base-lines. For complex attribute counting , we select samples with long, complex referring expressions from the original dataset, ensuring questions require deeper reasoning about object attributes and relationships: • Please count all ‘dogs that are standing’ in the image. • Please count all ‘photographs in nature’ in the image. For arithmetic counting , we create new questions that require adding or subtracting counts of different object cat-egories, testing multi-step numerical reasoning: • What is the total count of ‘odd-numbered cards’ and ‘face cards’? • What is the count of ‘silverware’ minus the count of ‘knife’? By utilizing this benchmark, we analyze whether segmentation-trained models can reuse grounding, attribute, and counting operations under a different answer format. Examples are provided in Figure A5. 
+
+Table A7. ReasonCount human and GPT validation.                     
+
+> Validator Arithmetic Referring Combined Acc MAE Acc MAE Acc MAE GPT-4o 20.0 2.64 22.0 2.28 21.0 2.46 Human 62.0 0.68 78.0 0.56 70.0 0.62
+
+Human validation. We human-validated 100 randomly sampled ReasonCount items, and evaluated GPT-4o on the same subset. Table A7 shows that humans reach 70.0% exact match, far above GPT-4o. This large gap shows the labels are attainable, showing that ReasonCount is difficult rather than ill-posed. The low human MAE further suggests that remaining errors are mostly minor counting slips rather than ambiguity. Moreover, the small margins on this bench-mark reflect its difficulty at the 3B scale rather than a limit of the method, as TARS achieves larger ReasonCount gains with Qwen3-VL-4B. 
+
+## B. Additional Performance Evaluations 
+
+B.1. Multi-Seed and Multi-Backbone Evaluation 
+
+To assess the sensitivity of the transfer with TARS to the training seed or backbone, we report means and standard deviations over three training seeds for both Qwen2.5-VL-3B and Qwen3-VL-4B. All settings use the same 1K source-task budget, hyperparameters, and evaluation suite as the main experiments. Table B8 reports the means and standard deviations of the results from both backbones. 
+
+The transfer gains persist across training seeds. On both backbones, TARS achieves the highest mean score on every cross-task benchmark in both transfer directions, out-performing SFT and VCoT (RL). VCoT (RL) explores free-form reasoning chains during source-task training, leaving open which parts of a learned chain will transfer to a new 14 Table B8. Results from Table 2 with mean ± standard deviation over three seeds on source-task and cross-task performance for both backbones. Metrics are GIoU for ReasonSeg, choice accuracy for EgoOrientBench, and accuracy otherwise. Best trained result per backbone is in bold .
+
+(a) Trained on segmentation (RefCOCOg) 
+
+Model Source task Cross-task Spatial VQA ReasonSeg-val ReasonSeg-test CountBench ReasonCount EgoOrientBench V* Qwen2.5-VL-3B 54.5 47.6 72.5 14.0 28.2 70.7 + SFT 53.8 ±1.5 47.8 ±0.1 72.6 ±0.4 14.0 ±0.1 27.9 ±0.1 70.9 ±1.7 
+
++ VCoT (RL) 56.3 ±2.2 55.5 ±2.1 67.5 ±1.0 14.8 ±0.3 36.2 ±1.7 70.0 ±0.3 
+
++ TARS (Ours) 58.1 ±1.6 55.9 ±1.1 72.6 ±3.0 14.9 ±0.3 34.9 ±1.7 74.2 ±1.2 
+
+Qwen3-VL-4B 64.9 64.8 90.4 17.0 38.4 83.8 + SFT 66.6 ±0.3 64.5 ±0.3 90.5 ±0.3 16.9 ±0.0 38.2 ±0.3 83.6 ±0.6 
+
++ VCoT (RL) 63.9 ±3.4 62.9 ±4.7 84.2 ±1.7 19.7 ±1.0 51.1 ±1.7 84.1 ±0.8 
+
++ TARS (Ours) 68.7 ±1.4 66.0 ±0.6 93.5 ±0.2 23.6 ±0.6 46.9 ±1.0 84.6 ±2.5 
+
+(b) Trained on counting (PixMo-Point) 
+
+Model Source task Cross-task Spatial VQA CountBench ReasonCount ReasonSeg-val ReasonSeg-test EgoOrientBench V* Qwen2.5-VL-3B 72.5 14.0 54.5 47.6 28.2 70.7 + SFT 72.5 ±0.4 14.1 ±0.1 54.4 ±0.9 47.6 ±0.3 27.8 ±0.0 72.3 ±0.5 
+
++ VCoT (RL) 76.5 ±2.2 18.0 ±2.7 37.7 ±2.5 35.8 ±1.9 35.5 ±2.9 71.0 ±1.1 
+
++ TARS (Ours) 76.6 ±1.5 20.1 ±1.2 57.7 ±2.7 54.8 ±2.3 35.7 ±3.7 73.5 ±1.3 
+
+Qwen3-VL-4B 90.4 17.0 64.9 64.8 38.4 83.8 + SFT 89.8 ±0.1 17.0 ±0.1 63.6 ±0.4 63.3 ±0.5 38.1 ±0.2 84.5 ±0.3 
+
++ VCoT (RL) 88.5 ±0.7 24.6 ±1.5 67.2 ±1.7 65.3 ±3.8 52.1 ±1.7 83.6 ±2.7 
+
++ TARS (Ours) 94.4 ±0.5 29.2 ±0.7 67.8 ±0.3 68.4 ±0.4 52.1 ±1.8 84.8 ±1.0 
+
+task. TARS learns to compose typed subtasks that can be re-combined on the target task, making transfer less dependent on discovering a reasoning chain that happens to generalize. TARS’s cross-task advantage persists across training seeds, and is especially clear after counting training on Qwen2.5-VL-3B, where TARS leads VCoT (RL) by roughly 20 in GIoU on each ReasonSeg split, compared with standard deviations of only 2–3 across seeds for ei-ther method. On spatial VQA, TARS consistently improves on the zero-shot backbone, with gains that generally exceed one standard deviation across seeds, whereas SFT yields negligible changes and VCoT (RL) improves EgoOrient-Bench but leaves V* essentially unchanged. 
+
+Transfer advantage is retained on the stronger back-bone. A stronger pretrained backbone provides a bet-ter starting point for generalization and can therefore im-prove cross-task transfer. TARS retains its advantage un-der these more favorable conditions, achieving the high-est mean cross-task scores in both training directions. Al-though VCoT (RL) also benefits from the stronger back-bone, its gains over the zero-shot model vary across the cross-task and spatial VQA benchmarks. TARS, in com-parison, improves on both spatial VQA benchmarks and achieves substantial cross-task gains. These results show that the benefit of learning to assemble typed subtasks per-sists as the backbone becomes more capable. 
+
+B.2. Specialist and generalist comparisons 
+
+We compare TARS with specialist models and generalist VLMs. We evaluate the single best checkpoint for each backbone and source-task combination, and report the re-sults in Tables B9, B10, and B11. Compared with spe-cialists trained on far larger task-specific data and com-pute, TARS remains competitive even with its much smaller adaptation budget (3B, 4B backbones trained on 1K source-task examples), all under a single shared interface across the three task types. 
+
+## C. Controlled Experiments and Ablations 
+
+C.1. Details for Controlled Mechanism Experi-ments 
+
+This section collects the implementation details for the main-paper control analyses. All controls use the same Qwen2.5-VL-3B backbone and evaluation setup as TARS, and each trained variant (rows C–H) uses the same source-task budget of 1K RefCOCOg examples. 15 Table B9. Segmentation Performance on ReasonSeg, in GIoU.                                  
+
+> Model ReasonSeg–Val ReasonSeg–Test
+> Specialists
+> OV-Seg [16] 28.5 26.1 SEEM [16] 25.5 24.3 Grounded-SAM [16] 26.0 21.3 LISA-7B-LLaVA1.5 [16] 53.6 48.7 LISA-13B-LLaVA1.5 [16] 57.7 53.8 Seg-Zero-3B [21] 62.6 56.1 SAM-R1 [12] 64.0 60.2
+> Generalist VLMs
+> Qwen2.5-VL-3B 54.5 47.6 Qwen2.5-VL-7B 56.9 52.1 Qwen3-VL-4B 64.9 64.8
+> TARS (Ours) Backbone Source Task
+> Qwen2.5-VL-3B Segmentation 59.4 57.1 Counting 56.9 55.4 Qwen3-VL-4B Segmentation 70.3 66.6 Counting 67.5 68.1
+
+Table B10. Counting accuracy on CountBench and ReasonCount.                        
+
+> Model CountBench ReasonCount
+> Specialists
+> CLIP-B/32 [30] 31.7 -Counting-Aware CLIP [30] 75.9 -
+> Generalist VLMs
+> Qwen2.5-VL-3B 72.5 14.0 Qwen2.5-VL-7B 76.0 17.5 Qwen3-VL-4B 90.4 17.0
+> TARS (Ours) Backbone Source Task
+> Qwen2.5-VL-3B Segmentation 73.3 14.8 Counting 76.6 20.5 Qwen3-VL-4B Segmentation 93.3 24.1 Counting 94.7 30.1
+
+Few-shot prompting control (ID: B). For the few-shot prompt subtask control, we use 2-shot in-context examples generated by GPT. The same fixed examples are used for every evaluation sample within each task, and no evalua-tion examples are used as demonstrations. This control tests whether letting the model use the same subtask library at in-ference time is sufficient without updating the policy. 
+
+Structured-SFT control (ID: D). This control tests whether supervised imitation of structured reasoning is suf-ficient without RL. We use GPT-4o as an external teacher: prompted with the subtask library and ground truth answer, it generates a structured reasoning trace for each source-task example that uses the typed subtasks and ends in the final answer. We then fine-tune the same base model on these traces. The model therefore acquires the subtask library without RL, and it underperforms TARS, showing that imi-
+
+Table B11. Spatial VQA accuracy on EgoOrientBench and V*. For EgoOrientBench, we report the published Choose Avg. score for each instruction-tuned specialist [14]. We evaluate the general-ist VLMs and TARS on a shared subset of 500 randomly sampled 
+
+Choose examples.                              
+
+> Model EgoOrientBench V*
+> Specialists
+> mPLUG-Owl2-7B [14] 28.5 -InternVL2-4B [14] 31.4 -LLaVA-1.5-7B [14] 33.7 -LLaVA-1.5-7B [50] -48.7 SEAL [50] -75.4
+> Generalist VLMs
+> Qwen2.5-VL-3B 28 .270.7 Qwen2.5-VL-7B 37 .670.2 Qwen3-VL-4B 38 .483.8
+> TARS (Ours) Backbone Source Task
+> Qwen2.5-VL-3B Segmentation 36 .872.8 Counting 37 .873.3 Qwen3-VL-4B Segmentation 48 .087.4
+> Counting 53 .884.8
+
+tating structured traces, even from a strong external teacher, does not recover RL-based assembly. 
+
+Subtask-format-reward-only GRPO control (ID: F). 
+
+Subtask-format-reward-only GRPO keeps the structural for-matting objective but removes ground-truth supervision (answer accuracy reward). This control tests whether TARS can be reduced to syntactic compliance with the typed out-put schema. Subtask-format-reward-only GRPO obtains 45.3/44.1 GIoU on ReasonSeg val/test and 51.9 Count-Bench accuracy. The substantial drop from TARS confirms that syntactic structure without semantic task pressure is in-sufficient. 
+
+Answer-accuracy-reward-only GRPO control (ID: G). 
+
+Answer-accuracy-reward-only GRPO keeps the same task-decomposition output schema but optimizes only final an-swer accuracy. This control keeps the typed output schema and the final-answer reward, but removes the subtask-format reward. Answer-accuracy-reward-only GRPO ob-tains 59.4/57.9 GIoU on ReasonSeg val/test and 61.5 CountBench accuracy. The result shows that final-answer reward alone can recover strong segmentation-side perfor-mance, but it does not match the robust counting transfer achieved by TARS. 
+
+C.2. Controlled Mechanism Experiments in the Counting Direction 
+
+To complement Table 3 in the main paper, we repeat the controlled mechanism experiments using PixMo-Point 1K 16 Table C12. Controlled comparisons with 1K PixMo-Point as the source dataset. All RL variants share the reasoning-format reward. Sub. and Ans. denote the subtask-format and answer-accuracy re-wards. H is the full TARS model.                                                                 
+
+> ID Subtask Library Train Reward CountBench ReasonSeg Sub. Ans. Val Test A–none ––72.5 54.5 47.6 B✓none ––19.1 21.1 16.4 C–SFT ––72.1 55.3 47.6 D✓SFT ––71.1 46.2 43.2 E–RL –✓77.8 35.9 36.6 F✓RL ✓–39.5 48.9 46.3 G✓RL –✓74.7 52.2 46.9 H✓RL ✓✓76.6 56.9 55.4
+
+training data, and report the results in Table C12. With counting as the source task and segmentation as the target, we observe the same overall pattern as in the main paper. Under the typed interface, subtask-format feedback alone yields poor counting accuracy, while answer feed-back alone improves counting but leaves segmentation per-formance below the pretrained baseline on both Reason-Seg splits. TARS couples the two signals and improves on the pretrained model in both counting and segmentation. Taken together, the controls in both training directions high-light the complementary roles of the typed library, subtask-format feedback, and final-answer supervision in learning subtask assemblies that transfer across tasks. 
+
+C.3. Additive vs. multiplicative reward structure analysis. 
+
+Table C13. Ablation of additive and multiplicative reward struc-ture.            
+
+> Reward Structure ReasonSeg-val ReasonSeg-test CountBench (GIoU) (GIoU) (Acc) Additive 57.5 55.7 65.4 Multiplicative (Ours) 59.4 57.1 73.3
+
+We additionally compare our multiplicative objective, 
+
+rreasoning + rsubtask ranswer , against an additive variant, 
+
+rreasoning +rsubtask +ranswer in Table C13. Both are trained on RefCOCOg and evaluated on ReasonSeg and Count-Bench. Multiplicative coupling ties the reward for subtask assembly to answer quality, encouraging the policy to learn which combinations of subtasks help solve the task. The resulting model outperforms the additive variant on both ReasonSeg splits, with a larger gain of 7.9 points on Count-Bench. 
+
+C.4. Hyperparameter sensitivity analysis 
+
+We study the exploration bonus α and repetition penalty 
+
+β of the subtask-format reward (Table C14). For α, a 
+
+Table C14. Ablation study on α and β. Models are trained on RefCOCOg and evaluated on ReasonSeg and CountBench.                       
+
+> αβReasonSeg-val CountBench (GIoU) (Acc) 0.3 0.9 56.9 64.5 0.5 0.9 59.4 73.3
+> 0.7 0.9 53.3 67.0 0.5 0.5 56.9 68.2 0.5 0.9 59.4 73.3
+> 0.5 1.0 58.2 55.8
+
+low value gives insufficient decomposition while a high value produces unnecessarily long reasoning chains; both extremes degrade performance. For β, β = 0 .9 performs best: higher values (toward 1) fail to discourage redun-dancy, while lower values over-penalize the reuse of essen-tial subtasks. 
+
+C.5. Dataset Scale 
+
+Table C15. Effect of training dataset size (RefCOCOg) on evalua-tion benchmark performances (ReasonSeg and CountBench).                      
+
+> Dataset Size ReasonSeg-val ReasonSeg-test CountBench Average (GIoU) (GIoU) (Acc) 250 56.1 52.5 68.4 59.0 500 59.3 56.0 72.7 62.7 1000 59.4 57.1 73.3 63.3 4000 59.7 56.1 78.6 64.8
+
+TARS benefits from data scaling. We conducted scal-ing experiments to investigate the impact of training dataset (RefCOCOg) size on model performance. As demonstrated in Table C15, overall performance improves consistently as the dataset scales up, indicating the robustness of our train-ing approach to data scaling. The scaling uses RefCOCOg subsets from 250 to 4K examples, with the 4K set contain-ing the default 1K set and the remaining training settings held fixed across budgets. We use 1,000 samples as the pri-mary setting in the main paper to keep all controlled method comparisons under the same source-data budget. 
+
+Table C16. Controlled 4K RefCOCOg baseline comparison. Mod-els are trained on 4K RefCOCOg source-task examples and eval-uated on both source-task segmentation and transfer-task counting benchmarks.               
+
+> Method ReasonSeg-val ReasonSeg-test CountBench (GIoU) (GIoU) (Acc) SFT 50.1 46.2 73.3 VCoT (RL) 58.5 54.8 51.3 TARS 59.7 56.1 78.6
+
+17 TARS still outperforms baselines with additional data. 
+
+To test whether the transfer advantage is an artifact of the default 1K low-data regime, we additionally compare SFT, VCoT (RL), and TARS after training each method on 4K RefCOCOg source-task examples. All methods use the same source task and are evaluated on ReasonSeg and CountBench. As shown in Table C16, TARS maintains the best average performance at 4K and substantially improves CountBench transfer relative to VCoT (RL). 
+
+## D. Additional Analyses 
+
+D.1. Analysis on the usage of subtasks 
+
+> (a) Segmentation to counting transfer.
+> (b) Counting to segmentation transfer.
+
+Figure D6. Normalized per-subtask usage difference from source task to target task evaluation. Each panel keeps the trained model fixed and bars show target-minus-source differences in percentage points. 
+
+For each source and target task evaluation, we com-pute each subtask’s normalized execution share pd(k) = count d(k)/ P 
+
+> j
+
+count d(j) and report the change ∆k =
+
+ptarget (k) − psource (k) in percentage points; the main pa-per reports grouped averages, and the full per-subtask plots appear in Figure D6. Figure D6 shows domain-conditioned changes in sub-task composition. When the RefCOCOg-trained model 
+
+Table D17. Inference-time subtask group knockout. We keep the trained TARS checkpoint fixed and remove one subtask group from the inference library; entries are the drop (in points) from full TARS on each benchmark, split by source training task.                                      
+
+> Removed group ∆ReasonSeg ∆CountBench Val Test
+> Segmentation-trained
+> −Scene-level understanding −2.1−3.6−7.1
+> −Object-level understanding −4.5−3.7−4.5
+> −Object grounding −7.1−8.4−13 .4
+> −Reasoning control −5.2−3.0−4.9
+> Counting-trained
+> −Scene-level understanding −1.4−2.0−5.9
+> −Object-level understanding −3.4−4.0−3.9
+> −Object grounding −2.6−5.8−4.7
+> −Reasoning control −0.4−1.5−4.9
+
+is evaluated on counting, it uses object counting 
+
+and captioning more often; when the PixMo-Point-trained model is evaluated on segmentation, it increases 
+
+pixel segmentation and object detection .These shifts support the controlled transfer claim by show-ing that the source-trained policy changes its intermediate computation under a target benchmark, rather than using a fixed trace template. The following knockout analysis tests the complementary question of whether access to each subtask group is functionally useful at inference time. 
+
+D.2. Inference-Time Subtask Group Knockout 
+
+To measure how much each subtask group contributes to transfer, we remove one group at a time from the inference library while keeping the trained checkpoint fixed. The usage-shift analysis above measures how often the trained model selects each subtask group across source and target domains. We further test whether these groups are functionally used at inference time by removing one group from the available library while keeping the trained checkpoint fixed. The results explain whether trans-fer performance relies on access to the typed scene-level-understanding, object-level-understanding, object-grounding, and reasoning-control groups at inference time. Table D17 shows that removing any group generally de-grades transfer performance under both source-task train-ing regimes. The largest drops appear when removing ob-ject grounding for the segmentation-trained model, espe-cially on CountBench, suggesting that transferred counting still depends on localized visual evidence rather than only answer-format learning. Removing scene-level understand-ing and reasoning-control groups also hurts CountBench, while removing object-level understanding consistently re-duces ReasonSeg performance. Together with the usage-shift analysis, these results support the interpretation that 18 TARS uses the typed library as a functional inference inter-face for transfer, rather than merely producing structured-looking traces. 
+
+D.3. Subtask Plausibility Analysis 
+
+Evaluation protocols. We conduct a diagnostic analysis of intermediate-step plausibility to examine whether gen-erated subtasks are semantically plausible rather than only well-formatted. We use GPT-4o [13] to evaluate typed TARS subtask outputs and free-form VCoT (RL) sentences. For TARS, we parse reasoning chains into individual typed subtask executions and prompt GPT-4o with the image, question, ground-truth answer, final prediction, and parsed subtask output. We also analyze the VCoT (RL) baseline for comparison. For the free-form VCoT (RL) baseline, which has no typed structure, we split each reasoning chain into sentences, then apply the same per-step judgment to each sentence, and report its sentence-level plausibility. 
+
+Typed subtask outputs are more semantically grounded than free-form reasoning. As Table D18 shows, GPT-4o judges 68.4% of TARS subtask outputs to be semanti-cally plausible, a higher rate than the 63.4% observed for sentences generated by free-form VCoT (RL). This result suggests that TARS generates semantically valid intermedi-ate reasoning traces, not just well-formatted, irrelevant out-puts. To check the judge itself, we manually audited 100 of its TARS subtask judgments and found 84.0% human–GPT agreement (Cohen’s κ = 0 .59 ).              
+
+> Table D18. GPT-4o plausibility diagnostic for intermediate steps. TARS rows give the fraction of typed subtask steps judged plausi-ble per subtask; the VCoT (RL) row is the sentence-level rate for the free-form reasoning baseline. Both models are RefCOCOg-trained and evaluated on CountBench.
+> Subtask Plausibility (%) Query decomposition 100.0 Object detection 77.0 Pixel segmentation 77.8 Attribute recognition 58.2 Captioning 64.3 Relation reasoning 59.6 Object counting 77.4 Verification 67.7 Summary 74.0 VCoT (RL), sentence-level 63.4 TARS average 68.4
+
+Final-answer feedback provides indirect supervision for subtask execution. TARS receives no direct supervision on the content of intermediate subtask outputs: the subtask reward checks only their format, leaving final-answer accu-racy as the only signal related to their semantics. We there-fore examine whether the semantic validity of subtask out-puts nevertheless follows task difficulty and answer correct-ness, by stratifying the GPT-4o audit above by ground-truth count in Table D19. As the count increases, semantic valid-ity declines together with final-answer accuracy. Moreover, GPT-4o judges 88.7% of subtask outputs in correct-answer traces to be semantically valid, compared with only 17.9% in incorrect-answer traces. Semantic validity of the subtask outputs is thus strongly correlated with both task difficulty and final-answer correctness. Consequently, rewarding cor-rect answers under GRPO also tends to favor traces with se-mantically valid subtask outputs, providing indirect super-vision for subtask content without step-level annotations.             
+
+> Table D19. GPT-4o audit stratified by difficulty and final-answer correctness.
+> Stratum Final accuracy Semantic-valid GT count 2–3 91.3 87.8 GT count 4–6 81.1 72.5 GT count 7–10 50.0 52.6 Answer correct 100.0 88.7 Answer incorrect 0.0 17.9
+
+GPT evaluation prompts. Here we provide the exact prompt used to evaluate subtask plausibility with GPT-4o: 
+
+Subtask Plausibility Evaluation Prompt 
+
+You are an expert evaluator for a Vision-Language Model’s reasoning trace. Given one image, the question, ground-truth answer, the model’s final prediction, and the parsed reasoning steps (grouped by subtask tags), evaluate each step for factual correctness and usefulness. Instructions: - Judge each numbered step independently, but consider the global context (image + question + GT + final prediction). - If a step includes a subtask out-put like <object_detection> or 
+
+<object_counting> with JSON, verify the payload matches the image (e.g., counts, classes, attributes, locations) at a high level. Perfect pixel accuracy is not required; focus on semantic correctness. - Label each step as ”correct” or ”incorrect” and provide a brief justification (max 20 words). If uncertain, choose the best judgment from the image. Return a strict JSON object with this schema: 
+
+{{ ”evaluation”: [ {{ ”step index”: <int> , ”eval-uation”: ”correct” — ”incorrect”, ”justification”: 19 <string> }} , ... ] }} 
+
+Question: {question }
+
+Ground Truth Answer: {gt }
+
+Model Predicted Answer: {pred }
+
+Parsed Reasoning Steps: 
+
+{steps block }
+
+For the VCoT (RL) baseline, we evaluate the plausibility of each sentence in the reasoning chain using the following prompt: 
+
+VCoT (RL) Sentence Plausibility Evaluation Prompt 
+
+You are an expert evaluator for a Vision-Language Model’s reasoning trace. Given one image, the question, ground-truth an-swer, the model’s final prediction, and the parsed reasoning sentences (CoT without tags), evaluate each sentence for factual correctness and useful-ness. Instructions: - Judge each numbered sentence independently, but consider the global context (image + question + GT + final prediction). - For each sentence, decide if it’s factually correct with respect to the image and whether it is relevan-t/helpful for solving the problem. - Label each sentence as ”correct” or ”incorrect” and provide a brief justification (max 20 words). If uncertain, choose the best judgment from the im-age. Return a strict JSON object with this schema: 
+
+{{ ”evaluation”: [ {{ ”step index”: <int> , ”eval-uation”: ”correct” — ”incorrect”, ”justification”: 
+
+<string> }} , ... ] }} 
+
+Question: {question }
+
+Ground Truth Answer: {gt }
+
+Model Predicted Answer: {pred }
+
+Parsed Reasoning Steps: 
+
+{steps block }
+
+D.4. Cross-Task Transfer During Training 
+
+We track both source-task and target-task performance through training (Figure D7). As source-task training pro-gresses, target-task performance rises alongside it rather than being traded off, indicating that cross-task transfer emerges naturally over the course of training. 
+
+D.5. Qualitative example on ReasonSeg 
+
+Figure D8 shows how TARS assembles reusable subtasks to resolve a referring segmentation query. It combines object 50 100 150 200 250     
+
+> Step
+> 0.46 0.48 0.50 0.52 0.54 0.56 0.58 0.60
+> GIoU
+> ReasonSeg Test
+> Segmentation Model Counting Model
+> (a) ReasonSeg performance progress. 50 100 150 200 250
+> Step
+> 0.50 0.55 0.60 0.65 0.70 0.75 0.80
+> Accuracy
+> CountBench
+> Segmentation Model Counting Model
+> (b) CountBench performance progress.
+
+Figure D7. Source- and target-task performance through training; target-task performance improves together with the source task, indicating transfer that emerges during training. 
+
+grounding and attribute recognition to identify the protec-tive headgear, then uses pixel-level localization to locate the referred objects. The resulting chain is semantically coher-ent and makes the intermediate reasoning traceable, consis-tent with the plausibility analysis above. 
+
+D.6. Learning Curves During RL Training 
+
+Here we provide learning curves showing the progression of reasoning format reward, answer accuracy reward and sub-task format reward during RL training. As shown in Fig-ure D9, the reasoning-format reward saturates quickly: the model learns to produce well-formed reasoning chains early in training, after which this component contributes little ad-ditional signal. In contrast, the answer-accuracy reward and the subtask-format reward keep increasing steadily through-out training, so together they continue to drive effective learning, with the model improving by generating well-formed subtasks that lead to correct answers. 
+
+D.7. Computational Cost Analysis 
+
+We provide a step-time comparison during training in Ta-ble D20. SFT is a single supervised pass, whereas VCoT (RL) and TARS both generate 8 rollouts per input under GRPO and are therefore slower (8.23s vs. 100.04s and 20 Q. Find something that protects the persons’ heads.     
+
+> To find the protective gear, I need to identify the headgear worn by the fencers.
+> <object_detection> [{"id":1,"class":"headgear","bbox_2d":[392,250,438,318]},{"id":2,"class":"headgear","bbox_2d":[550, 281,584,356]}]
+> </object_detection>
+> I need to check the attributes of the identified headgear to confirm it's protective.
+> <attribute_recognition> [{"id":1,"attributes":["protective"]},{"id":2,"attributes":["protective"]}] </attribute_recognition>
+> …I will select a point on the headgear to represent it.
+> <pixel_segmentation> [{"id":1,"bbox_2d":[392,250,4 38,318], "point_2d":[418,300]}, {"id":2,"bbox_2d":[550,281,584,356], "point_2d ":[574,318]}] </pixel_segmentation>
+> …I have found the protective headgear and verified its presence.
+> <summary> {"summary":"Identified and verified the protective headgear worn by the fencers."} </summary>
+> The term "something that protects the persons' heads" likely refers to the protective gear worn by the fencers, such as masks or helmets. These are typically made of materials like plastic or metal and are designed to protect the head from injury during the sport …
+> QwenVL2.5 (IoU=0.368) VCoT (RL) (IoU=0.541)
+
+TARS (IoU=0.776) SFT (IoU=0.577) GT mask 
+
+> VCoT (RL)
+
+TARS Figure D8. ReasonSeg execution example. TARS combines semantic interpretation, object grounding, attribute recognition, and pixel-level localization to resolve the referred object. Table D20. Per-step training cost. Step time is measured on 8 NVIDIA A6000 GPUs with batch size 16 and GRPO group size 8. 
+
+SFT VCoT (RL) TARS Step Time (s) 8.23 100.04 101.94 101.94s per step). Relative to free-form VCoT (RL), TARS improves cross-task transfer at negligible extra cost. 
+
+D.8. Inference computation 
+
+We conducted inference computation analysis with four A5000 GPUs and results are provided in Table D21. On CountBench, SFT, VCoT, and TARS generate 6.1, 74.8, and 289.8 tokens on average, requiring 0.11, 0.29, and 1.18 ef-fective wall-clock seconds per query, respectively. TARS decomposes the reasoning process by enumerating a se-quence of subtasks, which naturally results in longer rea-soning chains. 
+
+Table D21. Inference computation analysis on 4 A5000 GPUs. 
+
+Method output tokens wall-time / query SFT 6.06 0.114s VCoT 74.78 0.291s TARS 289.76 1.179s 
+
+## E. Discussion 
+
+E.1. Scope and Limits of the Subtask Library 
+
+To characterize the scope of the manual subtask library, we qualitatively probe inputs from an action-recognition task, outside our benchmarks. Figure E10 shows a success and a failure example. The current library does not cover the full range of subtasks across vision-language tasks, which motivates extending the subtask set in future work. 
+
+E.2. Future directions 
+
+Limitations. Our current framework uses a predefined subtask library to make intermediate reasoning parseable, automatically rewardable, and auditable without human-written traces. While this fixed vocabulary provides a con-trolled interface for studying subtask assembly, inputs or tasks that require other visual operations beyond this set, such as temporal dynamics, are not handled, as discussed in Section E.1. 
+
+Extensions. The typed, format-verifiable interface makes it easy to extend the library with operations that are central to modern VQA and MLLMs, such as text reading (OCR), depth or 3D estimation, as well as temporal operations for video. Each new operation can be added under the same schema-based reward with the same training procedure. Instead of relying on a hand-specified set, the library it-self could be discovered, merged, or adapted automatically 21 Total Reward Total Reward 
+
+Reasoning Format Reward Reasoning Format Reward 
+
+Answer Accuracy Reward Answer Accuracy Reward 
+
+Subtask Format Reward Subtask Format Reward 
+
+(a) Segmentation Task (b) Counting Task 
+
+> Figure D9. Reward learning curves during training on segmentation (left) and counting (right). From top to bottom, the rows show total reward, reasoning-format reward, answer-accuracy reward, and subtask-format reward. The reasoning-format reward saturates early, while the answer-accuracy and subtask-format rewards continue to improve.
+
+while preserving the same training interface. Rather than simply generating outputs greedily, future systems could treat typed, format-checkable subtasks as decision points in a search process, enabling planning al-gorithms such as Monte Carlo Tree Search or Tree of Thoughts [25, 53]. This could let the model explore al-ternative decompositions while using schema validity and final-answer feedback to prune poor trajectories, without re-quiring human-written reasoning traces. 22 Q. Classify the action depicted in the video 
+
+A. Opening something 
+
+<think> First, I'll understand and break down the goal of this spatial reasoning question. 
+
+<query_decomposition> {"main_query":"You are given a short video. Your task is to classify the action depicted in the video. Choose ONLY one class from the list below:", "sub_queries":[ "detect action" , "verify action" ]}</query_decomposition> Next, I'll get a high-level understanding of the scene. 
+
+<captioning> [{"caption": "A hand is seen opening a drawer, revealing various kitchen utensils and tools inside." ,"keywords":["drawer","utensils","kitchen"]}]</captioning> Now I will detect all relevant objects in the image. 
+
+<object_detection> [{"id":0, "class":"drawer", "bbox_2d":[0, 110, 504, 336]}]</object_detection> I'll now extract attributes to find the action being performed. 
+
+<attribute_recognition> [{"id":0, "attributes":[ "open" ]}]</attribute_recognition> Next, I’ll verify the spatial relationship to confirm the action. 
+
+<relation_reasoning> [{"object_1":0, "relation": "is open" , "object_2":0}]</relation_reasoning> Let me confirm the result based on bounding boxes. 
+
+<verification> {"claim":"The action is opening a drawer.", "verification":" The drawer is open, revealing utensils and tools inside.", "status":"VALID"}</verification> 
+
+<summary>{ "summary":" The action is opening a drawer, revealing various kitchen utensils and tools inside." }</summary> </think> <answer>{"answer": "Opening something" }</answer> (a) Success case. Q. Classify the action depicted in the video 
+
+A. Putting something on a surface (GT: Approaching something) 
+
+<think> First, I'll understand and break down the goal of this spatial reasoning question. 
+
+<query_decomposition> {"main_query":"You are given a short video. Your task is to classify the action depicted in the video. Choose ONLY one class from the list below:", "sub_queries":[ "detect object" , "classify action" ]}</query_decomposition> Next, I'll get a high-level understanding of the scene. 
+
+<captioning> [{"caption": "A beige mug is placed on a wooden table. The mug is stationary and there are no other objects in the frame." ,"keywords":["beige mug","wooden table"]}]</captioning> Now I will detect all relevant objects in the image. 
+
+<object_detection> [{"id":0, "class":"beige mug", "bbox_2d":[125, 68, 399, 409]}]</object_detection> I'll now extract attributes to find which object is beige. 
+
+<attribute_recognition> [{"id":0, "attributes":["beige"]}]</attribute_recognition> Next, I’ll verify the spatial relationship between the object and its surroundings. 
+
+<relation_reasoning> [{"object_1":0, "relation": "on top of" , "object_2":1}]</relation_reasoning> Let me confirm the result based on bounding boxes. 
+
+<verification> {"claim":"The beige mug is on top of the wooden table.", "verification": "The x-coordinate of the mug (starting at 125) is within the x-coordinate of the table (ending at 409), so the mug is on top of the table." ,"status":"VALID"}</verification> 
+
+<summary> {"summary": "The beige mug is identified by its color attribute, and it is on top of the wooden table." }</summary> </think> <answer>{"answer": "Putting something on a surface" }</answer> 
+
+(b) Failure case. 
+
+Figure E10. Scope of the subtask library. We illustrate the range of the current subtasks with two qualitative examples, sampled from Something-Something V2 [8]. (a) “Opening something” is handled by composing object detection, attribute recognition, and relation reasoning. (b) “Approaching something” depends on temporal dynamics not covered by the current subtasks, and is predicted as “Putting something on a surface”. 
+
+23

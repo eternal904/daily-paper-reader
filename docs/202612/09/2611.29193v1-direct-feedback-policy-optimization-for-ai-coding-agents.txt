@@ -1,0 +1,503 @@
+Title: Direct Feedback Policy Optimization for AI Coding Agents
+
+URL Source: https://arxiv.org/pdf/2611.29193v1
+
+Published Time: Tue, 24 Nov 2026 02:55:00 GMT
+
+Number of Pages: 18
+
+Markdown Content:
+# Direct Feedback Policy Optimization for AI Coding Agents (DFPO) 
+
+Fei Ding 1
+
+# Abstract 
+
+AI coding agents generate, modify, and validate code through multi-turn interactions. Existing re-inforcement learning methods often rely on sparse terminal rewards, making it difficult to assess how intermediate decisions affect task outcomes, and group-relative methods also require repeated sam-pling for each task. We propose Direct Feedback Policy Optimization (DFPO), a single-trajectory reinforcement learning algorithm that trains di-rectly from a single trajectory. DFPO achieves higher task resolution rates than GSPO under matched base models and execution harnesses. 
+
+# 1. Introduction 
+
+AI coding agents must interpret requirements, implement features, modify code, and validate their work in a real workspace. Executable tests provide acceptance signals for these tasks. Repository repair benchmarks, for example, require a final patch to fix the target issue while preserving existing behavior (Jimenez et al., 2023; Badertdinov et al., 2025; OpenAI, 2024). A complex repository repair task can take about an hour before final validation reveals the outcome. In the terminal-reward setting, the learner receives a single task-level reward for the entire episode, issued only at termination. An ex-ecution trajectory often contains useful implementations, unproductive attempts, and edits that introduce regressions. This sparse and delayed reward makes it difficult to tell which intermediate decisions contributed to success and which led to failure. Assigning the same terminal reward to all generated tokens updates these behaviors in the same direction. A failed test provides feedback that can be reused. Given the original output at the point of failure, the error, and the repository state, the model can rewrite part of its his-tory, replay the affected commands, and check the local change with the same test. This decomposes credit assign-     
+
+> 1Alibaba Group. Correspondence to: Fei Ding
+> <dignfei@gmail.com >.
+> Preprint. November 24, 2026.
+
+ment into two questions that can be checked directly. Local tests determine which version to retain, and final validation assesses the result of the entire task. Local tests and text alignment identify which tokens to update and which ver-sion to prefer. The terminal training reward determines the update weights. Figure 1 compares the sources of credit assignment in GRPO, PPO, and DFPO. 
+
+Our contributions. We propose DFPO, which combines test-validated history rewriting at inference time with token-level reinforcement learning. It generates training signals directly from a single trajectory to mitigate long-horizon credit assignment. Experiments show that the full DFPO method improves repository repair resolution rates and still outperforms GSPO under a shared history rewriting and replay protocol. 
+
+# 2. Related Work 
+
+Verifiable rewards and single-trajectory training. PPO clips the policy probability ratio to constrain updates (Schul-man et al., 2017). GRPO estimates relative advantages from multiple responses to the same problem (Shao et al., 2024), and GSPO uses a length-normalized sequence probability ratio (Zheng et al., 2025). SPO initializes a reward baseline for each prompt from multiple offline samples, then gener-ates one new trajectory whenever that prompt is selected online and updates its baseline with rewards collected for that prompt (Xu & Ding, 2025). SAO samples one trajectory per problem. In asynchronous agent training, it estimates token-level advantages with a value model and GAE that skips tool observations (Hou et al., 2026). DFPO constructs token-level signals from locally validated repair pairs within a single task launch and weights them by that task’s terminal reward. 
+
+Trajectory editing and replay. IOP requires multiple tra-jectories to construct training signals (Ding et al., 2026a). IBPO compares reasoning paths for the same problem and uses the resulting signals for sequence-level reward shap-ing or token-level gradient masking (Ding et al., 2026d). AgentRewind restores the conversation and workspace to-gether (Zhuang et al., 2026). DFPO uses local tests to accept rewrites of the execution history, resumes the task from the revised context, and uses the same terminal reward to weight 1arXiv:2611.29193v1 [cs.LG] 22 Nov 2026 DFPO for AI Coding Agents    
+
+> Figure 1. Sources of credit assignment. The three mountain paths show independent rollouts for the same task. The summit markers are sparse terminal scores, from which GRPO estimates group-relative advantages (Shao et al., 2024). Solid lines below the paths show unequal rollout durations. Dashed lines show how long earlier rollouts wait for the slowest under synchronous grouping (Khan et al., 2026). The PPO gauge and waveform illustrate how value estimation errors can introduce noise into advantage estimates (Schulman et al., 2017; 2015). Orange token blocks mark irrelevant positions that may be updated without a local mask. The DFPO wave shows one task trajectory. The environment reward is zero before termination, and the task receives score Rat the endpoint. The teal magnifier shows how local feedback focuses updates on a few tokens.
+
+comparisons involving the original trajectory, the spliced trajectory, and repair attempts. 
+
+Execution feedback and process supervision. Code ex-ecution can provide intermediate correctness checks and failure diagnostics (Jain et al., 2023; H¨ ubotter et al., 2026). ECHO uses actual terminal outputs as targets for predict-ing environment responses to actions (Shrivastava et al., 2026). ExecCritic generates and validates tests for repos-itory repair training (Tao et al., 2026a). EqLen constructs equal-length reasoning segments and updates only the to-kens that participate in each comparison (Ding et al., 2026c). State commitment learning compares downstream outcomes when temporary reasoning is retained or erased, training the model to preserve the state needed for later reasoning (Ding et al., 2026b). DFPO uses observed errors to guide local rewrites and validates revisions through replay and tests, forming contrastive supervision on assistant tokens. Appendix A covers additional related work, from policy optimization to learning from real user feedback. 
+
+# 3. Direct Feedback Policy Optimization 
+
+Figure 2 shows how local validation produces training pairs within a single task and how the terminal reward weights updates at the edited token positions. 
+
+3.1. Rewriting and Repair Within a Single Execution 
+
+In each data collection round, each coding task is launched once from the initial workspace, with one main trajectory that can be resumed after repair. Inference, testing, rewrit-ing, command replay, and final validation share the same execution deadline. The deliverable in the repository repair experiments is a code patch. 
+
+Collecting failure evidence. At step t, the agent imple-ments a feature, writes a test for it, and runs that test. If it passes, the agent moves on to the next task item. If it fails, we retain the original model output, input prefix, and actual tool observations. We denote this trajectory segment by τ orig  
+
+> t
+
+and the test error by e0.2DFPO for AI Coding Agents                               
+
+> Figure 2. Trajectory splicing and token-level training in DFPO. The ribbon shows the Tsteps of one task. The red segment marks a local test failure at step t. The teal segment replaces the original output at that same step. The environment gives reward rT=Ronly at step
+> T. With discount factor γ= 1 , the return at every step tis Gt=R. The repair context concatenates prefix Ptand repair segment Sk.We apply the rewrite command in Skto the original record, replay the affected actions, and compare the original and candidate using results from the same test version. We retain the original prefix, splice in the validated assistant output (teal) with tool observations from replay, and resume execution only if the original fails, the candidate passes, and the model flags no test gaming. Dashed stitches in the lower ribbons mark substitution b→xand insertion y. A gap contributes no update. The retry comparison requires both a failed and an accepted version. The accepted-side mask takes the union of edited positions across all alignments. Only tasks with R > 0contribute updates. Gold braces show how each step’s return weights both sides of its training comparisons, and clipping applies to masked assistant tokens.
+
+Rewriting and replay. The repair prefix Pt contains τ orig  
+
+> t
+
+,
+
+e0, and other information relevant to the repair. The exe-cution trajectory is stored in a file. Given Pt, the model generates a repair segment S1 with its repair plan and a command C1 that edits earlier assistant outputs in the trajec-tory file. We apply C1 to a working copy of the file, replay the affected code-editing commands to apply the revision to the repository workspace, and run the local test. The local test may be revised. After a test change, we revalidate the original and revised versions with the same test version. When the test is unchanged, we reuse the original version’s test result. The same policy model that generates the revi-sion checks it for test gaming against the task requirements and the changes to the code and tests, including whether weakened assertions bypass a requirement. We accept the revision only if the original fails, the revision passes, and the check flags no test gaming. If we accept the first revision, we set S∗ = S1. For a rejected revision, we record the actual execution error or validation feedback as e1.
+
+Retrying repairs and resuming execution. For each retry, the model uses ek to rewrite the entire repair segment 
+
+Sk, including its reasoning and editing command, yielding 
+
+Sk+1 . The repair context concatenates Pt with the corre-sponding version. We retain the earlier failed versions and use the command in Sk+1 to construct a candidate from the original record, then replay and validate it under the same acceptance rule. We denote the accepted version by 
+
+S∗. We splice the validated assistant output back into its original position, replace the affected tool observations with the actual replay results, and resume from this context to obtain τ splice  
+
+> t
+
+. The training pair thus shares the unchanged prefix, with each side retaining its own conditioning context and actual tool execution record. 
+
+Final validation. During training, each submission runs the training validation suite. If validation fails with time remaining, the agent continues repairing and tries again. Local validation determines whether a revision can be used to resume execution and form a training pair. We use a stan-3DFPO for AI Coding Agents 
+
+dard episodic reinforcement learning setup with terminal rewards, treating each coding task as an episode of T steps. The scalar reward rk is zero before termination, and the terminal reward is the environment score rT = R. With undiscounted returns ( γ = 1 ), the sampled return from each step t is Gt = PTk=t rk = R. We retain tasks with R > 0
+
+for updates and use each step’s return to weight its local training pairs. Tasks with R ≤ 0 are skipped during updates. 
+
+3.2. Edit-Distance Masks 
+
+DFPO uses a two-sided edit mask that marks edited posi-tions in the original and spliced versions. Let yorig  
+
+> t
+
+and 
+
+ysplice  
+
+> t
+
+denote the assistant token sequences compared on the two sides of the main training pair. We compute a short-est token-level Levenshtein edit script (Wagner & Fischer, 1974) 
+
+Et = EditOps( yorig  
+
+> t
+
+, y splice  
+
+> t
+
+)= (( u1, v 1), . . . , (uM , v M )) . (1) A substitution records a position on each side. A deletion sets vk = ⊥, and an insertion sets uk = ⊥. Matching tokens are excluded from the edit script. The positions of all edits define a mask for each side 
+
+Sorig  
+
+> t
+
+= {uk : 1 ≤ k ≤ M, u k̸ = ⊥} ,
+
+Ssplice  
+
+> t
+
+= {vk : 1 ≤ k ≤ M, v k̸ = ⊥} ,mbt,j = 1{j ∈ S bt }, b ∈ { orig , splice }. (2) The shared history and tool observations provide condition-ing context for scoring. The edit masks identify the assistant tokens that contribute directly to the policy loss. Local vali-dation determines the preference direction, and the selected tokens on each side share the contrastive weight set by the terminal score. The local test returns a pass or fail result for the candidate version. We do not claim that the edit mask identifies the causal effect of any individual edit on the test outcome. 
+
+3.3. Paired-Trajectory Loss for the Main Task 
+
+At the start of each collection round, we freeze the old policy 
+
+πold . Let abt,j be the target token at position j on side b of the training pair, and let cbt,j be its prefix on that side. The current-to-old policy probability ratio is 
+
+ρbt,j (θ) = πθ (abt,j | cbt,j )
+
+πold (abt,j | cbt,j ) . (3) For the original tokens and those sampled after the splice, we use the old policy probabilities recorded at sampling time. The training distribution of directly rewritten tokens is induced by generating rewrite commands, replaying the af-fected operations, and applying local validation. The model generates rewrite commands conditioned on the original out-put and the observed error. Once a revision is accepted, the spliced trajectory includes the rewritten assistant output and the actual tool observations from replay. At scoring time, the frozen old policy assigns the denominator of Equation (3), a reference probability under the post-splice prefix csplice  
+
+> t,j
+
+.The resulting ratio defines a clipped contrastive surrogate over the fixed repair pairs and scoring prefixes. Let ρ = ( ρj )j∈M be the probability ratios at positions selected by mask M, and let w be the signed weight. For a nonempty mask, we clip the ratios at the lower bound 
+
+1 − ϵlow and the upper bound 1 + ϵhigh , and average the tokenwise surrogate 
+
+¯ρj = min {1 + ϵhigh , max {1 − ϵlow , ρ j }} ,
+
+Clip( ρ, w ) = 1
+
+|M| 
+
+X
+
+> j∈M
+
+min {wρ j , w ¯ρj }.
+
+For an empty mask, Clip( ρ, w ) = 0 . Let ρ+ and ρ− de-note the masked ratios on the spliced and original sides, respectively. For retained tasks, local validation determines the preference direction, and the positive terminal score R
+
+sets the weight magnitude. We assign +R to the accepted spliced version and −R to the original version, yielding 
+
+Lmain  
+
+> t
+
+= − Clip( ρ+, +R) − Clip( ρ−, −R). (4) Substituting R < 0 would make the weight +R on the spliced version negative and the weight −R on the original version positive, reversing the preference established by local validation. We preserve this preference direction by retaining only tasks with R > 0 for updates. For steps without a repair pair, we set Lmain  
+
+> t
+
+= 0 .
+
+3.4. Repair Comparisons and Total Loss 
+
+Let S1, . . . , S n be the failed repair segments at step t, and let S∗ be the version that eventually passes. The passing version receives contrastive weight +R, and each failed version receives −R/n , so the failed versions’ weights sum to −R. We align each failed version with S∗. Each failed version uses its own edit mask, and the passing version uses the union of the positions selected on its side across all alignments. We score all repair segments under Pt. If the sampling prefix differs from the scoring prefix, we recompute the denominator with the frozen old policy under the scoring prefix to obtain a proxy ratio for clipping. With ρ∗ and ρk
+
+denoting the ratios at the masked positions of the passing and failed versions, the retry loss is 
+
+Lretry  
+
+> t
+
+= − Clip( ρ∗, +R) −
+
+> n
+
+X
+
+> k=1
+
+Clip( ρk, −R/n ). (5) 4DFPO for AI Coding Agents 
+
+The repair term is 0 when the first repair passes or when no repair passes validation. Let B be the number of tasks with a positive terminal score in the batch. For B > 0, the task and batch losses are 
+
+Ltask (θ) = X
+
+> t
+
+(Lmain  
+
+> t
+
++ Lretry  
+
+> t
+
+),
+
+Lbatch (θ) = 1
+
+B
+
+> B
+
+X
+
+> b=1
+
+L(b)task (θ). (6) We skip the batch update when B = 0 .
+
+# 4. Repository Repair Experiments 
+
+Model and training. We use Qwen3.5-35B-A3B as the base model and update its parameters with rank-32 LoRA (Hu et al., 2021), using a learning rate of 2 × 10 −5 for repos-itory repair. Our main experiments use the SWE-mini har-ness and 400 SWE-rebench entries published before 2026 for training (Badertdinov et al., 2025). Base uses the initial weights. GSPO, GSPO + BASIS, and DFPO use the same base model and harness. We match training compute across methods by total end-to-end GPU hours. For each trained method, we use three distinct random seeds for training and report the mean evaluation score across the three runs. BASIS (Gong et al., 2026a) samples one rollout per selected task at each online training step and estimates the reward baseline from other tasks in the batch. Collecting the offline reference rollouts counts toward the matched GPU-hour budget. 
+
+Training reward. The training reward adds credit for pass-ing target repair tests and subtracts a penalty for failing re-gression tests. Let NF2P > 0 be the total number of target repair tests, npass F2P the number of those tests that pass, and 
+
+nfail P2P the number of regression tests that fail. Normalizing both counts by the total number of target repair tests gives the terminal reward 
+
+R = 1 .5 npass F2P − nfail P2P 
+
+NF2P 
+
+. (7) The penalty is zero when all regression tests pass. Passing some target repair tests can yield a positive score after the penalty, allowing tasks that fall short of strict resolution to contribute to training. 
+
+Evaluation. The SWE-rebench holdout set contains 110 problems released after March 2026. We attempt each prob-lem three times at temperature 0.7 and report the strict res-olution rate (avg@3). SWE-bench Verified contains 500 problems, with one attempt per problem (OpenAI, 2024). The evaluator runs its dedicated tests only after the agent submits its final patch and withholds the results from the agent. Strict resolution requires all fail-to-pass tests to pass  
+
+> Table 1. Strict resolution rates in SWE-mini (%). All methods use Qwen3.5-35B-A3B.
+
+Method SWE-rebench Verified 110 problems 500 problems Base 17.3 44.2 GSPO 19.4 48.5 GSPO + BASIS 21.1 51.7 DFPO 28.5 62.4  
+
+> Table 2. Strict resolution rates in OpenHands SDK on SWE-bench Verified (%).
+
+Base (Step 0) GSPO DFPO 64.0 69.2 78.2 
+
+and all pass-to-pass tests to remain passing. We report the fraction of attempts that satisfy this criterion. The environ-ment’s scoring rule determines the terminal training reward 
+
+R.
+
+Main results. GSPO improves on the initial base model on both benchmarks, and GSPO + BASIS improves the resolution rates further. DFPO achieves the highest strict resolution rate on both benchmarks (Table 1). 
+
+OpenHands SDK comparison. The OpenHands SDK experiments use Qwen3.5-35B-A3B and 2,699 OpenSWE training tasks. Evaluation uses temperature 0.7, at most 200 interaction turns per problem, and a context budget of 200K tokens. In this harness, GSPO post-training improves on the initial base model, and DFPO achieves a higher resolution rate than GSPO (Table 2). 
+
+Ablation design for history rewriting and the training objective. Table 3 lists the groups in SWE-mini. Groups A and B use the same initial weights, test access, and task time limits. After a local test fails, both agents can use the error to generate repair actions and rerun the test. Group A edits code in the current workspace and appends the new actions to its history. Group B can edit earlier assistant outputs in its trajectory file, replay the affected commands in the workspace, and resume from the validated context. Groups C and D compare GSPO and DFPO under compa-rable training budgets, with the same history rewriting and replay protocol during training and evaluation. The component ablations use full DFPO (D) as the reference. Group E retains the repair retry procedure and removes the retry loss. Group F computes the loss on all assistant tokens in the compared segments. Group G assigns a fixed positive weight to the retained tasks and keeps the contrastive form of the main and retry losses. 5DFPO for AI Coding Agents  
+
+> Table 3. Ablations of history rewriting, the training objective, and DFPO components in SWE-mini. Strict resolution rate is measured on the SWE-rebench holdout set (avg@3).
+
+Group Training setting History rewrite and replay at evaluation Resolution rate (%) A Initial base model Off 17.3 B Same base as A On 17.6 C GSPO with rewrite On 21.8 D DFPO with rewrite On 28.5 
+
+E DFPO w/o retry loss On 25.5 F DFPO w/o mask On 24.8 G DFPO with fixed R On 26.4 H Masked SFT On 24.2 I DFPO, strict gate On 27.6 Masked SFT (H) reuses the repair pairs, scoring prefixes, and edit masks used for updates in group D. It uses the same base model and update budget, computing cross-entropy only on the masked tokens of the passing versions. Strict success gating (I) keeps the DFPO objective and further restricts updates to positive-score tasks that pass all target repair and regression tests. 
+
+Ablation results. Enabling history rewriting and replay at evaluation yields a small increase in strict resolution rate for the same base model (A versus B). With the evaluation protocol held fixed, GSPO post-training improves the resolu-tion rate (B versus C). Under the shared rewriting and replay protocol during training and evaluation, DFPO outperforms GSPO (C versus D) by a larger margin than the gain from enabling rewriting and replay for the base model (Table 3). Retaining the retry procedure and removing the retry loss (E) lowers the strict resolution rate, indicating that contrast-ing passing and failed repairs provides useful supervision. The edit mask converts coarse-grained response-level sig-nals into token-level signals, reducing the number of tokens that directly contribute to the loss. The component ablation shows that removing the edit mask lowers the strict resolu-tion rate. Assigning a fixed positive weight to retained tasks (G) lowers the resolution rate, suggesting that weighting tasks by their terminal scores helps in this setting. With the same repair pairs and edit masks, the contrastive objective in full DFPO achieves a higher strict resolution rate than masked SFT (H), which learns only from tokens in pass-ing versions. Strict success gating (I) slightly lowers the strict resolution rate, suggesting that retaining positive-score tasks that fall short of strict resolution helps training in this setting. 
+
+# 5. Discussion and Limitations 
+
+DFPO uses test feedback to select validated revisions and the terminal reward to weight training. The token mask iden-tifies local update positions, while the shortest edit script measures textual differences and the local tests cover only the behaviors they exercise. Replay requires reconstruction of the repository state and tool observations. Changes to external dependencies and flaky tests can undermine this consistency. For directly rewritten tokens, the statistical properties of the proxy probability ratio depend on the re-lationship between the rewriting process and the old policy under the scoring prefix. DFPO counts trajectory editing, command replay, and reval-idation of both versions after a test change toward the task time limit. Training also requires rescoring rewritten tokens with the frozen old policy. The A/B comparison uses a common task time limit. Actual wall-clock time depends on the amount of generation, the scope of replay, and the number of test invocations. Comparing those costs requires measured runtimes. This study focuses on code repository repair. Our contribu-tion is to introduce DFPO and demonstrate its effectiveness on this task. Extending DFPO to other domains remains future work. This scope limitation does not invalidate the contribution of this work. 
+
+# 6. Conclusion 
+
+DFPO uses tests to trigger and validate rewrites within a sin-gle coding task, constructing token-level supervision from the original and revised trajectories and from repair attempts. Final validation supplies the shared reward for these compar-isons, and edit-distance masks focus updates on the tokens that differ. Repository repair experiments demonstrate the method’s effectiveness across execution harnesses. 
+
+# AI Disclosure Statement 
+
+We used generative AI only for LaTeX typesetting and trans-lation. 
+
+# Impact Statement 
+
+This work uses software tests to train AI coding agents and can reduce the cost of collecting separate supervision for intermediate actions. Generated code may still contain defects, and weak test suites can miss erroneous behavior outside their coverage. The method validates revisions in an isolated working copy and uses final validation to weight the training signal. Deployment still requires project-level tests and human review. 6DFPO for AI Coding Agents 
+
+# References 
+
+Badertdinov, I., Golubev, A., Nekrashevich, M., Shevtsov, A., Karasik, S., Andriushchenko, A., Trofimova, M., Litv-intseva, D., and Yangel, B. SWE-rebench: An Automated Pipeline for Task Collection and Decontaminated Eval-uation of Software Engineering Agents. arXiv preprint arXiv:2505.20411 , 2025. Ding, F., Zhang, Y., Liu, R., Liao, Y., Zeng, Z., wang, S., and Yang, H. Internalizing Outcome Supervision into Process Supervision: A New Paradigm for Reinforcement Learn-ing for Reasoning. arXiv preprint arXiv:2605.05226 ,2026a. Ding, F., Zhang, Y., Liu, R., Liao, Y., Zeng, Z., and Yang, H. State commitment learning: training language models to distinguish computation from memory. arXiv preprint arXiv:2606.05201 , 2026b. Ding, F., Zhang, Y., Liu, R., Liao, Y., Zeng, Z., Yang, H., Wang, S., and Liao, L. Rethinking the Compar-ison Unit in Sequence-Level Reinforcement Learning: An Equal-Length Paired Training Framework from Loss Correction to Sample Construction. arXiv preprint arXiv:2604.17328 , 2026c. Ding, F., Zhang, Y., Wang, Y., and Zeng, Z. Reducing Credit Assignment Variance via Counterfactual Reasoning Paths. In Advances in Neural Information Processing Systems ,2026d. URL https://openreview.net/forum ?id=fUJHl1y866 .Gong, S., Xu, E., Ye, K., Livieri, G., Quinzan, F., and Shi, C. BASIS: Batchwise Advantage Estimation from Single-Rollout Information Sharing for LLM Reasoning. arXiv preprint arXiv:2605.27293 , 2026a. Hou, Z., Li, Y., Tang, J., and Dong, Y. Single-Rollout Asynchronous Optimization for Agentic Reinforcement Learning. arXiv preprint arXiv:2607.07508 , 2026. Hu, E. J., Shen, Y., Wallis, P., Allen-Zhu, Z., Li, Y., Wang, S., Wang, L., and Chen, W. LoRA: Low-Rank Adaptation of Large Language Models. arXiv preprint arXiv:2106.09685 , 2021. H¨ ubotter, J., L¨ ubeck, F., Behric, L., Baumann, A., Bagatella, M., Marta, D., Hakimi, I., Shenfeld, I., Buening, T. K., Guestrin, C., and Krause, A. Reinforcement Learning via Self-Distillation. arXiv preprint arXiv:2601.20802 ,2026. Jain, A., Adiole, C., Chaudhuri, S., Reps, T., and Jermaine, C. Coarse-Tuning Models of Code with Reinforcement Learning Feedback. arXiv preprint arXiv:2305.18341 ,2023. Jimenez, C. E., Yang, J., Wettig, A., Yao, S., Pei, K., Press, O., and Narasimhan, K. SWE-bench: Can Language Models Resolve Real-World GitHub Issues? arXiv preprint arXiv:2310.06770 , 2023. Khan, A. A., Ahmed, A., Fayyaz, Z., Di, S., Hong, M., and Anwar, A. Faster Synchronous On-Policy RL via Straggler-Aware Group Sizing. arXiv preprint arXiv:2606.02218 , 2026. OpenAI. Introducing SWE-bench Verified. Benchmark release, 2024. URL https://openai.com/index /introducing-swe-bench-verified/ .Schulman, J., Moritz, P., Levine, S., Jordan, M., and Abbeel, P. High-Dimensional Continuous Control Us-ing Generalized Advantage Estimation. arXiv preprint arXiv:1506.02438 , 2015. Schulman, J., Wolski, F., Dhariwal, P., Radford, A., and Klimov, O. Proximal Policy Optimization Algorithms. 
+
+arXiv preprint arXiv:1707.06347 , 2017. Shao, Z., Wang, P., Zhu, Q., Xu, R., Song, J., Bi, X., Zhang, H., Zhang, M., Li, Y. K., Wu, Y., and Guo, D. DeepSeekMath: Pushing the Limits of Mathematical Reasoning in Open Language Models. arXiv preprint arXiv:2402.03300 , 2024. Shrivastava, V., Kauffmann, P., Awadallah, A., and Papail-iopoulos, D. ECHO: Terminal Agents Learn World Mod-els for Free. arXiv preprint arXiv:2605.24517 , 2026. Tao, L., Peng, B., Wang, H., Wang, H., Cheng, H., Yao, W., Wu, Q., Ge, T., Li, S., and Gao, J. ExecCritic: Learn to Test, Test to Improve for Coding Agents. arXiv preprint arXiv:2609.09133 , 2026a. Wagner, R. A. and Fischer, M. J. The string-to-string correc-tion problem. Journal of the ACM , 21(1):168–173, 1974. doi: 10.1145/321796.321811. Xu, Z. and Ding, Z. Single-stream Policy Optimization. 
+
+arXiv preprint arXiv:2509.13232 , 2025. Zheng, C., Liu, S., Li, M., Chen, X.-H., Yu, B., Gao, C., Dang, K., Liu, Y., Men, R., Yang, A., Zhou, J., and Lin, J. Group Sequence Policy Optimization. arXiv preprint arXiv:2507.18071 , 2025. Zhuang, Y., Chen, K., Duan, Y., Zheng, S., Li, J., and Zhang, X.-Y. AgentRewind: Recoverable Execution for Long-Horizon LLM Agents. arXiv preprint arXiv:2608.14380 ,2026. 7DFPO for AI Coding Agents 
+
+# A. Extended Related Work 
+
+A.1. Policy Learning and Preference Optimization SFT uses demonstration responses as targets and increases the log probability of each target token under its corresponding prefix (Shao et al., 2024). 
+
+On-policy distillation / GKD lets the student generate its own responses, then updates it using the teacher’s predictions at the prefixes the student visits (Agarwal et al., 2023). 
+
+RFT and Online RFT filter model outputs using correctness rules and train the model to imitate responses that pass verification. The online variant continually samples from the current policy (Shao et al., 2024). 
+
+REINFORCE weights the log-probability gradients of sampled actions by sampled returns to increase the policy’s expected return (Williams, 1992). 
+
+GAE estimates an action’s advantage by exponentially weighting subsequent temporal-difference residuals (Schulman et al., 2015). 
+
+PPO constrains policy updates with a clipped current-to-old policy probability ratio and is often used with a critic and GAE (Schulman et al., 2017). 
+
+GRPO samples several responses to a problem, estimates relative advantages from within-group reward statistics, and updates the model with a clipped policy objective (Shao et al., 2024). 
+
+Verifiable rewards in DeepSeek-R1 compute correctness scores from reference answers or program tests and combine them with format constraints to train a reasoning policy (DeepSeek-AI et al., 2025). 
+
+GSPO clips a length-normalized probability ratio between the current and old policies for the full response (Zheng et al., 2025). 
+
+DPO directly optimizes the generative policy with a binary preference loss based on the difference between preferred and dispreferred responses’ log-probability ratios relative to a fixed reference policy (Rafailov et al., 2023). 
+
+2-GRPO reduces the group to two responses, applies positive and negative advantages when one succeeds and one fails, and relates this update to DPO through their contrastive gradients (Wu et al., 2025). 
+
+A.2. Single-Trajectory Sampling, Baseline Estimation, and Distribution Matching SPO (Single-stream Policy Optimization) initializes each prompt’s baseline with the mean reward of n0 responses sampled from the initial policy before online training, with n0 = 8 in the original experiments. At a prompt’s first online visit, SPO subtracts the initial baseline from the new trajectory’s reward to compute its advantage and then updates the baseline with the new reward. Later visits generate fresh trajectories, using the stored baseline and adjusting the weight of past rewards according to the policy’s KL divergence (Xu & Ding, 2025). 
+
+VAPO improves value estimation and advantage computation for long reasoning tasks to address critic bias, variable trajectory lengths, and sparse rewards (Yue et al., 2025). 
+
+SAO (Single-Rollout Asynchronous Optimization) samples one trajectory per problem in asynchronous agent reinforce-ment learning, estimates token-level advantages with a value model and GAE that skips environment observations, and masks tokens whose policy deviation from the sampling policy exceeds a threshold (Hou et al., 2026). 
+
+BASIS samples one response per problem online in each round, initializes values from offline reference-policy samples, and corrects the per-problem baseline with rewards from other problems in the batch (Gong et al., 2026a). 
+
+SR-PPO uses an online critic as a prefix baseline and estimates Pass@ k gradient weights so that training with one trajectory per problem emphasizes problems with low success rates (Che et al., 2026). 
+
+MSSR uses a Beta baseline and adjusts advantages based on output entropy to stabilize single-trajectory training on multimodal tasks (Liu et al., 2025). 
+
+Kernelized AE applies kernel smoothing to rewards for the same problem across rounds, estimating problem value when few responses are sampled per problem (Gong et al., 2026b). 8DFPO for AI Coding Agents 
+
+Shrinkage Baselines shrink the same-problem reward mean toward the mean across problems, reducing the variance of baselines estimated from few samples of the same problem (Zeng et al., 2025). 
+
+ReMax generates a sampled and a greedy response to each problem, using the greedy reward as the REINFORCE baseline for the sampled response (Li et al., 2023). 
+
+A*-PO estimates optimal values from offline reference-policy samples, samples one online response per problem, and fits an optimal advantage with least squares (Brantley et al., 2025). 
+
+REINFORCE++ normalizes advantages across the training batch. The basic version supports one sample per problem, and the local-baseline variant uses multiple samples for the same problem (Hu et al., 2025). 
+
+RLOO uses the mean reward of the other responses to the same problem as a baseline. With one success and n failures, the successful response has advantage +1 and each failed response has advantage −1/n (Ahmadian et al., 2024). 
+
+OPO uses a length-weighted mean reward across responses to the same problem as a baseline, then performs on-policy updates on samples from the current policy (Hao et al., 2025). 
+
+SNIB divides each full-response current-to-old policy probability ratio by the batch mean ratio and combines this with a batch-mean reward baseline for clipped updates (Shao et al., 2026). 
+
+Twisted SMC uses a learned potential for future reward to weight and resample prefixes during decoding, approximating a specified target distribution (Zhao et al., 2024). 
+
+GFlowNet language-model fine-tuning uses a subtrajectory balance objective to train the model to sample from a reward-defined target posterior while retaining multiple plausible solutions (Hu et al., 2023). 
+
+BRAIn samples responses from a proposal distribution and uses self-normalized importance sampling and a baseline to train the model to match a reward-conditioned posterior (Pandey et al., 2024). 
+
+A.3. Trajectory Rewriting, Rollback, and Repair SCoRe learns from the model’s own multi-turn correction trajectories via online reinforcement learning and uses reward improvements to encourage correction of the first response (Kumar et al., 2024). 
+
+IBPO (Implicit Behavior Policy Optimization) extracts correction signals from counterfactual comparisons of reasoning paths for the same problem. It uses these signals for sequence-level reward shaping or token-level gradient masking. When the comparison signal offsets some of the terminal reward noise and the shaping weight is suitable, reward shaping can reduce the variance of centered advantages before normalization (Ding et al., 2026d). 
+
+FC-SWE resets the repository after an unsuccessful attempt, resamples conditioned on the failed patch and validation feedback, and estimates advantages using each complete attempt’s own validation result (Liufu et al., 2026). 
+
+Counterfactual Distillation branches at a past decision, uses reflection to generate an alternative action, and trains the model to reproduce it from the original prefix. The online version also learns the reflections that lead to success (Ge et al., 2026). 
+
+AgentRewind jointly restores the conversation context and workspace from aligned checkpoints, then resumes execution with lessons from the failed attempt (Zhuang et al., 2026). 
+
+Generator-Assistant Stepwise Rollback uses an auxiliary model to locate the failed step, then rolls back and replays a useful action prefix to resume execution (Li et al., 2025). 
+
+CausalFlow replaces candidate steps in failed trajectories and replays downstream computation. It uses minimal corrections that change the final outcome to construct step-level contrastive samples (Bonagiri et al., 2026). 
+
+SWE-Replay reuses previous exploration records at inference time and branches again from selected steps, reducing the cost of resampling full repository repair trajectories from scratch (Ding & Zhang, 2026). 
+
+Cleaning an Agent’s History Hurts When the World Still Holds the Error varies the history and environment state in controlled comparisons and finds that consistency between the rewritten history and actual environment state affects the agent’s success after resuming (Pakhomov et al., 2026). 9DFPO for AI Coding Agents 
+
+CompactionRL jointly trains task execution and context summarization, using cross-segment advantage corrections to propagate terminal rewards to outputs before and after compaction (Li et al., 2026b). 
+
+GLM-5 computes token probability ratios directly from rollout logs during asynchronous agent reinforcement learning and masks policy gradients for tokens that fall outside the allowed bounds (GLM-5-Team et al., 2026). 
+
+GLM-5.2 uses critic-based PPO on individual rollouts to optimize token-level advantages in long-horizon agent reinforce-ment learning and includes subtrajectories produced by compaction in training (Z.ai, 2026). 
+
+HP-RLVR constructs hindsight prefixes from the continuations and validation feedback of completed trajectories and weights single-trajectory updates by differences between the pre-outcome and hindsight token distributions (Chen et al., 2026). 
+
+Correctable Fork Tokens uses a branch that sees the correct answer to locate key decision tokens such as tool names and parameters, then uses verification results to assign credit to them (Yin, 2026). 
+
+RLMEC uses a minimal-edit constraint to train a generative reward model that rewrites incorrect answers and then uses that model to provide token-level reinforcement learning signals (Chen et al., 2024). 
+
+TLCR uses Levenshtein alignment between original and rewritten responses to create token preference labels, then trains a discriminator to output continuous token rewards (Yoon et al., 2024). 
+
+FIGA compares responses of different quality and converts token- or phrase-level differences into fine-tuning supervision (Guo et al., 2024). 
+
+A.4. Execution Feedback and Process Rewards CodeRL trains a critic to predict the functional correctness of generated programs and uses its scores as dense feedback for program synthesis. At inference time, it uses unit test outcomes and critic scores to guide regeneration (Le et al., 2022). 
+
+RLTF uses program-level test outcomes and error locations as rewards at different granularities in online reinforcement learning (Liu et al., 2023). DFPO uses local test failures to trigger history rewrites and reruns the same test to construct training pairs from failed and passing segments. 
+
+StepCoder breaks code generation into a curriculum of completion tasks and restricts policy updates to executed code segments (Dou et al., 2024). DFPO compares segments before and after a locally verified repair and applies edit-distance masks to the differing assistant tokens. 
+
+Afterburner iteratively revises programs using sandbox measurements such as runtime and peak memory. Its GRPO reward includes functional correctness and efficiency gains (Du et al., 2025). DFPO uses functional tests to verify local repairs and the final task reward to weight the resulting comparisons. 
+
+AEGIS turns issue descriptions into executable bug reproduction scripts (Wang et al., 2025). These scripts illustrate one way to obtain the local failure evidence that DFPO uses to trigger and verify trajectory rewrites. 
+
+EqLen constructs equal-length reasoning segments as the comparison units for group-relative reinforcement learning. A segment mask restricts updates to newly generated tokens that participate in the comparison (Ding et al., 2026c). 
+
+State commitment learning compares downstream correctness with temporary reasoning retained or erased, training the model to write information needed for later reasoning into persistent state (Ding et al., 2026b). 
+
+CodeLift balances test scores by grouping behaviors, compares new fixes and regressions across repository snapshots, and assigns local credit to the corresponding action segments (Xu et al., 2026b). 
+
+RLCSF / Lanser-CLI converts changes in compilation, type diagnostics, and edit checks across adjacent tool actions into replayable process rewards (Zhang & Contributors, 2025). 
+
+RLCF uses a compiler to check code and a language model to compare candidate code with a reference implementation, then uses both sources of feedback to train code models with reinforcement learning (Jain et al., 2023). 
+
+TaPR runs the same task-provided hidden tests on each round, assigning process rewards based on changes in the pass rate between adjacent code versions and adding a bonus for passing all tests (Liu et al., 2026). 10 DFPO for AI Coding Agents 
+
+VeRPO weights tests by their difficulty as observed during training, using weighted partial test success in each round to provide dense rewards (Wang et al., 2026). 
+
+CodeDance directly penalizes failed Python calls at each turn and combines that signal with the answer reward for the entire trajectory (Song et al., 2025). 
+
+MIST-RL rewards the test generator according to how many previously undetected faulty program variants a new test catches (Zhu et al., 2026). 
+
+ExecCritic uses a separate model to generate tests, freezes the tests once validated, and trains the repository repair policy with feedback from repeated runs of the same test (Tao et al., 2026a). 
+
+TDD-Agent first generates executable tests, then iteratively revises the implementation and tests using execution feedback (Yu et al., 2026). 
+
+ZeroCoder cross-executes self-generated programs and tests, estimates reliable candidates from the pass matrix, and jointly trains the code and test models (Fan et al., 2026). 
+
+ECHO treats actual terminal outputs as prediction targets and adds a cross-entropy loss on environment observation tokens to the policy-gradient objective (Shrivastava et al., 2026). 
+
+SDPO (execution feedback) adds error messages and other feedback to a hindsight teacher prefix for the same model, then distills the resulting token distribution back into the original policy (H¨ ubotter et al., 2026). 
+
+FLARE uses a generative reward model to diagnose executed steps, aggregating step scores into a reward for trajectory updates (Xu et al., 2026a). 
+
+CER predicts final test outcomes from unfinished repository-task prefixes, tool outputs, and the current diff to score trajectories for early filtering (Yao et al., 2026). 
+
+TRACE (turn-level credit) estimates state value from changes in a frozen model’s probability of the correct answer at tool-call boundaries, then constructs turn-level rewards from temporal differences (Tao et al., 2026b). 
+
+TIPS uses a frozen snapshot of the current model to measure the increase in log probability of the correct answer after each retrieval and turns that increase into an information reward for the turn (Xie et al., 2026). 
+
+InfoPO compares the next-action predictions obtained with actual feedback and with the feedback masked, assigning credit to turns that yield useful information (Kong et al., 2026). 
+
+ExecVerify uses interpreter traces to verify the next statement and variable values or types, providing testable intermediate rewards for code-execution reasoning (Tang et al., 2026). 
+
+MT-GRPO converts tool-call success and retrieval quality into intermediate rewards and assigns them to the corresponding actions by turn (Wei et al., 2025). 
+
+μCode treats the revised program at each round as an executable candidate and alternates between training an execution-feedback-conditioned code generator and a verifier that scores candidates (Jain et al., 2025). 
+
+SWE-Shepherd constructs action-level reward data from repository-task trajectories and trains a process reward model to score candidate coding-agent actions (Dihan & Khan, 2026). 
+
+AgentPRM uses temporal differences and GAE to construct labels and trains a process reward model to assess the likelihood of eventual task completion and the progress made by the current action (Xi et al., 2025). 
+
+Are Dense Rewards Worth Their Tokens in GRPO? compares dense and terminal rewards under matched generation-token or training-time budgets. Gains measured by update count can reverse after accounting for the cost of additional generation (Singh et al., 2026). 
+
+A.5. Repository Training Data and Self-Evolution SWE-bench turns real GitHub issues and corresponding repository snapshots into repair tasks and uses project tests to check whether a patch resolves the issue (Jimenez et al., 2023). 
+
+SWE-Gym provides executable environments, tests, and agent trajectories for real repository tasks to train repair policies 11 DFPO for AI Coding Agents 
+
+and verifiers (Pan et al., 2024). 
+
+ScaleSWE uses agents that set up environments, generate tests, and organize task descriptions to turn real GitHub pull requests into verified training tasks (Zhao et al., 2026). 
+
+SWE-smith automatically synthesizes changes to real repositories that cause existing tests to fail, then uses those changes to construct verifiable repair tasks (Yang et al., 2025). 
+
+From Patches to Trajectories converts maintainer patches into solution milestones and uses them as privileged information to select useful steps in training trajectories (Ma et al., 2026). 
+
+FrogNano continually generates verifiable repository tasks near the current agent’s capability limit and uses the synthetic tasks to train small coding agents (Kim et al., 2026). 
+
+SWE-Growth selects tasks that the teacher can solve with verification and on which the student still has room to improve, then uses student performance to guide subsequent task generation (Liang et al., 2026b). 
+
+A.6. Learning from Real User Behavior DECODE tracks the actual edits developers make after accepting AI completions. It uses the original completion and first edit to supervise prediction of the code the user ultimately keeps (Liang et al., 2026a). 
+
+Cursor Composer real-time RL extracts implicit rewards from real online interactions with the current model version, updates the coding model, and deploys the new version after validation (Jackson et al., 2026). 
+
+GitHub Copilot Next Edit Suggestions uses real IDE editing sessions from volunteers to supervise next-edit prediction and then uses a scorer for reinforcement learning (Merchant & Hu, 2025). 
+
+MAI Code 2 includes prompts and associated context from real GitHub Copilot sessions in its training data (Microsoft AI, 2026). 
+
+ProCodeBench annotates developer intent from real VS Code action sequences and fine-tunes intent prediction using context such as code edits and terminal execution (Li et al., 2026a). 
+
+CDHF trains a predictor of suggestion acceptance from actual Copilot accept and reject logs to decide when to show coding suggestions (Mozannar et al., 2023). 
+
+Code4Me and intelligent triggering record suggestions, user choices, and the code ultimately entered. Subsequent work trains completion-trigger models on user acceptance and explicit trigger behavior (Izadi et al., 2024; de Moor et al., 2024). 
+
+RECAP combines AI conversations and fine-grained code edits from real development sessions into a replayable timeline, linking questions, adoption, and subsequent changes (He et al., 2026). 
+
+RovoDev Code Reviewer measures adoption of a review suggestion by checking whether the subsequent commit contains the corresponding code change (Tantithamthavorn et al., 2026). 
+
+TellOnce compiles user corrections into scoped behavior rules and runtime checks, using check results to trigger revisions in future tasks (Zhou et al., 2026). 
+
+WildFeedback identifies user dissatisfaction in real conversations and constructs preference pairs from the responses that caused it and rewrites based on the feedback (Shi et al., 2024). 
+
+WildReward converts corrections, rejections, and positive engagement in real follow-up messages into ordinal satisfaction labels, then trains a reward model and applies online DPO (Peng et al., 2026). 
+
+ReSPECT decodes positive, neutral, and negative feedback from natural human follow-ups and updates the model between deployment rounds (Chen et al., 2025). 
+
+Aligning Language Models from User Interactions adds the user’s next message to a hindsight teacher prefix and trains the policy using the difference between pre-outcome and hindsight log probabilities for the same original-response tokens (Buening et al., 2026). 
+
+Coactive Learning treats a user’s edits to a model output as improvements and constructs preference updates from the original and edited responses (Tucker et al., 2024). 12 DFPO for AI Coding Agents 
+
+PRELUDE / CIPHER infer preference instructions from historical user edits and use them to improve subsequent prompts. The experiments simulate user edits with a model (Gao et al., 2024). 
+
+Principled Fine-tuning from User-Edits uses user edits as demonstrations, relative preferences, and edit-cost rewards, combining these signals in simulated user experiments (Misra et al., 2026). 
+
+# Appendix References 
+
+Agarwal, R., Vieillard, N., Zhou, Y., Stanczyk, P., Ramos, S., Geist, M., and Bachem, O. On-Policy Distillation of Language Models: Learning from Self-Generated Mistakes. arXiv preprint arXiv:2306.13649 , 2023. Ahmadian, A., Cremer, C., Gall´ e, M., Fadaee, M., Kreutzer, J., Pietquin, O., ¨Ust¨ un, A., and Hooker, S. Back to Basics: Revisiting REINFORCE Style Optimization for Learning from Human Feedback in LLMs. arXiv preprint arXiv:2402.14740 , 2024. Bonagiri, A., Borkar, D., Anderias, G. J., Rafatirad, S., and Homayoun, H. CausalFlow: Causal Attribution and Counterfac-tual Repair for LLM Agent Failures. arXiv preprint arXiv:2605.25338 , 2026. Brantley, K., Chen, M., Gao, Z., Lee, J. D., Sun, W., Zhan, W., and Zhang, X. Accelerating RL for LLM Reasoning with Optimal Advantage Regression. arXiv preprint arXiv:2505.20686 , 2025. Buening, T. K., H¨ ubotter, J., P´ asztor, B., Shenfeld, I., Ramponi, G., and Krause, A. Aligning Language Models from User Interactions. arXiv preprint arXiv:2603.12273 , 2026. Che, F., Liu, Y., Yu, L., Cao, M., Che, T., Mahmood, R., and Schuurmans, D. Learning with a Single Rollout via Pass@k Policy Optimization. arXiv preprint arXiv:2606.25451 , 2026. Chen, W., Wu, Y., Xu, Z., Zhang, H., Zeng, D., Wang, J., Yang, J., tiewen, P., Liu, J., Zhou, Z., Li, B., and Chen, M. Hindsight-Privileged RLVR: Single-Rollout Token Credit Without Group Sampling. arXiv preprint arXiv:2610.20497 ,2026. Chen, Z., Zhou, K., Zhao, W. X., Wan, J., Zhang, F., Zhang, D., and Wen, J.-R. Improving Large Language Models via Fine-grained Reinforcement Learning with Minimum Editing Constraint. In Findings of the Association for Computational Linguistics: ACL 2024 , pp. 5694–5711, 2024. doi: 10.18653/v1/2024.findings-acl.338. URL https://aclantholo gy.org/2024.findings-acl.338/ .Chen, Z., Gul, M. O., Chen, Y., Geng, G., Wu, A., and Artzi, Y. Retrospective Learning from Interactions. In Proceedings of the 63rd Annual Meeting of the Association for Computational Linguistics (Volume 1: Long Papers) , pp. 24580–24606, 2025. doi: 10.18653/v1/2025.acl-long.1200. URL https://aclanthology.org/2025.acl-long.1200/ .de Moor, A., van Deursen, A., and Izadi, M. A Transformer-Based Approach for Smart Invocation of Automatic Code Completion. arXiv preprint arXiv:2405.14753 , 2024. doi: 10.1145/3664646.3664760. DeepSeek-AI, Guo, D., Yang, D., Zhang, H., Song, J., Wang, P., Zhu, Q., Xu, R., Zhang, R., Ma, S., Bi, X., Zhang, X., Yu, X., Wu, Y., Wu, Z. F., Gou, Z., Shao, Z., Li, Z., Gao, Z., Liu, A., Xue, B., Wang, B., Wu, B., Feng, B., Lu, C., Zhao, C., Deng, C., Zhang, C., Ruan, C., Dai, D., Chen, D., Ji, D., Li, E., Lin, F., Dai, F., Luo, F., Hao, G., Chen, G., Li, G., Zhang, H., Bao, H., Xu, H., Wang, H., Ding, H., Xin, H., Gao, H., Qu, H., Li, H., Guo, J., Li, J., Wang, J., Chen, J., Yuan, J., Qiu, J., Li, J., Cai, J. L., Ni, J., Liang, J., Chen, J., Dong, K., Hu, K., Gao, K., Guan, K., Huang, K., Yu, K., Wang, L., Zhang, L., Zhao, L., Wang, L., Zhang, L., Xu, L., Xia, L., Zhang, M., Zhang, M., Tang, M., Li, M., Wang, M., Li, M., Tian, N., Huang, P., Zhang, P., Wang, Q., Chen, Q., Du, Q., Ge, R., Zhang, R., Pan, R., Wang, R., Chen, R. J., Jin, R. L., Chen, R., Lu, S., Zhou, S., Chen, S., Ye, S., Wang, S., Yu, S., Zhou, S., Pan, S., Li, S. S., Zhou, S., Wu, S., Ye, S., Yun, T., Pei, T., Sun, T., Wang, T., Zeng, W., Zhao, W., Liu, W., Liang, W., Gao, W., Yu, W., Zhang, W., Xiao, W. L., An, W., Liu, X., Wang, X., Chen, X., Nie, X., Cheng, X., Liu, X., Xie, X., Liu, X., Yang, X., Li, X., Su, X., Lin, X., Li, X. Q., Jin, X., Shen, X., Chen, X., Sun, X., Wang, X., Song, X., Zhou, X., Wang, X., Shan, X., Li, Y. K., Wang, Y. Q., Wei, Y. X., Zhang, Y., Xu, Y., Li, Y., Zhao, Y., Sun, Y., Wang, Y., Yu, Y., Zhang, Y., Shi, Y., Xiong, Y., He, Y., Piao, Y., Wang, Y., Tan, Y., Ma, Y., Liu, Y., Guo, Y., Ou, Y., Wang, Y., Gong, Y., Zou, Y., He, Y., Xiong, Y., Luo, Y., You, Y., Liu, Y., Zhou, Y., Zhu, Y. X., Xu, Y., Huang, Y., Li, Y., Zheng, Y., Zhu, Y., Ma, Y., Tang, Y., Zha, Y., Yan, Y., Ren, Z. Z., Ren, Z., Sha, Z., Fu, Z., Xu, Z., Xie, Z., Zhang, Z., Hao, Z., Ma, Z., Yan, Z., Wu, Z., Gu, Z., Zhu, Z., Liu, Z., Li, Z., Xie, Z., Song, Z., 13 DFPO for AI Coding Agents 
+
+Pan, Z., Huang, Z., Xu, Z., Zhang, Z., and Zhang, Z. DeepSeek-R1: Incentivizing Reasoning Capability in LLMs via Reinforcement Learning. arXiv preprint arXiv:2501.12948 , 2025. doi: 10.1038/s41586-025-09422-z. Dihan, M. L. and Khan, M. A. R. SWE-Shepherd: Advancing PRMs for Reinforcing Code Agents. arXiv preprint arXiv:2604.10493 , 2026. Ding, Y. and Zhang, L. SWE-Replay: Efficient Test-Time Scaling for Software Engineering Agents. arXiv preprint arXiv:2601.22129 , 2026. Dou, S., Liu, Y., Jia, H., Zhou, E., Xiong, L., Shan, J., Huang, C., Wang, X., Fan, X., Xi, Z., Zhou, Y., Ji, T., Zheng, R., Zhang, Q., Gui, T., and Huang, X. StepCoder: Improving Code Generation with Reinforcement Learning from Compiler Feedback. In Ku, L.-W., Martins, A., and Srikumar, V. (eds.), Proceedings of the 62nd Annual Meeting of the Association for Computational Linguistics (Volume 1: Long Papers) , pp. 4571–4585, Bangkok, Thailand, August 2024. Association for Computational Linguistics. doi: 10.18653/v1/2024.acl-long.251. URL https://aclanthology.org/2024. acl-long.251/ .Du, M., Luu, A. T., Liu, Y., Qing, Y., Huang, D., He, X., Liu, Q., Ma, Z., and Ng, S.-K. Afterburner: Reinforcement Learning Facilitates Self-Improving Code Efficiency Optimization. In Advances in Neural Information Processing Systems , volume 38, pp. 8979–9011. Curran Associates, Inc., 2025. doi: 10.52202/085713-0304. URL https: //proceedings.nips.cc/paper_files/paper/2025/hash/0d1d415fb1a14ba3bb56b831d1ee cbe7-Abstract-Conference.html .Fan, L., Chen, M., Zhu, T., Liu, K., Xia, X., Li, S., and Liu, Z. ZeroCoder: Can LLMs Improve Code Generation Without Ground-Truth Supervision? arXiv preprint arXiv:2604.07864 , 2026. Gao, G., Taymanov, A., Salinas, E., Mineiro, P., and Misra, D. Aligning LLM Agents by Learning Latent Preference from User Edits. arXiv preprint arXiv:2404.15269 , 2024. Ge, R., Fu, Y., Qian, Y.-Y., Su, J., Zhao, Y., and Zhang, H. Counterfactual Distillation: Internalizing Reflective Experience into LLM Agent. arXiv preprint arXiv:2603.16843 , 2026. GLM-5-Team, :, Zeng, A., Lv, X., Hou, Z., Du, Z., Zheng, Q., Chen, B., Yin, D., Ge, C., Huang, C., Xie, C., Zhu, C., Yin, C., Wang, C., Pan, G., Zeng, H., Zhang, H., Wang, H., Chen, H., Zhang, J., Jiao, J., Guo, J., Wang, J., Du, J., Wu, J., Wang, K., Li, L., Fan, L., Zhong, L., Liu, M., Zhao, M., Du, P., Dong, Q., Lu, R., Shuang-Li, Cao, S., Liu, S., Jiang, T., Chen, X., Zhang, X., Huang, X., Dong, X., Xu, Y., Wei, Y., An, Y., Niu, Y., Zhu, Y., Wen, Y., Cen, Y., Bai, Y., Qiao, Z., Wang, Z., Wang, Z., Zhu, Z., Liu, Z., Li, Z., Wang, B., Wen, B., Huang, C., Cai, C., Yu, C., Li, C., Hu, C., Zhang, C., Zhang, D., Lin, D., Yang, D., Wang, D., Ai, D., Zhu, E., Yi, F., Chen, F., Wen, G., Sun, H., Zhao, H., Hu, H., Zhang, H., Liu, H., Zhang, H., Peng, H., Tai, H., Zhang, H., Liu, H., Wang, H., Yan, H., Ge, H., Liu, H., Chu, H., Zhao, J., Wang, J., Zhao, J., Ren, J., Wang, J., Zhang, J., Gui, J., Zhao, J., Li, J., An, J., Li, J., Yuan, J., Du, J., Liu, J., Zhi, J., Duan, J., Zhou, K., Wei, K., Wang, K., Luo, K., Zhang, L., Sha, L., Xu, L., Wu, L., Ding, L., Chen, L., Li, M., Lin, N., Ta, P., Zou, Q., Song, R., Yang, R., Tu, S., Yang, S., Wu, S., Zhang, S., Li, S., Li, S., Fan, S., Qin, W., Tian, W., Zhang, W., Yu, W., Liang, W., Kuang, X., Cheng, X., Li, X., Yan, X., Hu, X., Ling, X., Fan, X., Xia, X., Zhang, X., Zhang, X., Pan, X., Zou, X., Zhang, X., Liu, Y., Wu, Y., Li, Y., Wang, Y., Zhu, Y., Tan, Y., Zhou, Y., Pan, Y., Zhang, Y., Su, Y., Geng, Y., Yan, Y., Tan, Y., Bi, Y., Shen, Y., Yang, Y., Li, Y., Liu, Y., Wang, Y., Li, Y., Wu, Y., Zhang, Y., Duan, Y., Zhang, Y., Liu, Z., Jiang, Z., Yan, Z., Zhang, Z., Wei, Z., Chen, Z., Feng, Z., Yao, Z., Chai, Z., Wang, Z., Zhang, Z., Xu, B., Huang, M., Wang, H., Li, J., Dong, Y., and Tang, J. GLM-5: from Vibe Coding to Agentic Engineering. arXiv preprint arXiv:2602.15763 , 2026. Gong, S., Ye, K., Zhu, J., Zhang, X., Zhou, H., and Shi, C. Kernelized Advantage Estimation: From Nonparametric Statistics to LLM Reasoning. arXiv preprint arXiv:2604.28005 , 2026b. Guo, G., Zhao, R., Tang, T., Zhao, X., and Wen, J.-R. Beyond Imitation: Leveraging Fine-grained Quality Signals for Alignment. In International Conference on Learning Representations , pp. 21340–21355, 2024. URL https: //proceedings.iclr.cc/paper_files/paper/2024/hash/5c8236f62e33b5224634069e64cb 271a-Abstract-Conference.html .Hao, Y., Dong, L., Wu, X., Huang, S., Chi, Z., and Wei, F. On-Policy RL with Optimal Reward Baseline. arXiv preprint arXiv:2505.23585 , 2025. 14 DFPO for AI Coding Agents 
+
+He, K., Ma, Q., Chen, V., Chi, W., and Wu, T. RECAP: An End-to-End Platform for Capturing, Replaying, and Analyzing AI-Assisted Programming Interactions. In Proceedings of the 64th Annual Meeting of the Association for Computational Linguistics (Volume 3: System Demonstrations) , pp. 692–701, 2026. doi: 10.18653/v1/2026.acl-demo.68. URL 
+
+https://aclanthology.org/2026.acl-demo.68/ .Hu, E. J., Jain, M., Elmoznino, E., Kaddar, Y., Lajoie, G., Bengio, Y., and Whitammer, E. S. Amortizing intractable inference in large language models. arXiv preprint arXiv:2310.04363 , 2023. Hu, J., Liu, J. K., Xu, H., and Shen, W. REINFORCE++: Stabilizing Critic-Free Policy Optimization with Global Advantage Normalization. arXiv preprint arXiv:2501.03262 , 2025. Izadi, M., Katzy, J., van Dam, T., Otten, M., Popescu, R. M., and van Deursen, A. Language Models for Code Completion: A Practical Evaluation. arXiv preprint arXiv:2402.16197 , 2024. Jackson, J., Trapani, B., Wang, N., and Zhu, W. Improving Composer through real-time RL. Cursor Research, 2026. URL 
+
+https://cursor.com/blog/real-time-rl-for-composer .Jain, A. K., Gonzalez-Pumariega, G., Chen, W., Rush, A. M., Zhao, W., and Choudhury, S. Multi-Turn Code Generation Through Single-Step Rewards. arXiv preprint arXiv:2502.20380 , 2025. Kim, M., Shi, Z., Penaloza, E., Cui, C., Castanyer, R. C., Hashemzadeh, M., White, I., Light, J., Kim, J., Pereira, M., Moldavskaya, D., Singh, C., Vera, F., Peng, B., Yuan, X., Cˆ ot´ e, M.-A., and Sordoni, A. FrogNano: Training a 4B Coding Agent via Online Task Synthesis. arXiv preprint arXiv:2609.07925 , 2026. Kong, F., Zhang, J., Deng, M., Wu, C., Luo, Y., and Liu, B. InfoPO: Information-Driven Policy Optimization for User-Centric Agents. arXiv preprint arXiv:2603.00656 , 2026. Kumar, A., Zhuang, V., Agarwal, R., Su, Y., Co-Reyes, J. D., Singh, A., Baumli, K., Iqbal, S., Bishop, C., Roelofs, R., Zhang, L. M., McKinney, K., Shrivastava, D., Paduraru, C., Tucker, G., Precup, D., Behbahani, F., and Faust, A. Training Language Models to Self-Correct via Reinforcement Learning. arXiv preprint arXiv:2409.12917 , 2024. Le, H., Wang, Y., Gotmare, A. D., Savarese, S., and Hoi, S. C. H. CodeRL: Mastering Code Generation through Pretrained Models and Deep Reinforcement Learning. In Advances in Neural Information Processing Systems , volume 35, pp. 21314– 21328. Curran Associates, Inc., 2022. doi: 10.52202/068431-1549. URL https://papers.neurips.cc/paper_ files/paper/2022/hash/8636419dea1aa9fbd25fc4248e702da4-Abstract-Conference.html .Li, L., Jia, R., Yang, G.-Y., and Li, J. An Empirical Study of Proactive Coding Assistants in Real-World Software Development. arXiv preprint arXiv:2605.05700 , 2026a. Li, X., Chen, K., Long, Y., Bai, X., Xu, Y., and Zhang, M. Generator-Assistant Stepwise Rollback Framework for Large Language Model Agent. In Proceedings of the 2025 Conference on Empirical Methods in Natural Language Processing ,pp. 17683–17700, 2025. doi: 10.18653/v1/2025.emnlp-main.892. URL https://aclanthology.org/2025.em nlp-main.892/ .Li, Y., Hou, Z., Jing, Y., Tang, J., and Dong, Y. CompactionRL: Reinforcement Learning with Context Compaction for Long-Horizon Agents. arXiv preprint arXiv:2607.05378 , 2026b. Li, Z., Xu, T., Zhang, Y., Lin, Z., Yu, Y., Sun, R., and Luo, Z.-Q. ReMax: A Simple, Effective, and Efficient Reinforcement Learning Method for Aligning Large Language Models. arXiv preprint arXiv:2310.10505 , 2023. Liang, J. T., Bairathi, M., Chi, W., Talwalkar, A., Subramani, N., and Chen, V. How Do Developers Edit AI-Generated Code, and How Well Do LLMs Infer Their Edits? Insights from 53.6K Developer Edits. arXiv preprint arXiv:2607.25130 ,2026a. Liang, S., Huang, Z., Song, M., Tang, H., Xu, S., Yang, T., Wang, Z., and Yan, R. SWE-growth: Teacher-Guided Adaptive Self-Play for Software Engineering Agents. arXiv preprint arXiv:2611.23876 , 2026b. Liu, A., Meng, J., Liu, F., and Chen, Y. TaPR: Test-Aware Policy Refinement for Feedback-Conditioned Code Generation. 
+
+arXiv preprint arXiv:2608.00494 , 2026. 15 DFPO for AI Coding Agents 
+
+Liu, J., Zhu, Y., Xiao, K., Fu, Q., Han, X., Yang, W., and Ye, D. RLTF: Reinforcement Learning from Unit Test Feedback. 
+
+Transactions on Machine Learning Research , November 2023. ISSN 2835-8856. URL https://openreview.net /forum?id=hjYmsV6nXZ .Liu, R., Yu, D., Ke, L., Liu, H., Zhou, Y., Liang, Z., Mi, H., Tokekar, P., and Yu, D. Stable and Efficient Single-Rollout RL for Multimodal Reasoning. arXiv preprint arXiv:2512.18215 , 2025. Liufu, J., Hu, B., Jing, L., Kong, T., Huang, Y., Aithal, A., Yang, W., and Yang, J. FC-SWE: Failure-Conditioned RL for Long-Horizon Software Engineering Agents. arXiv preprint arXiv:2610.07898 , 2026. Ma, M., Chen, T., Lin, Y., Lu, S., Zhu, Q., Gong, Y., Huang, Z., Cheng, P., Lu, Y., and Dong, J. S. From Patches to Trajectories: Privileged Process Supervision for Software-Engineering Agents. arXiv preprint arXiv:2605.21996 , 2026. Merchant, K. and Hu, Y. Evolving GitHub Copilot’s next edit suggestions through custom model training. GitHub Engineering, 2025. URL https://github.blog/ai-and-ml/github-copilot/evolving-github-c opilots-next-edit-suggestions-through-custom-model-training/ .Microsoft AI. MAI Code 2 Data Card. Technical data card, 2026. URL https://microsoft.ai/pdf/MAI-Cod e-2-Data-Card.pdf .Misra, D., Pacchiano, A., Chi, T.-C., and Gao, G. Principled Fine-tuning of LLMs from User-Edits: A Medley of Preference, Supervision, and Reward. In Advances in Neural Information Processing Systems , pp. 168837–168880, 2026. doi: 10.52202/085713-5625. URL https://proceedings.neurips.cc/paper_files/paper/2025/hash /f6d8ecbfd29e7ad87627758fadf8a7c6-Abstract-Conference.html .Mozannar, H., Bansal, G., Fourney, A., and Horvitz, E. When to Show a Suggestion? Integrating Human Feedback in AI-Assisted Programming. arXiv preprint arXiv:2306.04930 , 2023. Pakhomov, E., Koul, A., Liu, H., Pang, B., Joty, S., and Nijkamp, E. Cleaning an Agent’s History Hurts When the World Still Holds the Error. arXiv preprint arXiv:2611.14654 , 2026. Pan, J., Wang, X., Neubig, G., Jaitly, N., Ji, H., Suhr, A., and Zhang, Y. Training Software Engineering Agents and Verifiers with SWE-Gym. arXiv preprint arXiv:2412.21139 , 2024. Pandey, G., Nandwani, Y., Naseem, T., Mishra, M., Xu, G., Raghu, D., Joshi, S., Munawar, A., and Astudillo, R. F. BRAIn: Bayesian Reward-conditioned Amortized Inference for natural language generation from feedback. In International Conference on Machine Learning , pp. 39400–39415, 2024. URL https://proceedings.mlr.press/v235/p andey24a.html .Peng, H., Qi, Y., Wang, X., Yao, Z., Hou, L., and Li, J. WildReward: Learning Reward Models from In-the-Wild Human Interactions. arXiv preprint arXiv:2602.08829 , 2026. Rafailov, R., Sharma, A., Mitchell, E., Ermon, S., Manning, C. D., and Finn, C. Direct Preference Optimization: Your Language Model is Secretly a Reward Model. arXiv preprint arXiv:2305.18290 , 2023. Shao, H., Zhang, X., and Liu, J. Principled Policy Optimization for LLMs via Self-Normalized Importance Sampling. OpenReview preprint, 2026. URL https://openreview.net/forum?id=HVciz8hi1c .Shi, T., Wang, Z., Yang, L., Lin, Y.-C., He, Z., Wan, M., Zhou, P., Jauhar, S., Chen, S., Xia, S., Zhang, H., Zhao, J., Xu, X., Song, X., and Neville, J. WildFeedback: Aligning LLMs With In-situ User Interactions And Feedback. arXiv preprint arXiv:2408.15549 , 2024. Singh, V., Chen, W., Ganguly, D., Zhang, Y., Hariri, M., Sankar, S., Yang, W., Song, C., Nemecek, A., Zafar, O., Shao, Y., Ye, K., Zhang, B., Li, X., Wang, S., Ayday, E., Ma, J., Kuppannagari, S. R., and Chaudhary, V. Are Dense Rewards Worth Their Tokens in GRPO? arXiv preprint arXiv:2611.13560 , 2026. Song, Q., Li, H., Yu, Y., Zhou, H., Yang, L., Bai, S., She, Q., Huang, Z., and Zhao, Y. CodeDance: A Dynamic Tool-integrated MLLM for Executable Visual Reasoning. arXiv preprint arXiv:2512.17312 , 2025. 16 DFPO for AI Coding Agents 
+
+Tang, L., Ye, H., Chu, Z., Ye, M., Liu, Z., Ren, X., and Bao, L. ExecVerify: White-Box RL with Verifiable Stepwise Rewards for Code Execution Reasoning. In Proceedings of the 64th Annual Meeting of the Association for Computational Linguistics (Volume 1: Long Papers) , pp. 13850–13875, 2026. doi: 10.18653/v1/2026.acl-long.631. URL https: //aclanthology.org/2026.acl-long.631/ .Tantithamthavorn, K., Zou, Y., Wong, A., Gupta, M., Wang, Z., Buller, M., Jiang, R., Watson, M., Jeong, M., Chen, K., and Wu, M. RovoDev Code Reviewer: A Large-Scale Online Evaluation of LLM-based Code Review Automation at Atlassian. arXiv preprint arXiv:2601.01129 , 2026. doi: 10.1145/3786583.3786851. Tao, L., Peng, B., Yao, W., Ge, T., Cheng, H., Wang, M. H., Gao, J., and Li, S. TRACE: Turn-level Reward Assignment via Credit Estimation for Long-Horizon Agents. arXiv preprint arXiv:2607.13988 , 2026b. Tucker, A. D., Brantley, K., Cahall, A., and Joachims, T. Coactive Learning for Large Language Models using Implicit User Feedback. In International Conference on Machine Learning , pp. 48809–48822, 2024. URL https://proceeding s.mlr.press/v235/tucker24a.html .Wang, L., Liu, Y., Wu, X., Hu, X., Fan, Y., Yu, K., Weng, Q., Xi, W., and Li, X. Beyond Binary: Turning Partial Success into Dense Verifiable Rewards for Reinforcement Learning in Code Generation. arXiv preprint arXiv:2601.03525 , 2026. Wang, X., Gao, P., Meng, X., Peng, C., Hu, R., Lin, Y., and Gao, C. AEGIS: An Agent-based Framework for Bug Reproduction from Issue Descriptions. In Proceedings of the 33rd ACM International Conference on the Foundations of Software Engineering , FSE Companion ’25, pp. 331–342. Association for Computing Machinery, 2025. doi: 10.1145/36 96630.3728557. URL https://doi.org/10.1145/3696630.3728557 .Wei, Q., Zeng, S., Li, C., Wang, Z., Brown, W., Frunza, O., Deng, W., Schneider, A., Nevmyvaka, Y., Zhao, Y. K., Garcia, A., and Hong, M. Reinforcing Multi-Turn Reasoning in LLM Agents via Fine-Grained Reward Structure and Credit Assignment. arXiv preprint arXiv:2505.11821 , 2025. Williams, R. J. Simple statistical gradient-following algorithms for connectionist reinforcement learning. Machine Learning ,pp. 229–256, 1992. doi: 10.1007/BF00992696. URL https://link.springer.com/article/10.1007/BF 00992696 .Wu, Y., Ma, L., Ding, L., Li, M., Wang, X., Chen, K., Su, Z., Zhang, Z., Huang, C., Zhang, Y., Coates, M., and Nie, J.-Y. It Takes Two: Your GRPO Is Secretly DPO. arXiv preprint arXiv:2510.00977 , 2025. Xi, Z., Liao, C., Li, G., Yang, Y., Chen, W., Zhang, Z., Wang, B., Jin, S., Zhou, Y., Guan, J., Wu, W., Ji, T., Gui, T., Zhang, Q., and Huang, X. AgentPRM: Process Reward Models for LLM Agents via Step-Wise Promise and Progress. arXiv preprint arXiv:2511.08325 , 2025. Xie, Y., Thomas, N., Hansen, N., Fu, Y., Li, L. E., and Wang, X. TIPS: Turn-Level Information-Potential Reward Shaping for Search-Augmented LLMs. arXiv preprint arXiv:2603.22293 , 2026. Xu, J., Wu, G., Wu, Y., Mou, Y., Yu, S., He, T., Gong, Z., Liu, Z., Xu, Z., Zhu, W., Lei, X., Li, W., Miao, Z., Bai, Y., Wang, Z., Wu, Y., and Deng, A. FLARE: A Full-Lifecycle Dense Supervision Paradigm for Long-Horizon Coding Agents via Generative Reward Model. arXiv preprint arXiv:2609.23808 , 2026a. Xu, J., Zhu, H., Wu, A., Hu, Z., and He, P. CodeLift: Your Test Suite Is Secretly a Dense SWE Curriculum. arXiv preprint arXiv:2610.17224 , 2026b. Yang, J., Lieret, K., Jimenez, C. E., Wettig, A., Khandpur, K., Zhang, Y., Hui, B., Press, O., Schmidt, L., and Yang, D. SWE-smith: Scaling Data for Software Engineering Agents. arXiv preprint arXiv:2504.21798 , 2025. Yao, J., Zeng, S., Feng, S., Fan, Z., Zhu, B., and Tsvetkov, Y. Before the Rollout Ends: Early Terminal Reward Prediction for Long-horizon Coding Agents. arXiv preprint arXiv:2609.31995 , 2026. Yin, S. Correctable Fork Tokens: Verifier-Anchored Selective Credit Assignment for Tool-Integrated RLVR. In Advances in Neural Information Processing Systems , 2026. URL https://neurips.cc/virtual/2026/poster/153790 .17 DFPO for AI Coding Agents 
+
+Yoon, E., Yoon, H. S., Eom, S., Han, G., Nam, D., Jo, D., On, K.-W., Hasegawa-Johnson, M. A., Kim, S., and Yoo, C. D. TLCR: Token-Level Continuous Reward for Fine-grained Reinforcement Learning from Human Feedback. In Findings of the Association for Computational Linguistics: ACL 2024 , pp. 14969–14981, 2024. doi: 10.18653/v1/2024.findings-acl.8 89. URL https://aclanthology.org/2024.findings-acl.889/ .Yu, H., Li, K., Li, J., Chai, H., Yuan, Y., He, R., and Wei, J. TDD-Agent: Test-Driven Reasoning for Code Generation. 
+
+arXiv preprint arXiv:2608.16742 , 2026. Yue, Y., Yuan, Y., Yu, Q., Zuo, X., Zhu, R., Xu, W., Chen, J., Wang, C., Fan, T., Du, Z., Wei, X., Yu, X., Liu, G., Liu, J., Liu, L., Lin, H., Lin, Z., Ma, B., Zhang, C., Zhang, M., Zhang, W., Zhu, H., Zhang, R., Liu, X., Wang, M., Wu, Y., and Yan, L. VAPO: Efficient and Reliable Reinforcement Learning for Advanced Reasoning Tasks. arXiv preprint arXiv:2504.05118 ,2025. Z.ai. GLM-5.2: Built for Long-Horizon Tasks. Technical report, 2026. URL https://z.ai/blog/glm-5.2 .Zeng, G., Zhou, Z., Arora, D., and Zanette, A. Shrinking the Variance: Shrinkage Baselines for Reinforcement Learning with Verifiable Rewards. arXiv preprint arXiv:2511.03710 , 2025. Zhang, Y. and Contributors, L. Reinforcement Learning from Compiler and Language Server Feedback. arXiv preprint arXiv:2510.22907 , 2025. Zhao, J., Chen, G., Meng, F., Li, M., Chen, J., Xu, H., Sun, Y., Zhao, W. X., Song, R., Zhang, Y., Wang, P., Chen, C., Wen, J., and Jia, K. Immersion in the GitHub Universe: Scaling Coding Agents to Mastery. arXiv preprint arXiv:2602.09892 ,2026. Zhao, S., Brekelmans, R., Makhzani, A., and Grosse, R. Probabilistic Inference in Language Models via Twisted Sequential Monte Carlo. arXiv preprint arXiv:2404.17546 , 2024. Zhou, Y., Guo, K., Zhuang, H., Wang, X., Huang, Y., Liang, Z., Chen, P.-Y., Gao, T., Moniz, N., Chawla, N. V., and Zhang, X. TellOnce: Correcting Coding Agents Once, Improving Their Future Actions. arXiv preprint arXiv:2606.13174 , 2026. Zhu, S., Wang, J., Ai, J., and Li, X. MIST-RL: Mutation-based Incremental Suite Testing via Reinforcement Learning. 
+
+arXiv preprint arXiv:2603.01409 , 2026. 18

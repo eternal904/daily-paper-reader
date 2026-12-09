@@ -1,0 +1,313 @@
+{
+  "date": "20261209",
+  "date_label": "",
+  "generated_at": "2026-12-09 04:29:36 UTC",
+  "recommend_exists": true,
+  "run_count": 1,
+  "papers": [
+    {
+      "paper_id": "2612.02821v1",
+      "route": "202612/09/2612.02821v1-dr-tulu-2-scaling-simulated-environments-for-deep-research-agents",
+      "title": "DR Tulu 2: Scaling Simulated Environments for Deep Research Agents",
+      "section": "deep",
+      "tags": [
+        {
+          "kind": "query",
+          "label": "rl-posttrain"
+        }
+      ],
+      "score": 9.0,
+      "evidence": "面向深度研究语言智能体的长程强化学习与模拟搜索环境",
+      "first_seen_at": "2026-12-09 04:29:36 UTC",
+      "updated_at": "2026-12-09 04:29:36 UTC"
+    },
+    {
+      "paper_id": "2612.04874v1",
+      "route": "202612/09/2612.04874v1-tmin-efficiently-post-training-terminal-agents-enables-studying-reward-hacking-with-academic-compute",
+      "title": "TMin: Efficiently Post-Training Terminal Agents Enables Studying Reward Hacking with Academic Compute",
+      "section": "deep",
+      "tags": [
+        {
+          "kind": "query",
+          "label": "rl-posttrain"
+        }
+      ],
+      "score": 9.0,
+      "evidence": "终端智能体的高效强化学习后训练与奖励黑客研究",
+      "first_seen_at": "2026-12-09 04:29:36 UTC",
+      "updated_at": "2026-12-09 04:29:36 UTC"
+    },
+    {
+      "paper_id": "2612.05569v1",
+      "route": "202612/09/2612.05569v1-see-plan-act-aligning-task-progress-and-action-execution-in-gui-reinforcement-learning",
+      "title": "See, Plan, Act: Aligning Task Progress and Action Execution in GUI Reinforcement Learning",
+      "section": "deep",
+      "tags": [
+        {
+          "kind": "query",
+          "label": "rl-posttrain"
+        }
+      ],
+      "score": 9.0,
+      "evidence": "面向GUI智能体强化学习的细粒度信用分配与GRPO改进",
+      "first_seen_at": "2026-12-09 04:29:36 UTC",
+      "updated_at": "2026-12-09 04:29:36 UTC"
+    },
+    {
+      "paper_id": "2612.06546v1",
+      "route": "202612/09/2612.06546v1-enhancing-reasoning-reliability-in-llms-with-tandem-training-chess-as-a-model-system",
+      "title": "Enhancing Reasoning Reliability in LLMs with Tandem Training: Chess as a Model System",
+      "section": "deep",
+      "tags": [
+        {
+          "kind": "query",
+          "label": "rl-posttrain"
+        }
+      ],
+      "score": 9.0,
+      "evidence": "扩展RLVR后训练以提升大模型推理可靠性",
+      "first_seen_at": "2026-12-09 04:29:36 UTC",
+      "updated_at": "2026-12-09 04:29:36 UTC"
+    },
+    {
+      "paper_id": "2612.06768v1",
+      "route": "202612/09/2612.06768v1-relpo-resolution-lifted-policy-optimization-for-rl-post-training-of-autoregressive--diffusion-language-models",
+      "title": "ReLPO: Resolution-Lifted Policy Optimization for RL Post-Training of Autoregressive--Diffusion Language Models",
+      "section": "deep",
+      "tags": [
+        {
+          "kind": "query",
+          "label": "rl-posttrain"
+        }
+      ],
+      "score": 9.0,
+      "evidence": "面向混合语言模型强化学习后训练的策略优化",
+      "first_seen_at": "2026-12-09 04:29:36 UTC",
+      "updated_at": "2026-12-09 04:29:36 UTC"
+    },
+    {
+      "paper_id": "2612.08480v1",
+      "route": "202612/09/2612.08480v1-sn-bridge-stabilizing-off-policy-llm-reinforcement-learning-via-joint-self-normalization",
+      "title": "SN-Bridge: Stabilizing Off-Policy LLM Reinforcement Learning via Joint Self-Normalization",
+      "section": "deep",
+      "tags": [
+        {
+          "kind": "query",
+          "label": "rl-posttrain"
+        }
+      ],
+      "score": 9.0,
+      "evidence": "通过联合自归一化稳定LLM离策略强化学习",
+      "first_seen_at": "2026-12-09 04:29:36 UTC",
+      "updated_at": "2026-12-09 04:29:36 UTC"
+    },
+    {
+      "paper_id": "2612.10086v1",
+      "route": "202612/09/2612.10086v1-sample-efficient-self-training-and-self-play-for-large-language-models",
+      "title": "Sample-Efficient Self-Training and Self-Play for Large Language Models",
+      "section": "deep",
+      "tags": [
+        {
+          "kind": "query",
+          "label": "rl-posttrain"
+        }
+      ],
+      "score": 9.0,
+      "evidence": "面向大模型后训练的样本高效自训练、自我对弈与可验证奖励强化学习",
+      "first_seen_at": "2026-12-09 04:29:36 UTC",
+      "updated_at": "2026-12-09 04:29:36 UTC"
+    },
+    {
+      "paper_id": "2612.10857v1",
+      "route": "202612/09/2612.10857v1-proximal-actor-critic",
+      "title": "Proximal Actor-Critic",
+      "section": "deep",
+      "tags": [
+        {
+          "kind": "query",
+          "label": "rl-posttrain"
+        }
+      ],
+      "score": 9.0,
+      "evidence": "面向长程多轮LLM强化学习的演员-评论家价值建模",
+      "first_seen_at": "2026-12-09 04:29:36 UTC",
+      "updated_at": "2026-12-09 04:29:36 UTC"
+    },
+    {
+      "paper_id": "2611.23357v1",
+      "route": "202612/09/2611.23357v1-a-survey-on-rlops-for-large-language-models",
+      "title": "A Survey on RLOps for Large Language Models",
+      "section": "quick",
+      "tags": [
+        {
+          "kind": "query",
+          "label": "rl-posttrain"
+        }
+      ],
+      "score": 8.0,
+      "evidence": "面向大语言模型强化学习训练的系统性运维综述",
+      "first_seen_at": "2026-12-09 04:29:36 UTC",
+      "updated_at": "2026-12-09 04:29:36 UTC"
+    },
+    {
+      "paper_id": "2611.25597v1",
+      "route": "202612/09/2611.25597v1-decision-focused-reinforcement-learning-for-llm-post-training",
+      "title": "Decision-Focused Reinforcement Learning for LLM Post-Training",
+      "section": "quick",
+      "tags": [
+        {
+          "kind": "query",
+          "label": "rl-posttrain"
+        }
+      ],
+      "score": 8.0,
+      "evidence": "以下游决策遗憾为奖励的大模型后训练决策导向RL框架",
+      "first_seen_at": "2026-12-09 04:29:36 UTC",
+      "updated_at": "2026-12-09 04:29:36 UTC"
+    },
+    {
+      "paper_id": "2611.29014v1",
+      "route": "202612/09/2611.29014v1-population-based-post-training-for-large-language-models",
+      "title": "Population-Based Post-Training for Large Language Models",
+      "section": "quick",
+      "tags": [
+        {
+          "kind": "query",
+          "label": "rl-posttrain"
+        }
+      ],
+      "score": 8.0,
+      "evidence": "面向大模型RLVR后训练的种群式并行超参调优",
+      "first_seen_at": "2026-12-09 04:29:36 UTC",
+      "updated_at": "2026-12-09 04:29:36 UTC"
+    },
+    {
+      "paper_id": "2611.29193v1",
+      "route": "202612/09/2611.29193v1-direct-feedback-policy-optimization-for-ai-coding-agents",
+      "title": "Direct Feedback Policy Optimization for AI Coding Agents",
+      "section": "quick",
+      "tags": [
+        {
+          "kind": "query",
+          "label": "rl-posttrain"
+        }
+      ],
+      "score": 8.0,
+      "evidence": "面向多轮AI编码智能体的单轨迹强化学习策略优化",
+      "first_seen_at": "2026-12-09 04:29:36 UTC",
+      "updated_at": "2026-12-09 04:29:36 UTC"
+    },
+    {
+      "paper_id": "2611.40462v1",
+      "route": "202612/09/2611.40462v1-need-aware-multi-objective-reinforcement-learning-for-emotionally-intelligent-llm-agents",
+      "title": "Need-Aware Multi-Objective Reinforcement Learning for Emotionally Intelligent LLM Agents",
+      "section": "quick",
+      "tags": [
+        {
+          "kind": "query",
+          "label": "rl-posttrain"
+        }
+      ],
+      "score": 7.0,
+      "evidence": "面向多轮情感智能LLM智能体的多目标强化学习",
+      "first_seen_at": "2026-12-09 04:29:36 UTC",
+      "updated_at": "2026-12-09 04:29:36 UTC"
+    },
+    {
+      "paper_id": "2611.41252v1",
+      "route": "202612/09/2611.41252v1-recal-vla-sample-efficient-vla-reinforcement-learning-via-replay-calibrated-world-model-mixing",
+      "title": "ReCal-VLA: Sample-Efficient VLA Reinforcement Learning via Replay-Calibrated World-Model Mixing",
+      "section": "quick",
+      "tags": [
+        {
+          "kind": "query",
+          "label": "rl-posttrain"
+        }
+      ],
+      "score": 7.0,
+      "evidence": "基于GRPO的样本高效VLA后训练策略优化",
+      "first_seen_at": "2026-12-09 04:29:36 UTC",
+      "updated_at": "2026-12-09 04:29:36 UTC"
+    },
+    {
+      "paper_id": "2612.02221v1",
+      "route": "202612/09/2612.02221v1-how-does-reinforcement-learning-select-for-model-cognition-a-case-study-of-verbalised-evaluation-awareness-in-olmo-3",
+      "title": "How Does Reinforcement Learning Select for Model Cognition? A Case Study of Verbalised Evaluation Awareness in Olmo 3",
+      "section": "quick",
+      "tags": [
+        {
+          "kind": "query",
+          "label": "rl-posttrain"
+        }
+      ],
+      "score": 7.0,
+      "evidence": "分析强化学习后训练如何选择Olmo 3的模型认知",
+      "first_seen_at": "2026-12-09 04:29:36 UTC",
+      "updated_at": "2026-12-09 04:29:36 UTC"
+    },
+    {
+      "paper_id": "2612.05253v1",
+      "route": "202612/09/2612.05253v1-thoughtful-prediction-for-data-efficient-pretraining",
+      "title": "Thoughtful Prediction for Data-Efficient Pretraining",
+      "section": "quick",
+      "tags": [
+        {
+          "kind": "query",
+          "label": "rl-posttrain"
+        }
+      ],
+      "score": 7.0,
+      "evidence": "将推理强化学习用于语言模型预训练以提升数据效率",
+      "first_seen_at": "2026-12-09 04:29:36 UTC",
+      "updated_at": "2026-12-09 04:29:36 UTC"
+    },
+    {
+      "paper_id": "2611.41000v1",
+      "route": "202612/09/2611.41000v1-abstractions-for-scaling-reinforcement-learning-in-jax",
+      "title": "Abstractions for Scaling Reinforcement Learning in JAX",
+      "section": "quick",
+      "tags": [
+        {
+          "kind": "query",
+          "label": "rl-posttrain"
+        }
+      ],
+      "score": 6.0,
+      "evidence": "覆盖大模型GRPO后训练的分布式JAX强化学习库",
+      "first_seen_at": "2026-12-09 04:29:36 UTC",
+      "updated_at": "2026-12-09 04:29:36 UTC"
+    },
+    {
+      "paper_id": "2612.01269v1",
+      "route": "202612/09/2612.01269v1-tars-transferable-assembly-of-reusable-subtasks-via-reinforcement-learning",
+      "title": "TARS: Transferable Assembly of Reusable Subtasks via Reinforcement Learning",
+      "section": "quick",
+      "tags": [
+        {
+          "kind": "query",
+          "label": "rl-posttrain"
+        }
+      ],
+      "score": 6.0,
+      "evidence": "用复合奖励的强化学习提升组合推理",
+      "first_seen_at": "2026-12-09 04:29:36 UTC",
+      "updated_at": "2026-12-09 04:29:36 UTC"
+    },
+    {
+      "paper_id": "2612.03299v1",
+      "route": "202612/09/2612.03299v1-merging-rlvr-trained-experts-via-policy-shift-guided-spectral-alignment",
+      "title": "Merging RLVR-Trained Experts via Policy-Shift-Guided Spectral Alignment",
+      "section": "quick",
+      "tags": [
+        {
+          "kind": "query",
+          "label": "rl-posttrain"
+        }
+      ],
+      "score": 6.0,
+      "evidence": "针对RLVR后训练专家的模型合并",
+      "first_seen_at": "2026-12-09 04:29:36 UTC",
+      "updated_at": "2026-12-09 04:29:36 UTC"
+    }
+  ]
+}

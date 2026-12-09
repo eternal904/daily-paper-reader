@@ -1,0 +1,1459 @@
+Title: Decision-Focused Reinforcement Learning for LLM Post-Training
+
+URL Source: https://arxiv.org/pdf/2611.25597v1
+
+Published Time: Fri, 20 Nov 2026 02:12:36 GMT
+
+Number of Pages: 32
+
+Markdown Content:
+# HUMAIN Lab November 2026 
+
+# Decision-Focused Reinforcement Learning for LLM Post-Training 
+
+Haotian Zhai 1,† Liu Leqi 1,†
+
+> 1The University of Texas at Austin
+> †Corresponding author
+
+Large language models (LLMs) have shown promise as predictors across various tasks, benefiting from their ability to use information from unstructured context. However, when predictions serve as parameters of downstream optimization problems, higher prediction accuracy does not necessarily translate into lower decision costs. We propose decision-focused reinforcement learning (DFRL), a framework for post-training LLMs to predict optimization parameters using negative downstream decision regret as reward. DFRL trains LLM predictors to minimize the costs of the decisions induced by their predictions, without requiring downstream convexity or differentiability, and integrates readily into existing RL post-training frameworks. To address expensive reward evaluation, we develop two approaches. Heuristic warm-starting uses inexpensive approximate rewards during an initial phase before switching to refinement with exact rewards. Reward correction combines inexpensive estimates with randomized exact evaluations, preserving the expected policy gradient while reducing the expected number of exact solves per update. Experiments on three synthetic optimization problems demonstrate improvements over prediction-loss baselines, while a larger knapsack experiment shows faster early improvement under short training budgets. On inventory planning with H&M transactions and product descriptions, our best configuration, in which the LLM reasons before predicting, reduces regret by 31.4% relative to the SFT baseline and 12.4% relative to the strongest evaluated conventional forecasting baseline. 
+
+Correspondence: Haotian Zhai at haotian.zhai@utexas.edu , Liu Leqi at leqiliu@utexas.edu 
+
+# 1 Introduction 
+
+Large language models (LLMs) have demonstrated strong predictive capabilities across a range of tasks, including tabular classification [10, 16], time series forecasting [13, 19], and real-world event probability estimation [15]. LLMs are particularly effective at extracting predictive information from unstructured text, such as news and company reports, which is difficult to represent as numerical features. For example, Wang et al. [43] demonstrate that incorporating relevant news into LLM-based forecasting improves predictive accuracy. However, in decision-making tasks where predictions serve as parameters of downstream op-timization problems, predictive accuracy does not necessarily translate into decision quality. Predictive models are typically trained to minimize prediction losses, such as squared error for numerical predictions or token-level cross-entropy for LLMs trained through supervised fine-tuning (SFT) [12, 28, 40]. Although these objectives encourage accurate parameter predictions, they do not explicitly account for the costs of the decisions made using those predictions. arXiv:2611.25597v1 [cs.LG] 19 Nov 2026 For example, suppose a retailer orders a product based on an LLM’s demand forecast, while actual demand is 100 units. Forecasts of 80 and 120 units have equal squared error, but with shortage and excess inventory costs of $10 and $1 per unit, they incur costs of $200 and $20, respectively. This difference in decision costs is not explicitly captured by the prediction loss. A common approach to this challenge is decision-focused learning, which trains predictive models to minimize the decision loss induced by their predictions [31, 44]. A fundamental challenge of decision-focused learning is differentiating through the optimizer: the Jacobian of its solution with respect to the predicted parameters can be difficult to compute, undefined, or uninformative, hindering gradient-based training. Existing methods address this challenge through implicit differentiation [8] or surrogate losses [9], but rely on structural assumptions that limit their applicability. Meanwhile, reinforcement learning (RL) has been successfully applied to decision-making tasks [5, 36] and, more recently, to LLM post-training [14, 28]. RL can train models using reward feedback, even when the process that produces the reward is non-differentiable [46]. Advances in RL post-training therefore provide practical methods for adapting LLM predictors using feedback from downstream decisions. Motivated by these developments, we introduce decision-focused reinforcement learning (DFRL) ,a framework for post-training LLMs using downstream decision regret as reward feedback. An LLM generates predictions of unknown optimization parameters from the available context, and a downstream optimizer selects an optimal decision under those predictions. We evaluate this decision under the observed parameters and measure its regret relative to the optimal decision that could have been made with those parameters known in advance. The negative regret is the RL reward, so training never differentiates through the optimizer. DFRL separates this reward formulation from the choice of RL algorithm, allowing different policy optimization methods to train the predictor within the same framework. Reward evaluation can be a computational bottleneck in DFRL because each sampled prediction requires solving a downstream optimization problem. We develop two approaches that use inexpensive reward estimates to enable more policy updates within a fixed training budget. Heuristic warm-starting accepts biased feedback during an initial phase, then switches to exact-reward training for refinement. Reward correction combines inexpensive estimates with randomized exact evaluations to preserve the expected policy gradient. We analyze when the computational savings are beneficial and evaluate both approaches experimentally. Our contributions are as follows: 1. Decision-focused post-training. We propose decision-focused reinforcement learning (DFRL) ,a general decision-focused learning framework for post-training LLMs to predict parameters used in downstream optimization, with negative regret as reward. DFRL integrates into existing RL training pipelines without prescribing a particular RL algorithm. It requires neither differentiation through the optimizer nor convexity, linearity, or differentiability of the downstream optimization problem. 2. Efficient training with inexpensive feedback. We develop heuristic warm-starting and reward correction to reduce the cost of reward evaluation. Warm-starting accepts a temporary gradient bias in exchange for cheaper early updates, while reward correction stays unbiased at the cost of added variance. We analyze when each trade-off pays off. 3. Empirical results. We demonstrate the effectiveness of DFRL on three classes of synthetic problems, as well as an LLM-based inventory planning task. DFRL achieves the lowest mean regret across the synthetic benchmarks. In inventory planning, it reduces regret by up to 31.4% relative to SFT and 12.4% relative to the strongest conventional forecasting baseline. 
+
+> 2
+
+# 2 Background and Related Work 
+
+We consider decision-making problems with unknown optimization parameters. Let x ∈ X denote the context available before a decision is made, which may include structured and unstructured data, and let c ∈ C ⊆ Rd denote the unknown parameters. A predictive model πθ(· | x), for example an LLM, parameterized by θ, specifies a conditional distribution over parameter predictions, from which we sample ˆc ∼ πθ(· | x).
+
+Consider an optimization problem with decision variables w ∈ Rm, feasible set W ⊆ Rm, and objective function F (w, c ). Since c is unknown at decision time, we substitute the prediction ˆ c
+
+and solve 
+
+w⋆(ˆ c) ∈ arg min  
+
+> w∈W
+
+F (w, ˆc). (1) We assume that an optimal solution exists and use a fixed tie-breaking rule when it is not unique. We evaluate the solution w⋆(ˆ c) under the observed parameters c, which are revealed after the decision is made, and define its regret as 
+
+ℓ(ˆ c, c ) := F (w⋆(ˆ c), c ) − F (w⋆(c), c ), (2) where w⋆(c) ∈ arg min w∈W F (w, c ) is an optimal solution under the observed parameters. Since 
+
+w⋆(ˆ c) ∈ W and w⋆(c) minimizes F (w, c ) over W, we have ℓ(ˆ c, c ) ≥ 0. Regret measures the additional cost incurred by solving the optimization problem using predicted rather than observed parameters. Let D denote the joint distribution of contexts and observed parameters ( x, c ). The decision-focused learning objective is to minimize expected regret: min  
+
+> θ
+
+L(θ) := E(x,c )∼D 
+
+> [
+
+Eˆc∼πθ (·| x)
+
+> [
+
+ℓ(ˆ c, c )]]
+
+. (3) 
+
+2.1 Decision-Focused Learning 
+
+Unlike conventional predict-then-optimize, which trains predictive models using prediction losses such as squared prediction error ℓpred (ˆ c, c ) = ∥ˆc − c∥22 and then uses their predictions as inputs to the optimization problem, decision-focused learning trains predictors according to the quality of the downstream decisions induced by their predictions. However, backpropagating the decision loss through the optimizer presents a differentiation challenge. For a differentiable deterministic predictor ˆ c = fθ(x), by the chain rule, 
+
+∇θℓ(fθ(x), c ) =  
+
+> (
+
+∂f θ(x)
+
+∂θ   
+
+> )⊤(
+
+∂w ⋆(ˆ c)
+
+∂ˆc
+
+> )⊤
+
+∇wF (w, c )|w=w⋆(ˆ c) .
+
+The optimizer Jacobian ∂w ⋆(ˆ c) 
+
+> ∂ˆc
+
+can be difficult to compute, undefined, or uninformative. For example, in mixed-integer linear programs (MILP) with predicted objective coefficients, the optimal solution map can be piecewise constant, yielding zero gradients almost everywhere and becoming discontinuous where the optimal solution changes. Existing methods address this challenge through differentiable optimization, smoothing, and surrogate losses. For convex problems satisfying suitable regularity conditions, implicit differ-entiation of optimality conditions enables backpropagation through optimization [1, 3, 8]. For linear and integer linear programs, continuous relaxations combined with quadratic or log-barrier regularization provide differentiable approximations [25, 44]. Other methods retain access to the original solver: for linear objectives over fixed feasible sets, blackbox differentiation constructs a piecewise-linear interpolation of the loss [30], while random perturbations smooth the optimizer’s 
+
+> 3
+
+solution map [6]. An alternative is to replace the decision loss with a tractable training objective. For linear objectives over fixed feasible regions, SPO+ provides a convex surrogate whose subgradients require optimization calls but not the optimizer’s Jacobian [9]. Contrastive and ranking losses compare objective values across candidate feasible solutions, enabling differentiation when these values are differentiable in the predicted parameters [25, 27]. Learned-loss approaches instead use solver evaluations to fit differentiable approximations of decision loss, including locally optimized decision losses [34] and landscape surrogates [48]. These methods accommodate broader problem structures, but train predictors through an approximation of the decision loss. Motivated by stochastic smoothing, Silvestri et al. [37] use score function gradient estimation to train stochastic predictors without differentiating through the optimizer or requiring downstream convexity or linearity. Our approach formulates decision-focused LLM post-training as an RL problem, using negative decision regret as reward without prescribing a particular policy optimization algorithm. It targets expected regret directly, without differentiating through the optimizer or requiring downstream convexity or linearity. Under our framework, the basic score-function estimator of Silvestri et al. [37] corresponds to REINFORCE with negative decision loss as reward. 
+
+2.2 LLMs as Predictors 
+
+LLMs have demonstrated strong predictive capabilities across tabular classification, numerical forecasting, and event probability estimation. For tabular prediction, existing methods represent features as natural-language descriptions [16] or train language models on diverse tables to support prediction on new datasets [10]. For time series forecasting, approaches encode numerical sequences as text [13] or learn input representations for a frozen LLM [19]. Beyond numerical inputs, language models can extract predictive information from unstructured text, with applications including clinical outcome prediction from physician notes [18], stock-price prediction from news headlines [24], and price distribution estimation from product descriptions [41]. Wang et al. [43] incorporate news analysis into time series forecasting, while Time-MMD [23] and Context is Key [45] provide benchmarks for evaluating the use of textual context in forecasting. Related approaches combine information retrieval, textual reasoning, and tool use to estimate the probabilities of real-world events [15, 17]. Concurrent work by the Percepta AI Research Team [29] also studies the use of unstructured context in LLM-based predict-then-optimize pipelines. Our work builds on LLMs’ ability to extract predictive information from unstructured context, with a focus on predictions used as parameters of downstream optimization problems. 
+
+2.3 RL for LLM Post-Training 
+
+RL is widely used to post-train language models using feedback on generated responses, including human preferences for instruction following [28, 38, 40, 49] and verifiable feedback for reasoning tasks [14, 20]. Recent work develops policy optimization methods for LLM post-training, exploring different approaches to advantage estimation, policy updates, and computational efficiency [2, 33, 35]. These developments provide multiple algorithmic choices for learning from task-specific rewards. Because obtaining reliable rewards can be costly in some tasks, LLM post-training often relies on estimated feedback [4, 21]. Errors in this feedback can distort the training objective, motivating methods that improve reward learning from corrupted preference labels [7] or account for reward-model uncertainty during policy optimization [47]. A complementary approach corrects the observed rewards under an explicit corruption model: Wang et al. [42] construct unbiased surrogate rewards using a reward confusion matrix, while Mansouri et al. [26] develop noise corrections under a binary reward-flip model. Our work develops a framework for decision-focused LLM post-training without prescribing a     
+
+> 4PREDICT-THEN-OPTIMIZE
+> DFRL
+> Context Predict parameters
+> Parameter predictions
+> Solve downstream
+> optimization problems
+> Observed parameters
+> Evaluate regret Update LLM policy
+> No differentiation through the downstream optimizer
+> 12
+> 3
+> 45
+> Regret
+> Text LLM
+> RLOO advantage
+> LLM
+> Data Optimizer
+> Policy
+> gradient
+> Cancelled in RLOO
+> advantage
+> Regret as rewards
+
+Figure 1 DFRL pipeline with RLOO as an example. (1) Context. The input x provides task-relevant information, including text and structured data. (2) Predict parameters. The LLM independently samples 
+
+K parameter predictions ˆ c1, . . . , ˆcK ∼ πθ(· | x). (3) Solve downstream optimization problems. Each prediction ˆ ck is passed to the optimizer, which returns a decision w⋆(ˆ ck) that is optimal under the predicted parameters. (4) Evaluate regret. Each decision is evaluated under the observed parameters c and compared with the optimal decision under c, yielding reward rk = −ℓ(ˆ ck, c ). (5) Update the LLM policy. RLOO subtracts the average reward of the other K − 1 predictions from rk to obtain advantage Ak. These advantages weight the policy gradients used to update θ, without differentiating through the downstream optimizer. The hindsight cost F (w⋆(c), c ) is shared across predictions and cancels from the advantages, so solving under c is unnecessary for the RLOO update. 
+
+particular RL algorithm. To address expensive reward evaluation, we study heuristic warm-starting and reward correction. Reward correction preserves the expected policy gradient obtained with exact rewards, even when the inexpensive cost estimates are biased. 
+
+# 3 Decision-Focused Reinforcement Learning (DFRL) 
+
+We now introduce DFRL, a post-training framework that enables LLMs to predict optimization parameters using the negative regret of the resulting decisions as reward. We illustrate the DFRL pipeline in Figure 1. At each training iteration, we sample ( x, c ) ∼ D and provide the context x to the LLM, obtaining a parameter prediction ˆ c ∼ πθ(· | x). The downstream optimizer computes w⋆(ˆ c) according to (1). We evaluate this decision under the observed parameters c and use its negative regret as reward: 
+
+r(ˆ c, c ) := −ℓ(ˆ c, c ).
+
+This reward is assigned to the LLM’s generated response and used to update the model through RL. The RL objective is max  
+
+> θ
+
+J(θ) := E(x,c )∼D 
+
+[
+
+Eˆc∼πθ (·| x)
+
+[r(ˆ c, c )]]
+
+= −L (θ). (4) Taking the gradient of (4) with respect to θ and applying the score-function identity gives 
+
+∇θJ(θ) = E(x,c )∼D 
+
+[
+
+Eˆc∼πθ (·| x) [r(ˆ c, c )∇θ log πθ(ˆ c | x)] 
+
+]
+
+. (5) The identity J(θ) = −L (θ) establishes that maximizing expected reward minimizes expected decision regret. Equation (5) further shows that training requires only reward evaluations and policy gradients, without differentiating through the downstream optimizer. This formulation provides a common objective for different RL post-training algorithms. Appendix A.1 compares 
+
+5the expected-regret objective in Equation (4) with those of existing decision-focused learning methods and identifies conditions under which they coincide. 
+
+3.1 Policy Optimization and Objective Alignment 
+
+Although DFRL does not prescribe a particular RL algorithm, the choice of gradient estimator determines whether its expected update matches ∇θJ(θ) in Equation (5). We analyze RLOO [2] as an instance of DFRL and establish its alignment with the expected-regret objective. For each ( x, c ) ∼ D , we independently sample K ≥ 2 predictions ˆ c1, . . . , ˆcK ∼ πθ(· | x). Let 
+
+rk = −ℓ(ˆ ck, c ). RLOO constructs the advantage 
+
+Ak := rk − 1
+
+K − 1 
+
+> ∑
+> j̸=k
+
+rj . (6) Since all predictions share the same observed parameters c, the hindsight cost F (w⋆(c), c ) cancels, giving 
+
+Ak = −F (w⋆(ˆ ck), c ) + 1
+
+K − 1 
+
+> ∑
+> j̸=k
+
+F (w⋆(ˆ cj ), c ). (7) Thus, the advantages can be computed directly from realized decision costs without solving for 
+
+w⋆(c). The resulting gradient estimator is ̂
+
+GRLOO  
+
+> θ
+
+(x, c ) := 1
+
+K
+
+> K∑
+> k=1
+
+Ak ∇θ log πθ(ˆ ck | x). (8) Conditional on ( x, c ), the leave-one-out baseline in (6) is independent of ˆ ck. Its contribution has zero expectation by the zero-mean score identity, yielding 
+
+E[̂ GRLOO  
+
+> θ
+
+(x, c )] = ∇θJ(θ) = −∇ θL(θ). (9) Equation (9) establishes that the RLOO estimator is unbiased for the negative gradient of expected decision regret in Equation (4). Moreover, Equation (7) allows its advantages to be computed without solving the optimization problem under the observed parameters. We give sufficient conditions for these updates to approach stationarity of L(θ) in Appendix A.2. 
+
+3.2 Efficient DFRL 
+
+Exact reward evaluation in DFRL requires solving a downstream optimization problem for each sampled prediction. A batch of M instances with K predictions per instance therefore requires 
+
+M K optimization solves. Even with parallel evaluation, each policy update must wait for the batch’s rewards, making optimization a potential bottleneck in post-training. Inexpensive reward estimates can enable more updates within a fixed time budget, but using them directly can bias the policy gradient relative to the expected-regret objective in Equation (4). We develop two approaches to this trade-off. Heuristic warm-starting uses approximate rewards during an initial phase, accepting temporary gradient bias in exchange for cheaper updates before switching to exact-reward training. Reward correction combines approximate rewards with randomized exact evaluations, preserving an unbiased estimate of the expected-regret gradient at the cost of additional variance. The effectiveness of both approaches depends on whether the computational savings compensate for the introduced bias or variance. For both approaches, consider a batch of independently sampled instances {(xm, c m)}Mm=1 . For each instance, we generate K ≥ 2 independent predictions ˆ cmk ∼ πθ(· | xm). Let 
+
+Cmk := F (w⋆(ˆ cmk ), c m)
+
+> 6
+
+denote the exact realized decision cost, and let ˜Cmk denote an inexpensive estimate. The following definitions describe both estimators; exact costs need only be computed when required by the training method. Using Equation (7), the exact and estimated advantages are 
+
+Amk := −Cmk + 1
+
+K − 1 
+
+> ∑
+> j̸=k
+
+Cmj , ˜Amk := − ˜Cmk + 1
+
+K − 1 
+
+> ∑
+> j̸=k
+> ˜
+
+Cmj .
+
+The leave-one-out baseline is computed within each instance. Write smk := ∇θ log πθ(ˆ cmk | xm). The exact and inexpensive batch gradient estimators are 
+
+Gθ := 1
+
+M K 
+
+> M∑
+> m=1
+> K∑
+> k=1
+
+Amk smk , ˜Gθ := 1
+
+M K 
+
+> M∑
+> m=1
+> K∑
+> k=1
+> ˜
+
+Amk smk . (10) 
+
+3.2.1 Heuristic Warm-Starting 
+
+For heuristic warm-starting, we construct the inexpensive cost estimates using a heuristic that returns a feasible decision ˜w(ˆ c) ∈ W :
+
+> ˜
+
+Cmk := F ( ˜w(ˆ cmk ), c m).
+
+During an initial training phase, we update the policy using ˜Gθ from Equation (10), without exact optimization solves. These updates generally have nonzero bias relative to the expected-regret gradient. Define 
+
+bθ := E[ ˜Gθ] − ∇ θJ(θ).
+
+Under the regularity assumptions in Appendix A.2, the objective L has an LJ -Lipschitz gradient. Suppose that ∥bθ∥ ≤ εh and E[∥ ˜Gθ − E[ ˜Gθ]∥2] ≤ σ2h throughout the warm-start phase. For a stochastic-gradient update θ+ = θ + ηh ˜Gθ with 0 < η h ≤ 1/L J , we show in Appendix A.3 that 
+
+E[L(θ+) | θ] ≤ L (θ) − ηh
+
+2
+
+> (
+
+∥∇ θL(θ)∥2 − ε2h − LJ ηhσ2h
+
+> )
+
+. (11) Thus, heuristic updates decrease the exact expected-regret objective in expectation when the squared gradient norm exceeds the combined bias and sampling-noise terms. This condition motivates using heuristic rewards during an initial phase, when their bias may be small relative to the expected-regret gradient ∇θL(θ). As training progresses and this gradient becomes smaller, the same bias can limit further improvement. We therefore switch to RLOO with exact rewards (exact RLOO) after a warm-start period whose length is selected on validation data. Heuristic warm-starting is beneficial when its early progress compensates for the time taken away from subsequent refinement. Appendix A.3 provides the descent analysis and a condition under which warm-starting improves the convergence guarantee of the subsequent exact-reward phase under a fixed time budget. 
+
+3.2.2 Reward Correction 
+
+Reward correction combines inexpensive cost estimates with randomly selected exact evaluations to obtain an unbiased estimator of the expected-regret gradient. The inexpensive estimates ˜Cmk 
+
+may come from heuristics or from another approximation, such as a learned cost model. For selected batches, we correct the estimated advantages using their exact values; unselected batches use inexpensive estimates alone. 
+
+> 7
+
+For each batch, we draw a single I ∼ Bernoulli( p) with evaluation probability 0 < p ≤ 1. If I = 1, we solve the downstream problems for all M K predictions and compute their exact advantages; if I = 0, we skip exact evaluation for the whole batch. The leave-one-out baselines are still computed within each instance. Define the corrected advantages as ̂
+
+Amk := 
+
+> ˜
+
+Amk + Amk − ˜Amk 
+
+p , I = 1 ,
+
+> ˜
+
+Amk , I = 0 .
+
+(12) The resulting gradient estimator is ̂
+
+Gcorr  
+
+> θ
+
+:= 1
+
+M K 
+
+> M∑
+> m=1
+> K∑
+> k=1 ̂
+
+Amk smk = ˜Gθ + Ip (Gθ − ˜Gθ). (13) We retain the policy and regret-moment assumptions in Appendix A.2 and assume 
+
+E 
+
+> [
+
+1
+
+M K 
+
+> M∑
+> m=1
+> K∑
+> k=1
+> ˜
+
+A 2
+
+> mk
+> ]
+
+< ∞.
+
+For fixed p > 0, these conditions ensure finite second moments for the exact, inexpensive, and corrected gradient estimators. Conditional on the batch instances, predictions, and cost estimates, expectation over I gives 
+
+EI [̂ Amk ] = ˜Amk + p Amk − ˜Amk 
+
+p = Amk .
+
+Consequently, 
+
+EI [̂ Gcorr  
+
+> θ
+
+] = Gθ.
+
+Taking expectation over the batch and policy samples then yields 
+
+E[̂ Gcorr  
+
+> θ
+
+] = E
+
+> [
+
+EI [̂ Gcorr  
+
+> θ
+
+]
+
+> ]
+
+= E[Gθ] = ∇θJ(θ) = −∇ θL(θ), (14) where the unbiasedness of Gθ follows from Equation (9). Thus, reward correction preserves the expected-regret gradient without requiring unbiased inexpensive cost estimates. This unbiasedness does not guarantee faster training: reducing p saves exact evaluations but increases the variance associated with discrepancies between the exact and inexpensive gradient estimators. In Appendix A.4, we characterize when these computational savings improve gradient estimation and convergence bounds under a fixed expected time budget, accounting for the evaluation probability, approximation quality, and evaluation cost. 
+
+# 4 Experiments 
+
+We evaluate DFRL on synthetic optimization problems, a computational-efficiency study, and an LLM-based inventory planning task. 
+
+4.1 Synthetic Experiments 
+
+4.1.1 Experimental Setup 
+
+Datasets. We consider three optimization problems: shortest path on a 5 × 5 directed grid (LP), a 12-item knapsack with two resource constraints (MILP), and quadratic resource allocation with 12 decision variables (QP). We generate contexts and optimization parameters using the synthetic data generators in PyEPO [39]. Each problem contains 1,000 training, 250 validation, and 10,000 
+
+> 8
+
+test instances. Problem formulations and data-generation details are provided in Appendix B.1. 
+
+Methods and evaluation. We compare DFRL using RLOO with predictors trained by squared error, absolute error, and SPO+ [9]. All methods use affine predictors; DFRL uses their outputs as the means of Gaussian prediction distributions. We initialize DFRL from the squared-error predictor. We report test regret using point predictions or, for DFRL, predictive means. More training details are provided in Appendix B.2. 
+
+4.1.2 Main Results                       
+
+> Table 1 Test regret on synthetic problems. Lower is better. DFRL results show the mean and sample standard deviation across three training seeds. DFRL starts from the squared-error predictor. Bold values indicate the lowest mean regret. SPO+ is not applicable to quadratic allocation. Method Shortest path Knapsack Quadratic allocation Squared error 0.3173 1.4056 0.1814 Absolute error 0.2834 1.4183 0.1552 SPO+ 0.2786 1.2489 N/A
+> DFRL (RLOO) 0.2757 ±0.0018 1.2178 ±0.0067 0.1476 ±0.0005
+
+Decision quality. Table 1 shows that DFRL achieves the lowest mean regret on all three problems, reducing regret relative to the strongest baseline by 1.04% on shortest path, 2.49% on knapsack, and 4.90% on quadratic allocation. Relative to the squared-error predictor from which it is initialized, the reductions are 13.1%, 13.4%, and 18.6%. DFRL also surpasses SPO+ on both linear problems without using a decision-loss surrogate. 
+
+4.2 Computational Efficiency Experiments 
+
+4.2.1 Experimental Setup 
+
+We evaluate computational efficiency on a larger knapsack problem with 96 items and two resource constraints, using 1,000 training, 250 validation, and 10,000 test instances. All DFRL methods use an affine Gaussian policy initialized from the same least-squares predictor and receive a one-hour training budget. We compare exact RLOO, heuristic-only training, heuristic warm-starting followed by exact RLOO, and reward correction with p ∈ { 0.05 , 0.1, 0.25 , 0.5, 0.75 , 0.9}. The methods share the optimizer settings and the same cosine learning-rate schedule, and each is evaluated over three training seeds shared across methods. Additional details appear in Appendix B.3. 
+
+4.2.2 Main Results 
+
+Figure 2 shows test regret during the first five minutes of training, comparing reward correction and heuristic warm-starting with exact RLOO. We also report one-hour training results, including regret and update counts, in Table 5. 
+
+Reward correction. Figure 2(a) compares correction with p = 0 .5 against exact RLOO. Within five minutes, correction completes approximately 1,401 updates on average, compared with 741 for exact RLOO, yielding about 1 .9× as many updates. At this budget, correction achieves mean regret 12 .195 ± 0.083, compared with 12 .459 ± 0.140 for exact RLOO. Thus, the cheaper updates translate into lower five-minute mean regret.      
+
+> 9Figure 2 Test regret comparison during the first five minutes of training on the 96-item knapsack problem. (a) Reward correction with p= 0 .5 versus exact RLOO. (b) Heuristic-only training and a heuristic warm-start followed by exact RLOO. Both panels use the same exact RLOO reference. Curves show mean test regret over three training seeds shared across methods; shading indicates ±one sample standard deviation.
+
+Heuristic warm-starting. Figure 2(b) shows that heuristic feedback produces rapid initial improve-ment. Continued heuristic-only training subsequently fluctuates, with limited further improvement over the five-minute window. A 10-second heuristic warm-start followed by exact RLOO retains the early gains and achieves regret 11 .611 ± 0.102 at five minutes, compared with 11 .721 ± 0.042 for heuristic-only training and 12 .459 ±0.140 for exact RLOO from the same least-squares initialization. Heuristic warm-starting speeds up early training, and exact rewards then improve on it. 
+
+4.3 LLM-Based Inventory Planning 
+
+4.3.1 Experimental Setup 
+
+Datasets. We construct an inventory planning dataset using transactions and product descriptions from the H&M Personalized Fashion Recommendations dataset on Kaggle [22]. Each instance contains 16 products, their descriptions and attributes, and the preceding week’s sales, with the following week’s sales as prediction targets. The dataset contains 4,013 training, 527 validation, and 1,251 test instances. For each instance, the optimizer chooses an order quantity for every product from a discrete menu, subject to a shared purchasing budget, to minimize overage and shortage costs under the predicted sales. We evaluate decisions by regret under observed sales. More details are in Appendix B.4. 
+
+Baselines. We compare against linear regression and XGBoost, each trained with product descriptions. Both models use historical sales, product attributes, calendar variables, and the instance’s cost coefficients, order menus, and budget. Descriptions are encoded using TF–IDF features [32], with dimensionality reduction for XGBoost. We also perform SFT on Qwen3.5-4B using observed sales as target responses. Appendix A.5 explains how SFT constitutes prediction-loss training for LLMs. Hyperparameters are detailed in Appendix B.5. 
+
+DFRL. We initialize Qwen3.5-4B from the SFT checkpoint and post-train it using RLOO or GRPO. For each training instance, the LLM samples eight sales predictions using the prompt in Appendix C.1. Each prediction is passed to the inventory optimizer, and the resulting decision’s negative regret serves as reward. We also evaluate negative SPO+ as a surrogate-reward ablation. In the thinking-enabled variant, the LLM writes a reasoning trace before its sales predictions. We first perform reasoning-trace SFT: GPT-6-luna receives each training context together with its observed sales and writes an explanation of how the context supports them (Appendix C.2). The LLM is then trained with SFT to produce this explanation followed by the sales, without seeing 
+
+> 10
+
+the observed sales in its input. We then continue with RLOO, with thinking enabled. Further training details are provided in Appendix B.5. 
+
+4.3.2 Main Results                              
+
+> Table 2 Inventory planning results on 1,251 test instances. All methods include product descriptions. The Objective column gives the training loss for the baselines and the reward for DFRL; −SPO+ denotes the negative SPO+ loss used as a surrogate reward. For the linear model, SPO+ training starts from the squared-error predictor and validation selects that initial checkpoint, so the two are reported in one row. “Thinking” denotes reasoning-trace SFT followed by RL with thinking enabled. Regret measures decision quality and MAE measures sales prediction accuracy; lower is better. Bold values indicate the best result in each metric. Method Objective Regret ↓MAE ↓
+> Linear Squared error / SPO+ 204.96 11.609 XGBoost Squared error 183.22 11.410 SFT Cross-entropy 234.01 11.726 DFRL (RLOO) −SPO+ 222.11 11.316 DFRL (GRPO) −SPO+ 200.58 11.095
+> DFRL (GRPO) −Regret 174.67 11.470
+> DFRL (RLOO) −Regret 172.72 11.395
+> DFRL (RLOO, thinking) −Regret 160.53 10.950
+
+Effectiveness of DFRL. With negative regret rewards, DFRL using RLOO reduces mean regret from 234.01 to 172.72, improving on SFT by 26.2% and on the strongest conventional forecasting baseline (XGBoost) by 5.7%. The thinking-enabled variant achieves the lowest regret and MAE, with regret reductions of 31.4% relative to SFT and 12.4% relative to the strongest conventional baseline. Negative regret rewards also outperform negative SPO+ rewards under both RLOO and GRPO, supporting the use of decision regret directly as training feedback. 
+
+Prediction accuracy and decision quality. Lower prediction error does not consistently imply lower regret. For example, under RLOO, switching from negative SPO+ to negative regret increases MAE from 11.316 to 11.395 while reducing regret from 222.11 to 172.72. The same pattern occurs under GRPO. 
+
+# 5 Conclusion and Discussion 
+
+We propose decision-focused reinforcement learning (DFRL), a framework for post-training LLMs to predict optimization parameters using negative downstream decision regret as reward, without differentiating through the downstream optimizer. Experiments show improved decision quality on three synthetic optimization problems and an LLM-based inventory planning task. Our best inventory configuration combines reasoning-trace SFT with thinking-enabled DFRL and reduces regret by 31.4% relative to the SFT baseline and 12.4% relative to the strongest evaluated conventional forecasting baseline. To address expensive reward evaluation, we develop two approaches. Heuristic warm-starting uses inexpensive, potentially biased feedback to accelerate initial learning before switching to exact-reward refinement. Reward correction preserves the expected policy gradient while trading additional estimator variance for cheaper updates. Our analysis gives sufficient conditions under which these computational savings improve convergence bounds. In the 96-item knapsack experi-ment, heuristic warm-starting accelerates early improvement. Reward correction also improves regret at selected short training budgets. 
+
+> 11
+
+DFRL applies wherever unstructured data informs an optimization problem, such as supply chain planning, energy scheduling, and resource allocation. Heuristic warm-starting and reward correction can also be useful in other RL settings where exact rewards are expensive but cheap approximations exist. 
+
+# Acknowledgement 
+
+We thank Thinking Machines Lab for supporting this research through the Tinker Research Grant. 
+
+# References 
+
+[1] Akshay Agrawal, Brandon Amos, Shane Barratt, Stephen Boyd, Steven Diamond, and J Zico Kolter. Differentiable convex optimization layers. Advances in neural information processing systems , 32, 2019. [2] Arash Ahmadian, Chris Cremer, Matthias Gallé, Marzieh Fadaee, Julia Kreutzer, Olivier Pietquin, Ahmet Üstün, and Sara Hooker. Back to basics: Revisiting reinforce-style optimiza-tion for learning from human feedback in llms. In Proceedings of the 62nd Annual Meeting of the Association for Computational Linguistics (Volume 1: Long Papers) , pages 12248–12267, 2024. [3] Brandon Amos and J Zico Kolter. Optnet: Differentiable optimization as a layer in neural networks. In International conference on machine learning , pages 136–145. PMLR, 2017. [4] Yuntao Bai, Saurav Kadavath, Sandipan Kundu, Amanda Askell, Jackson Kernion, Andy Jones, Anna Chen, Anna Goldie, Azalia Mirhoseini, Cameron McKinnon, et al. Constitutional ai: Harmlessness from ai feedback. arXiv preprint arXiv:2212.08073 , 2022. [5] Irwan Bello, Hieu Pham, Quoc V Le, Mohammad Norouzi, and Samy Bengio. Neural combinatorial optimization with reinforcement learning. arXiv preprint arXiv:1611.09940 ,2016. [6] Quentin Berthet, Mathieu Blondel, Olivier Teboul, Marco Cuturi, Jean-Philippe Vert, and Francis Bach. Learning with differentiable pertubed optimizers. Advances in neural informa-tion processing systems , 33:9508–9519, 2020. [7] Alexander Bukharin, Ilgee Hong, Haoming Jiang, Zichong Li, Qingru Zhang, Zixuan Zhang, and Tuo Zhao. Robust reinforcement learning from corrupted human feedback. Advances in Neural Information Processing Systems , 37:124093–124113, 2024. [8] Priya Donti, Brandon Amos, and J Zico Kolter. Task-based end-to-end model learning in stochastic optimization. Advances in neural information processing systems , 30, 2017. [9] Adam N Elmachtoub and Paul Grigas. Smart “predict, then optimize”. Management science ,68(1):9–26, 2022. [10] Josh Gardner, Juan C Perdomo, and Ludwig Schmidt. Large scale transfer learning for tabular data via language modeling. Advances in Neural Information Processing Systems , 37: 45155–45205, 2024. [11] Saeed Ghadimi and Guanghui Lan. Stochastic first-and zeroth-order methods for nonconvex stochastic programming. SIAM journal on optimization , 23(4):2341–2368, 2013. 
+
+> 12
+
+[12] Aaron Grattafiori, Abhimanyu Dubey, Abhinav Jauhri, Abhinav Pandey, Abhishek Kadian, Ahmad Al-Dahle, Aiesha Letman, Akhil Mathur, Alan Schelten, Alex Vaughan, et al. The llama 3 herd of models. arXiv preprint arXiv:2407.21783 , 2024. [13] Nate Gruver, Marc Finzi, Shikai Qiu, and Andrew G Wilson. Large language models are zero-shot time series forecasters. Advances in neural information processing systems , 36: 19622–19635, 2023. [14] Daya Guo, Dejian Yang, Haowei Zhang, Junxiao Song, Peiyi Wang, Qihao Zhu, Runxin Xu, Ruoyu Zhang, Shirong Ma, Xiao Bi, et al. Deepseek-r1: Incentivizing reasoning capability in llms via reinforcement learning. arXiv preprint arXiv:2501.12948 , 2025. [15] Danny Halawi, Fred Zhang, Chen Yueh-Han, and Jacob Steinhardt. Approaching human-level forecasting with language models. Advances in Neural Information Processing Systems , 37: 50426–50468, 2024. [16] Stefan Hegselmann, Alejandro Buendia, Hunter Lang, Monica Agrawal, Xiaoyi Jiang, and David Sontag. Tabllm: Few-shot classification of tabular data with large language models. In International conference on artificial intelligence and statistics , pages 5549–5581. PMLR, 2023. [17] Elvis Hsieh, Preston Fu, and Jonathan Chen. Reasoning and tools for human-level forecasting. In Proceedings of the Workshop on the Future of Event Detection (FuturED) , pages 48–57, 2024. [18] Lavender Yao Jiang, Xujin Chris Liu, Nima Pour Nejatian, Mustafa Nasir-Moin, Duo Wang, Anas Abidin, Kevin Eaton, Howard Antony Riina, Ilya Laufer, Paawan Punjabi, et al. Health system-scale language models are all-purpose prediction engines. Nature , 619(7969):357–362, 2023. [19] Ming Jin, Shiyu Wang, Lintao Ma, Zhixuan Chu, James Zhang, Xiaoming Shi, Pin-Yu Chen, Yuxuan Liang, Yuan-Fang Li, Shirui Pan, et al. Time-llm: Time series forecasting by reprogramming large language models. In International conference on learning representations ,volume 2024, pages 23857–23880, 2024. [20] Hung Le, Yue Wang, Akhilesh Deepak Gotmare, Silvio Savarese, and Steven Chu Hong Hoi. Coderl: Mastering code generation through pretrained models and deep reinforcement learning. Advances in Neural Information Processing Systems , 35:21314–21328, 2022. [21] Harrison Lee, Samrat Phatale, Hassan Mansoor, Thomas Mesnard, Johan Ferret, Kellie Lu, Colton Bishop, Ethan Hall, Victor Carbune, Abhinav Rastogi, et al. Rlaif vs. rlhf: Scaling reinforcement learning from human feedback with ai feedback. arXiv preprint arXiv:2309.00267 , 2023. [22] Carlos García Ling, ElizabethHMGroup, FridaRim, inversion, Jaime Ferrando, Maggie, neu-raloverflow, and xlsrln. H&m personalized fashion recommendations. https://www.kaggle. com/competitions/h-and-m-personalized-fashion-recommendations , 2022. Kaggle. [23] Haoxin Liu, Shangqing Xu, Zhiyuan Zhao, Lingkai Kong, Harshavardhan Kamarthi, Aditya B Sasanur, Megha Sharma, Jiaming Cui, Qingsong Wen, Chao Zhang, et al. Time-mmd: Multi-domain multimodal dataset for time series analysis. Advances in Neural Information Processing Systems , 37:77888–77933, 2024. [24] Alejandro Lopez-Lira and Yuehua Tang. Can chatgpt forecast stock price movements? return predictability and large language models. Journal of Financial Economics , 184:104335, 2026. 
+
+> 13
+
+[25] Jayanta Mandi and Tias Guns. Interior point solving for lp-based prediction+ optimisation. 
+
+Advances in Neural Information Processing Systems , 33:7272–7282, 2020. [26] Omar El Mansouri, Fathinah Asma Izzati, Mohamed El Amine Seddik, and Salem Lahlou. Noise-corrected grpo: From noisy rewards to unbiased gradients. arXiv preprint arXiv:2510.18924 , 2025. [27] Maxime Mulamba, Jayanta Mandi, Michelangelo Diligenti, Michele Lombardi, Victor Bucarey, and Tias Guns. Contrastive losses and solution caching for predict-and-optimize. arXiv preprint arXiv:2011.05354 , 2020. [28] Long Ouyang, Jeffrey Wu, Xu Jiang, Diogo Almeida, Carroll Wainwright, Pamela Mishkin, Chong Zhang, Sandhini Agarwal, Katarina Slama, Alex Ray, et al. Training language models to follow instructions with human feedback. Advances in neural information processing systems , 35:27730–27744, 2022. [29] Percepta AI Research Team. LLM predict-then-optimize: Extracting maximum information from unstructured contexts, 2026. Working paper. [30] Marin Vlastelica Pogancic, Anselm Paulus, Vit Musil, Georg Martius, and Michal Rolinek. Differentiation of blackbox combinatorial solvers. In ICLR , 2020. [31] Utsav Sadana, Abhilash Chenreddy, Erick Delage, Alexandre Forel, Emma Frejinger, and Thibaut Vidal. A survey of contextual optimization methods for decision-making under uncertainty. European Journal of Operational Research , 320(2):271–289, 2025. [32] Gerard Salton and Christopher Buckley. Term-weighting approaches in automatic text retrieval. Information processing & management , 24(5):513–523, 1988. [33] John Schulman, Filip Wolski, Prafulla Dhariwal, Alec Radford, and Oleg Klimov. Proximal policy optimization algorithms. arXiv preprint arXiv:1707.06347 , 2017. [34] Sanket Shah, Kai Wang, Bryan Wilder, Andrew Perrault, and Milind Tambe. Decision-focused learning without decision-making: Learning locally optimized decision losses. Advances in Neural Information Processing Systems , 35:1320–1332, 2022. [35] Zhihong Shao, Peiyi Wang, Qihao Zhu, Runxin Xu, Junxiao Song, Xiao Bi, Haowei Zhang, Mingchuan Zhang, YK Li, Yang Wu, et al. Deepseekmath: Pushing the limits of mathematical reasoning in open language models. arXiv preprint arXiv:2402.03300 , 2024. [36] David Silver, Aja Huang, Chris J Maddison, Arthur Guez, Laurent Sifre, George Van Den Driessche, Julian Schrittwieser, Ioannis Antonoglou, Veda Panneershelvam, Marc Lanctot, et al. Mastering the game of go with deep neural networks and tree search. nature , 529(7587): 484–489, 2016. [37] Mattia Silvestri, Senne Berden, Gaetano Signorelli, Ali İrfan Mahmutoğulları, Jayanta Mandi, Brandon Amos, Tias Guns, and Michele Lombardi. Score function gradient estimation to widen the applicability of decision-focused learning. Journal of Artificial Intelligence Research ,85, 2026. [38] Nisan Stiennon, Long Ouyang, Jeffrey Wu, Daniel Ziegler, Ryan Lowe, Chelsea Voss, Alec Radford, Dario Amodei, and Paul F Christiano. Learning to summarize with human feedback. 
+
+Advances in neural information processing systems , 33:3008–3021, 2020. 
+
+> 14
+
+[39] Bo Tang and Elias B Khalil. Pyepo: a pytorch-based end-to-end predict-then-optimize library for linear and integer programming. Mathematical Programming Computation , July 2024. ISSN 1867-2957. doi: 10.1007/s12532-024-00255-x. [40] Hugo Touvron, Louis Martin, Kevin Stone, Peter Albert, Amjad Almahairi, Yasmine Babaei, Nikolay Bashlykov, Soumya Batra, Prajjwal Bhargava, Shruti Bhosale, et al. Llama 2: Open foundation and fine-tuned chat models. arXiv preprint arXiv:2307.09288 , 2023. [41] Nikhita Vedula, Dushyanta Dhyani, Laleh Jalali, Boris N Oreshkin, Mohsen Bayati, and Shervin Malmasi. Quantile regression with large language models for price prediction. In 
+
+Findings of the Association for Computational Linguistics: ACL 2025 , pages 12396–12415, 2025. [42] Jingkang Wang, Yang Liu, and Bo Li. Reinforcement learning with perturbed rewards. In 
+
+Proceedings of the AAAI conference on artificial intelligence , volume 34, pages 6202–6209, 2020. [43] Xinlei Wang, Maike Feng, Jing Qiu, Jinjin Gu, and Junhua Zhao. From news to forecast: Integrating event analysis in llm-based time series forecasting with reflection. Advances in Neural Information Processing Systems , 37:58118–58153, 2024. [44] Bryan Wilder, Bistra Dilkina, and Milind Tambe. Melding the data-decisions pipeline: Decision-focused learning for combinatorial optimization. In Proceedings of the AAAI confer-ence on artificial intelligence , volume 33, pages 1658–1665, 2019. [45] Andrew Robert Williams, Arjun Ashok, Étienne Marcotte, Valentina Zantedeschi, Jithendaraa Subramanian, Roland Riachi, James Requeima, Alexandre Lacoste, Irina Rish, Nicolas Chapados, et al. Context is key: A benchmark for forecasting with essential textual information. 
+
+arXiv preprint arXiv:2410.18959 , 2024. [46] Ronald J Williams. Simple statistical gradient-following algorithms for connectionist rein-forcement learning. Machine learning , 8(3):229–256, 1992. [47] Yuzi Yan, Xingzhou Lou, Jialian Li, Yiping Zhang, Jian Xie, Chao Yu, Yu Wang, Dong Yan, and Yuan Shen. Reward-robust rlhf in llms. arXiv preprint arXiv:2409.15360 , 2024. [48] Arman Zharmagambetov, Brandon Amos, Aaron Ferber, Taoan Huang, Bistra Dilkina, and Yuandong Tian. Landscape surrogate: Learning decision losses for mathematical optimization under partial information. Advances in Neural Information Processing Systems , 36:27332– 27350, 2023. [49] Daniel M Ziegler, Nisan Stiennon, Jeffrey Wu, Tom B Brown, Alec Radford, Dario Amodei, Paul Christiano, and Geoffrey Irving. Fine-tuning language models from human preferences. 
+
+arXiv preprint arXiv:1909.08593 , 2019. 
+
+> 15
+
+# A Theoretical Analysis 
+
+A.1 Comparison of Training Objectives 
+
+Decision-focused learning methods share the goal of training predictive models according to the quality of their induced decisions. They differ in how predictions are represented and used in the downstream optimization problem. We compare these formulations using the feasible set W,objective function F (w, c ), and data distribution D defined in Section 2. 
+
+A common decision-focused objective. Let wθ(x, ξ ) ∈ W denote the decision induced by a predictive model and its downstream optimization procedure, where ξ represents any sampling randomness and is independent of ( x, c ). The common target is to minimize expected decision regret: min  
+
+> θ
+
+E(x,c )∼D , ξ [F (wθ(x, ξ ), c ) − F (w⋆(c), c )] . (15) For a deterministic decision, wθ does not depend on ξ. Since the hindsight cost F (w⋆(c), c ) is independent of θ, minimizing expected regret is equivalent to minimizing expected realized cost. The formulations below specify different ways to construct wθ.
+
+Predicting a distribution for stochastic optimization. In task-based learning for stochastic optimization [8], a model predicts a distribution qθ(· | x) and selects a decision by minimizing expected cost under that distribution. Specializing this approach to our fixed feasible set gives 
+
+wdist ,θ (x) ∈ arg min  
+
+> w∈W
+
+E˜c∼qθ (·| x)[F (w, ˜c)] .
+
+Its expected-regret objective is 
+
+Ldist (θ) := E(x,c )∼D [F (wdist ,θ (x), c ) − F (w⋆(c), c )] .
+
+Although the prediction is a distribution, the optimization procedure selects one decision for each context x, using a fixed rule to resolve ties. The expectation over predicted parameters is therefore part of the decision construction. 
+
+Predicting a deterministic parameter vector. In decision-focused learning using point predic-tions [9, 44], a point predictor produces ˆ c = fθ(x), and the downstream optimizer selects w⋆(fθ(x)). The resulting objective is 
+
+Lpoint (θ) := E(x,c )∼D [ℓ(fθ(x), c )] .
+
+For F (w, c ) = c⊤w, this is the expected SPO loss [9]. SPO+ provides a convex surrogate for training, so its surrogate objective must be distinguished from the target regret objective above. 
+
+Sampling parameter predictions. In DFRL, the model samples ˆ c ∼ πθ(· | x), and the downstream optimizer selects w⋆(ˆ c) for that prediction. The induced decision is therefore stochastic, and the common objective becomes 
+
+L(θ) = E(x,c )∼D 
+
+> [
+
+Eˆc∼πθ (·| x)[ℓ(ˆ c, c )] 
+
+> ]
+
+.
+
+DFRL optimizes this objective by using negative regret as the RL reward. Here, the expectation averages regret over decisions induced by sampled predictions; it is not taken inside the downstream optimization problem. Deterministic parameter prediction is included by setting πθ(· | x) = δfθ (x).
+
+> 16
+
+Relationship between the formulations. These formulations share the decision-focused criterion in (15), but generally induce different decisions and therefore different objective functions of θ.Their relationship depends on the downstream problem and the predictive models. We next give sufficient conditions under which their induced decisions coincide. Fix θ, assume that the relevant expectations are finite, and assume unique optimal solutions for the comparisons below. Each condition is required to hold for DX -almost every context x, where 
+
+DX is the marginal distribution of x under D.1. Distribution-based vs. point prediction. If F (w, c ) = c⊤w and fθ(x) = E˜c∼qθ (·| x)[˜ c], then, for every feasible decision w,
+
+E˜c∼qθ (·| x)[F (w, ˜c)] = fθ(x)⊤w. 
+
+Optimizing under the predicted distribution is therefore the same optimization problem as optimizing under its mean. Consequently, 
+
+wdist ,θ (x) = w⋆(fθ(x)) , Ldist (θ) = Lpoint (θ).
+
+2. Point vs. stochastic prediction. Suppose Pr  
+
+> ˆc∼πθ(·| x)
+
+(w⋆(ˆ c) = w⋆(fθ(x))) = 1 .
+
+Every sampled prediction then produces the same decision as the point prediction. Hence, 
+
+L(θ) = Lpoint (θ).
+
+This holds when πθ(· | x) = δfθ (x), but also when different sampled predictions lead to the same decision. 3. Distribution-based vs. stochastic prediction. Suppose qθ(· | x) = πθ(· | x) and there exists 
+
+w0(x) ∈ W such that Pr  
+
+> ˆc∼πθ(·| x)
+
+(w⋆(ˆ c) = w0(x)) = 1 .
+
+Since w0(x) minimizes cost for almost every sampled parameter vector, it also minimizes their expected cost: 
+
+Eˆc∼πθ (·| x)[F (w0(x), ˆc)] ≤ Eˆc∼πθ (·| x)[F (w, ˆc)] for all w ∈ W .
+
+Thus, both formulations select w0(x), and 
+
+Ldist (θ) = L(θ).
+
+A.2 Convergence under Decision-Regret Rewards 
+
+We verify sufficient conditions for applying standard nonconvex stochastic-gradient convergence results [11] to DFRL. The analysis concerns the RLOO estimator in Equation (8) and the expected-regret objective L(θ). 
+
+LLM sampling and reward evaluation. For this analysis, we make the response-level sampling explicit. Let pθ(y | x) denote the probability of an LLM response y, and let g be the fixed parsing function that produces ˆ c = g(y). The induced distribution of ˆ c is πθ(· | x). The response receives reward r(y, c ) = −ℓ(g(y), c ). In the LLM implementation, the score in Equation (8) is evaluated as ∇θ log pθ(y | x). Applying the score-function identity at the response level gives the same expected gradient ∇θJ(θ) = −∇ θL(θ). 
+
+> 17
+
+Sufficient conditions. We impose the following conditions. 1. Fixed decision procedure. Responses have a bounded maximum length and a parameter-independent support. Parsing, including the handling of invalid responses, follows a fixed rule that maps each response to a valid parameter prediction. The downstream optimizer returns a measurable optimal decision in W, with fixed tie-breaking. 2. Finite decision-regret moments. There exists a measurable envelope R(c) ≥ 0 such that, for every supported response y,
+
+ℓ(g(y), c ) ≤ R(c), (16) and E(x,c )∼D [R(c)2] < ∞. When W is compact and F (·, c ) is continuous, one valid choice is 
+
+R(c) = sup w∈W [F (w, c ) − F (w⋆(c), c )]. As in Appendix B.4, W and F may depend on the context x; we suppress this dependence, in which case R is a function of ( x, c ). 3. Policy regularity. On an open convex parameter region Θ, pθ(y | x) is positive on its support and twice continuously differentiable in θ. For finite constants S, H , uniformly over θ ∈ Θ, supported responses, and almost every context, 
+
+∥∇ θ log pθ(y | x)∥ ≤ S, ∥∇ 2 
+
+> θ
+
+log pθ(y | x)∥op ≤ H. 
+
+The moment condition permits regret to vary across instances and does not require a uniform bound on the observed parameters. For example, if F (w, c ) = c⊤w and W has finite diameter 
+
+DW , then the supremum choice satisfies R(c) ≤ DW ∥c∥. Consequently, E[∥c∥2] < ∞ is sufficient. The policy conditions concern the LLM rather than the downstream optimization problem; they are explicit regularity assumptions, not automatic consequences of the softmax parameterization. 
+
+Verification of smoothness and finite variance. Write sθ(y, x ) = ∇θ log pθ(y | x). Since parsing and reward evaluation do not depend explicitly on θ,
+
+∇2
+
+> θ
+
+J(θ) = E(x,c )∼D , y ∼pθ (·| x)
+
+> [
+
+r(y, c )
+
+> (
+
+∇2 
+
+> θ
+
+log pθ(y | x) + sθ(y, x )sθ(y, x )⊤)] 
+
+. (17) The response support is finite, and the regret envelope and derivative bounds justify differentiation under the data expectation. Because |r(y, c )| ≤ R(c), Equation (17) implies 
+
+∥∇ 2
+
+> θ
+
+J(θ)∥op ≤ (H + S2)E[R(c)] =: LJ . (18) Thus, both J and L = −J have Lipschitz gradients on Θ, even when the optimizer’s solution map is discontinuous. For a fixed instance ( x, c ), all rewards lie in [ −R(c), 0]. The RLOO advantages therefore satisfy 
+
+|Ak| ≤ R(c), and the response-level estimator satisfies ∥̂GRLOO  
+
+> θ
+
+(x, c )∥ ≤ SR (c). Together with unbiasedness in Equation (9), this gives 
+
+E
+
+> [∥∥∥̂
+
+GRLOO  
+
+> θ
+
+(x, c ) − ∇ θJ(θ)
+
+> ∥∥∥2]
+
+≤ S2E[R(c)2] =: σ2. (19) 
+
+Convergence consequence. Consider the stochastic-gradient update 
+
+θt+1 = θt + η̂ GRLOO  
+
+> t
+
+, (20) using a fresh pair ( xt, c t) ∼ D and K ≥ 2 conditionally independent responses from the current policy at each iteration. Assume that the iterates remain in Θ. For 0 < η ≤ 1/L J , standard 
+
+> 18
+
+stochastic-gradient analysis [11], together with L(θ) ≥ 0, yields 1
+
+T 
+
+> T−1∑
+> t=0
+
+E
+
+> [
+
+∥∇ θL(θt)∥2]
+
+≤ 2L(θ0)
+
+ηT + LJ ησ 2. (21) Choosing a step size proportional to T −1/2, subject to η ≤ 1/L J , gives an O(T −1/2) bound on the average expected squared gradient norm. Equation (21) establishes approach to stationarity of expected decision regret for the update in Equation (20). If D is the empirical training distribution, the guarantee concerns the empirical expected-regret objective. 
+
+A.3 Analysis of Heuristic Warm-Starting 
+
+We study a warm-start phase using inexpensive rewards, followed by refinement using an unbiased policy-gradient estimator. Throughout, L(θ) = −J(θ) is the exact expected-regret objective. 
+
+Assumptions and notation. We retain the assumptions in Appendix A.2. The heuristic is a fixed measurable mapping ˜w(ˆ c) ∈ W , with any tie-breaking independent of θ. We assume that its realized regret F ( ˜w(ˆ c), c ) − F (w⋆(c), c ) is bounded by the same envelope R(c); this holds automatically for the supremum choice, since ˜w(ˆ c) ∈ W . Together with the score bound S, this ensures finite second moments for its RLOO estimator. Feasibility alone, however, does not ensure that its gradient bias is small. Let Ft denote the training history before iteration t. Each update uses a fresh batch and conditionally independent policy samples. For the warm-start phase, define 
+
+bθ := E[ ˜Gθ] − ∇ θJ(θ), vh(θ) := E
+
+> [
+
+∥ ˜Gθ − E[ ˜Gθ]∥2]
+
+.
+
+Assume that, throughout this phase, 
+
+∥bθ∥ ≤ εh, vh(θ) ≤ σ2h.
+
+All iterates and the line segments between successive iterates are assumed to remain in the parameter region Θ. 
+
+When is the bias small? Using the exact and inexpensive batch estimators in Equation (10), unbiasedness of Gθ gives 
+
+bθ = E[ ˜Gθ − Gθ].
+
+Jensen’s inequality therefore yields 
+
+∥bθ∥2 ≤ E[∥ ˜Gθ − Gθ∥2] = Dθ, (22) where Dθ is the approximation-error quantity in Appendix A.4. Thus, accurate approximation of the exact batch gradient is sufficient for small warm-start bias. A complementary condition can be stated in terms of realized decision costs. For one prediction, write 
+
+δ(x, c, ˆc) := F ( ˜w(ˆ c), c ) − F (w⋆(ˆ c), c ).
+
+Because the leave-one-out baseline is independent of the current prediction conditional on ( x, c ), its contribution to the expected score-weighted cost difference is zero. In the response-level notation of Appendix A.2, this gives 
+
+bθ = −E [δ(x, c, g (y)) sθ(y, x )] .
+
+> 19
+
+The score bound and Cauchy–Schwarz imply 
+
+∥bθ∥2 ≤ S2 E[δ(x, c, g (y)) 2]. (23) Hence, small mean-squared realized-cost error also provides a sufficient condition. An approxi-mation guarantee under the predicted parameters ˆ c alone does not necessarily control this error, which is evaluated under the observed parameters c.
+
+Descent during warm-starting. Consider 
+
+θt+1 = θt + ηh ˜Gθt , 0 < η h ≤ 1/L J .
+
+Write gt := ∇θL(θt) and bt := bθt . Since ∇θJ = −∇ θL,
+
+E[ ˜Gθt | F t] = −gt + bt.
+
+Smoothness gives 
+
+E[L(θt+1 ) | F t] ≤ L (θt) + ηh⟨gt, −gt + bt⟩
+
++ LJ η2h
+
+2
+
+(
+
+∥ − gt + bt∥2 + σ2h
+
+)
+
+.
+
+Using 2⟨gt, −gt + bt⟩ = ∥bt∥2 − ∥ gt∥2 − ∥ − gt + bt∥2
+
+and LJ ηh ≤ 1, we obtain 
+
+E[L(θt+1 ) | F t] ≤ L (θt) − ηh
+
+2 ∥gt∥2 + ηh
+
+2 ε2h + LJ η2h
+
+2 σ2h.
+
+This proves Equation (11). In particular, a sufficient condition for strict expected descent is 
+
+∥gt∥2 > ε 2h + LJ ηhσ2h.
+
+Alternatively, if ∥bt∥ ≤ ρ∥gt∥ for some ρ < 1, strict expected descent follows whenever (1 − ρ2)∥gt∥2 > L J ηhσ2h.
+
+These are sufficient conditions; they need not hold throughout training. Summing over Tw warm-start updates and using L ≥ 0 yields 1
+
+Tw
+
+> Tw−1
+
+∑
+
+> t=0
+
+E[∥∇ θL(θt)∥2] ≤ 2L(θ0)
+
+ηhTw
+
++ ε2h + LJ ηhσ2h. (24) The bias term does not vanish by reducing the step size or increasing the number of updates. This limits the guarantee available from heuristic-only training and motivates switching to an unbiased estimator. 
+
+Refinement after warm-starting. After Tw updates, use an estimator ̂ Gref  
+
+> t
+
+satisfying 
+
+E[̂ Gref  
+
+> t
+
+| F t] = ∇θJ(θt), E
+
+[
+
+∥̂ Gref  
+
+> t
+
+− ∇ θJ(θt)∥2 | F t
+
+]
+
+≤ σ2ref .
+
+Exact RLOO satisfies this condition under the assumptions in Appendix A.2. 
+
+> 20
+
+With Tr refinement updates and 0 < η r ≤ 1/L J , the same smoothness argument gives 1
+
+Tr
+
+> Tw+Tr−1∑
+> t=Tw
+
+E[∥∇ θL(θt)∥2] ≤ 2E[L(θTw )] 
+
+ηrTr
+
++ LJ ηrσ2ref . (25) Thus, warm-starting affects this bound through the objective value at the switch. Its gradient bias does not appear as a persistent bias term during unbiased refinement. 
+
+Accounting for the time budget. Let 
+
+τwarm := τ0 + τcheap , τfull := τ0 + τexact ,
+
+using the timing notation in Appendix A.4. For this comparison, take these quantities as uniform upper bounds on the conditional expected batch times in the respective phases. Fixed update counts satisfying 
+
+Twτwarm + Trτfull ≤ B
+
+give a warm-start–then-exact procedure within expected budget B.An exact-only procedure can instead perform Tfull := ⌊B/τ full ⌋ updates. For positive Tr and 
+
+Tfull , the same refinement step size, and a common exact-gradient variance bound, the warm-start procedure has a smaller stationarity upper bound whenever 
+
+E[L(θTw )] < Tr
+
+Tfull 
+
+L(θ0). (26) This condition requires the reduction in the objective during warm-starting to compensate for the smaller number of exact refinement updates. It compares theoretical upper bounds and does not establish an ordering of the realized training trajectories or final test regret. The analysis concerns stochastic-gradient updates and expected sampled-policy regret. The behavior of Adam and the regret obtained from deterministic mean predictions are evaluated empirically. 
+
+A.4 Correction Efficiency under a Computational Budget 
+
+We compare the exact and corrected batch estimators under a fixed expected time budget. The analysis accounts for the additional variance introduced by correction and the time saved when an entire batch skips exact reward evaluation. 
+
+Variance of the corrected batch estimator. At a fixed θ, define 
+
+Vθ := E
+
+> [
+
+∥Gθ − ∇ θJ(θ)∥2]
+
+, Dθ := E
+
+> [
+
+∥Gθ − ˜Gθ∥2]
+
+. (27) Both quantities refer to batch averages: Vθ is the variance of the exact batch estimator, and Dθ is the mean-squared error of its inexpensive approximation. Equation (13) can be written as ̂
+
+Gcorr  
+
+> θ
+
+= Gθ + 
+
+> (
+
+Ip − 1
+
+> )
+
+(Gθ − ˜Gθ).
+
+Conditional on the batch, predictions, and cost estimates, the correction error has zero mean and second moment 
+
+EI
+
+> [
+
+∥̂ Gcorr  
+
+> θ
+
+− Gθ∥2]
+
+= 1 − pp ∥Gθ − ˜Gθ∥2.
+
+> 21
+
+The cross term with Gθ − ∇ θJ(θ) therefore vanishes in expectation, giving 
+
+V corr  
+
+> θ
+
+(p) := E
+
+[
+
+∥̂Gcorr  
+
+> θ
+
+− ∇ θJ(θ)∥2]
+
+= Vθ + 1 − pp Dθ. (28) For p < 1, Equation (28) shows that the correction adds variance (1 − p)Dθ/p to the exact batch estimator. It can nevertheless improve gradient estimation under a fixed time budget if faster batch processing allows enough additional estimates to offset this increase. 
+
+Expected batch processing time. Let Texact and Tcheap denote the times required to compute all M K exact decision costs and their inexpensive estimates, respectively. Assuming each phase evaluates the predictions independently with sufficient parallel resources, 
+
+Texact = max 
+
+> 1≤m≤M
+> 1≤k≤K
+
+texact  
+
+> mk
+
+, Tcheap = max 
+
+> 1≤m≤M
+> 1≤k≤K
+
+tcheap  
+
+> mk
+
+,
+
+where texact  
+
+> mk
+
+and tcheap  
+
+> mk
+
+are the times required to compute Cmk and ˜Cmk , respectively. Define 
+
+τexact := E[Texact ], τcheap := E[Tcheap ].
+
+These expectations account for runtime variation across sampled batches. Let T0 denote the time for prediction generation and the model update, with τ0 := E[T0]. The total batch processing time is Tbatch = T0 + Tcheap + IT exact . Therefore, 
+
+τbatch (p) := E[Tbatch ] = τ0 + τcheap + pτ exact . (29) Exact RLOO uses the same execution schedule without inexpensive reward evaluation, giving 
+
+τfull := τ0 + τexact .
+
+Because selection operates on the whole batch, the exact-evaluation phase is skipped with probability 1 − p. The expected number of exact solves per batch is pM K .
+
+Gradient accuracy under a time budget. For an expected time budget B, define 
+
+Ncorr := 
+
+⌊ B
+
+τbatch (p)
+
+⌋
+
+, Nfull := 
+
+⌊ B
+
+τfull 
+
+⌋
+
+.
+
+At a fixed policy, averaging independently generated batch estimators gives, for positive batch counts, MSE corr = Vθ + (1 − p)Dθ/p Ncorr 
+
+, MSE full = Vθ
+
+Nfull 
+
+.
+
+Ignoring integer rounding, the correction improves gradient accuracy under the same expected time budget precisely when 
+
+τbatch (p)
+
+(
+
+Vθ + 1 − pp Dθ
+
+)
+
+< τ full Vθ. (30) For Vθ > 0 and 0 < p < 1, this is equivalent to 
+
+Dθ
+
+Vθ
+
+< p
+
+1 − p
+
+( τfull 
+
+τbatch (p) − 1
+
+)
+
+. (31) 
+
+> 22
+
+Thus, the time saved must compensate for the additional variance. A necessary condition is 
+
+τbatch (p) < τ full , which becomes 
+
+τcheap < (1 − p)τexact .
+
+The inexpensive evaluation time must therefore be smaller than the expected exact-evaluation time saved. 
+
+Selecting the evaluation probability. Using B/τ batch (p) to approximate the number of processed batches, the mean-squared error is Φ θ(p)/B, where Φθ(p) := ( τ0 + τcheap + pτ exact )
+
+> (
+
+Vθ + 1 − pp Dθ
+
+> )
+
+, 0 < p ≤ 1.
+
+For 0 < D θ < V θ and positive timing constants, the minimizer is 
+
+p⋆ = min 
+
+> {
+
+1,
+
+> √
+
+(τ0 + τcheap )Dθ
+
+τexact (Vθ − Dθ)
+
+> }
+
+. (32) This choice balances the additional variance against the time saved by skipping exact evaluation. It improves over exact RLOO only if Φ θ(p⋆) < τ full Vθ.If Dθ ≥ Vθ > 0, the minimum occurs at p = 1, which reproduces the exact estimator while incurring the additional estimation time. If Dθ = 0, reducing p does not increase variance. These are fixed-policy comparisons; selecting p in practice requires estimates of the timing and gradient-error quantities, which may change during training. 
+
+Implications for convergence. Suppose that, conditional on the training history, the exact batch variance and approximation error satisfy Vθt ≤ V and Dθt ≤ D throughout training. For a fixed 
+
+p > 0, Equation (28) gives the batch variance bound 
+
+σ2 
+
+> p
+
+:= V + 1 − pp D. 
+
+Under the remaining assumptions in Appendix A.2, fresh-batch updates using ̂ Gcorr  
+
+> θt
+
+satisfy 1
+
+T 
+
+> T−1∑
+> t=0
+
+E
+
+> [
+
+∥∇ θL(θt)∥2]
+
+≤ 2L(θ0)
+
+ηT + LJ η
+
+> (
+
+V + 1 − pp D
+
+> )
+
+, 0 < η ≤ 1/L J . (33) If Equation (29) bounds the expected batch time throughout training, then T = ⌊B /τ batch (p)⌋
+
+updates satisfy the time budget in expectation. With an appropriate step size, the resulting stationarity bound has order 
+
+O
+
+> (√
+
+τbatch (p)
+
+B
+
+> (
+
+V + 1 − pp D
+
+> )
+
++ τbatch (p)
+
+B
+
+> )
+
+. (34) The leading term improves over exact RLOO when Equation (30) holds with V and D. The correction therefore preserves the stationarity guarantee, while its computational benefit depends on whether the batch processing time saved outweighs the additional estimator variance. 
+
+A.5 SFT as Prediction-Loss Minimization 
+
+SFT can be understood as probabilistic prediction using log loss, with numerical targets represented as text. Let q(c | x) denote the true conditional distribution of the observed parameters. A
+
+> 23
+
+probabilistic predictor πθ trained by log loss minimizes 
+
+Lpred (θ) := E(x,c )∼D [− log πθ(c | x)] . (35) For discrete targets, this objective decomposes as 
+
+Lpred (θ) = Ex
+
+[H(q(· | x)) + DKL 
+
+(q(· | x) ∥ πθ(· | x))] .
+
+Consequently, when the model class can represent q, the population optimum is πθ(· | x) = q(· | x)for almost every x.For an LLM, let y(c) denote a fixed, uniquely decodable token sequence representing c, and let 
+
+pθ(· | x) denote the response distribution. The sequence-level negative log-likelihood is 
+
+− log pθ(y(c) | x) = − 
+
+> T(c)
+
+∑
+
+> t=1
+
+log pθ(yt(c) | x, y <t (c)) . (36) Let qY (· | x) be the distribution obtained by encoding c ∼ q(· | x) as y(c). The expected loss in Equation (36) similarly equals 
+
+Ex
+
+[H(qY (· | x)) + DKL 
+
+(qY (· | x) ∥ pθ(· | x))] .
+
+Its population optimum is therefore pθ = qY , provided this distribution is representable. Parsing responses from this optimal model recovers q(c | x), the same optimal parameter distribution as prediction with log loss in Equation (35). 
+
+# B Experimental Details and Additional Results 
+
+B.1 Synthetic Problems and Data Generation 
+
+Shortest path. We use a 5 × 5 directed grid with rightward and downward edges, giving 40 edges and 70 source-to-target paths. The unknown parameters c ∈ R40 are edge costs. The optimization problem is min  
+
+> w∈[0 ,1] 40
+
+c⊤w subject to Aflow w = bflow ,
+
+where bflow specifies one unit of flow from the source to the target. 
+
+Knapsack. We consider 12 binary item-selection variables and two resource constraints: min  
+
+> w∈{ 0,1}12
+
+c⊤w subject to M w ≤ b. 
+
+Each entry of M ∈ R2×12 is sampled uniformly from {3.00 , 3.01 , . . . , 7.99 }. Each resource capacity equals 35% of the sum of the corresponding row of M . The coefficients c represent negative item profits. 
+
+Quadratic allocation. We consider the strictly convex problem min 
+
+> w∈R12 +
+
+c⊤w + 12 ∥w∥22 subject to 1⊤w = 3 .
+
+For the finite-decision problems, ties are resolved using a fixed ordering independent of the observed parameters. 
+
+> 24
+
+Parameter generation. For each problem, let d denote the parameter dimension and draw a fixed matrix B ∈ { 0, 1}d×5 with independent Bernoulli(0 .5) entries. For each instance, independently sample x ∼ N (0 , I 5) and εj ∼ Unif[0 .5, 1.5]. Define 
+
+sj (x) := 
+
+> (
+
+(Bx )j /√5 + 3 
+
+> )4
+
++ 1 3.54 .
+
+The optimization parameters are 
+
+cj =
+
+> 
+
+sj (x)εj , shortest path and allocation ,
+
+−⌈ 5sj (x)εj ⌉, knapsack .
+
+We use data-generation seed 135 and retain one dataset per problem, split into 1,000 training, 250 validation, and 10,000 test instances. 
+
+B.2 Synthetic Training and Evaluation Details 
+
+Predictors and prediction-loss baselines. All methods use an affine predictor μθ(x) = Wθx + bθ,with inputs in their original coordinates. For DFRL, μθ(x) specifies the Gaussian mean. The squared-error and absolute-error baselines minimize their empirical prediction losses with an 
+
+ℓ1 penalty on Wθ; intercepts are unpenalized. The squared-error loss includes a factor of 1 /2. Regularization strengths are selected by validation decision regret from ten logarithmically spaced values between 10 −6 and 10 2.
+
+SPO+ baseline. We include SPO+ for shortest path and knapsack, whose objectives are linear in the predicted parameters. The predictor minimizes the regularized empirical SPO+ surrogate, using the same regularization grid and selection criterion as the prediction-loss baselines. We do not include a SPO+ baseline for quadratic allocation and mark the corresponding entries as N/A. Table 3 reports the selected regularization strengths.                            
+
+> Table 3 Selected regularization strengths for the synthetic baselines. SPO+ is evaluated only on shortest path and knapsack. Method Shortest path Knapsack Allocation Squared error 10 −62.7826 ×10 −22.7826 ×10 −2
+> Absolute error 2.7826 ×10 −24.6416 ×10 −42.7826 ×10 −2
+> SPO+ 4.6416 ×10 −42.7826 ×10 −2N/A
+
+DFRL with RLOO. Let 
+
+sc := 1
+
+Ntrain d
+
+> Ntrain ∑
+> i=1
+
+∥ci∥1
+
+denote the training mean absolute parameter value. DFRL uses the Gaussian policy 
+
+πθ(· | x) = N
+
+> (
+
+μθ(x), (0 .1sc)2I
+
+> )
+
+,
+
+initialized from the selected squared-error predictor. Each update samples 16 distinct training contexts and eight independent predictions per context. Advantages subtract the leave-one-out baseline without minibatch standardization. The normalized learning rate is 0.001. 
+
+> 25
+
+Optimization and checkpoint selection. DFRL uses Adam with ( β1, β 2) = (0 .9, 0.999) and 
+
+ϵ = 10 −8, without gradient clipping. The mean-parameter learning rate equals the normalized learning rate multiplied by sc. Validation is performed every 32,000 reward evaluations. For each run, we select the checkpoint whose mean predictions induce the lowest validation regret, including initialization as a candidate. Final training uses seeds 235, 236, and 237. 
+
+Evaluation. For DFRL, we report the mean and sample standard deviation across the three training seeds. These standard deviations measure training variability conditional on the fixed dataset. We additionally estimate expected decision regret using 16 independent Gaussian predictions per test instance, as reported in Table 4. For the deterministic prediction-loss and SPO+ baselines, we add Gaussian noise with reference covariance (0 .1sc)2I. These baseline rows therefore evaluate stochastic extensions of the trained point predictors. We use common standard-normal draws across methods, with evaluation seed 981531.                         
+
+> Table 4 Sampled test regret, averaged over 16 predictions per test instance. DFRL uses its own covariance; deterministic baselines use the reference covariance (0 .1sc)2I. Values following ±are sample standard deviations over three training seeds. Lower is better; bold values indicate the lowest mean in each column. Method Shortest path Knapsack Allocation Squared-error prediction 0.3402 1.5341 0.1993 Absolute-error prediction 0.3326 1.5828 0.1806 SPO+ 0.2972 1.3845 N/A
+> DFRL (RLOO) 0.2882 ±0.0025 1.3337 ±0.0040 0.1721 ±0.0004
+
+B.3 Additional Details for the Computational Efficiency Experiments 
+
+B.3.1 Problem Setup and Training Configuration 
+
+We consider a 96-item knapsack problem with two resource constraints: min  
+
+> w∈{ 0,1}96
+
+c⊤w subject to Mw ≤ b. 
+
+Costs are represented as negative profits. The resource matrix M ∈ R2×96 is fixed across instances, with entries sampled from {3.00 , 3.01 , . . . , 7.99 }. Each capacity is set to 35% of the corresponding row sum. Here, M denotes the resource matrix, whereas M below denotes the training batch size. We use the PyEPO knapsack data generator with five context features, polynomial degree four, multiplicative noise width 0 .5, and data seed 135. The training, validation, and test sets contain 1,000, 250, and 10,000 instances, respectively. All DFRL methods use the same affine Gaussian policy 
+
+πθ(· | x) = N
+
+> (
+
+μθ(x), σ 2I96 
+
+> )
+
+,
+
+where μθ(x) includes an intercept and is initialized from the same least-squares predictor. The covariance remains fixed during training. Each training batch contains M = 16 distinct training instances and K = 8 independent Gaussian predictions per instance. Let sc denote the mean absolute cost coefficient over the training set. For this dataset, sc = 4 .3516667. We use σ = 0 .1sc and divide realized costs by 96 sc
+
+before constructing the within-instance RLOO advantages. This common normalization is used across methods; reported test regrets remain in the original units. Adam uses ( β1, β 2) = (0 .9, 0.999), numerical constant 10 −8, zero initial moments, and no 
+
+> 26
+
+gradient clipping or weight decay. The nominal learning rate follows 
+
+ηnom (t) = 10 −4 + 10 −3 − 10 −4
+
+2
+
+> [
+
+1 + cos  
+
+> (
+
+πt T
+
+> )]
+
+, 0 ≤ t ≤ T, 
+
+where t is elapsed training time and T = 3600 seconds. Under the implementation’s cost-scaling convention, the learning rate passed to Adam is scηnom (t). Its endpoints are therefore approximately 0 .004352 and 0 .0004352. All methods share this prescribed schedule; learning rates are not tuned separately for each evaluation probability. Final training seeds are 435, 436, and 437, paired across methods. 
+
+B.3.2 Heuristic Feedback and Warm-Starting 
+
+Inexpensive decision heuristic. For each item j, define its normalized resource consumption as 
+
+dj := 
+
+> 2∑
+> r=1
+
+Mrj 
+
+br
+
+.
+
+Given a sampled prediction ˆ c, the heuristic sorts items by increasing ˆ cj /d j , breaking ties by item index. Starting from an empty selection, it visits items in this order and accepts an item when ˆcj < 0 and the item fits within both remaining capacities. The feasibility check uses tolerance 10 −10 . The resulting decision is denoted ˜w(ˆ c). The inexpensive realized cost is 
+
+> ˜
+
+C = F ( ˜w(ˆ c), c ) = c⊤ ˜w(ˆ c).
+
+Thus, predicted costs determine the heuristic decision, while observed costs determine its training feedback. The heuristic produces a feasible decision but is not assumed to recover the exact optimizer. 
+
+Reward correction. We apply the batch-level correction in Equation (12), using the heuristic costs to construct ˜Amk . A single independent Bernoulli draw selects whether all M K = 128 predictions in the batch are evaluated exactly. We test p ∈ { 0.05 , 0.1, 0.25 , 0.5, 0.75 , 0.9}. No calibration coefficient is fitted. 
+
+Warm-start selection. We compare nominal switch times of 10, 60, and 300 seconds before exact RLOO. Each candidate receives a full one-hour training run with tuning seed 335. The switch time is selected by validation regret at the one-hour checkpoint, with earlier switches preferred in a tie. This procedure selects 10 seconds. 
+
+B.3.3 Additional Results 
+
+Update and exact-evaluation counts. Table 5 reports the computational accounting for all DFRL configurations. An update denotes one Adam optimizer step. Every training batch produces one update in these experiments. Exact-solver calls count individual optimization problems, including solver-pool warm-up calls, but exclude offline validation and test evaluation. The warm-started method includes both stages in its update counts. Reducing p decreases the probability of exact evaluation per batch. However, it also permits more batches within the time budget, so the total number of exact evaluations need not decrease. For example, correction with p = 0 .5 performs approximately twice as many updates as exact RLOO while making a similar number of exact solver calls. The time-budget comparison therefore measures the combined effect of update frequency, reward approximation, and correction.                                                                                                    
+
+> 27 Table 5 Complete one-hour computational accounting for the 96-item knapsack experiment. Values are means ±sample standard deviations across three paired training seeds. Updates are in thousands, and training exact-solver calls are in millions. Counts correspond to the evaluated one-hour checkpoints and include warm-start updates and solver-pool warm-up calls. Regret uses all 10,000 test instances. The green row identifies heuristic warm-starting followed by exact RLOO. Bold identifies the lowest observed mean regret, without implying statistical significance. Method Updates (10 3)Exact calls (10 6)Regret ↓
+> Exact RLOO 8.862 ±0.249 1.134 ±0.032 11 .3669 ±0.0294 Heuristic-only 1380 .172 ±16 .778 011 .9276 ±0.0280 Correction, p= 0 .05 190 .770 ±8.695 1.219 ±0.057 11 .6653 ±0.0380 Correction, p= 0 .1104 .951 ±0.756 1.330 ±0.019 11 .5619 ±0.0346 Correction, p= 0 .25 36 .291 ±0.652 1.156 ±0.022 11 .5038 ±0.0914 Correction, p= 0 .518 .063 ±0.823 1.158 ±0.037 11 .4437 ±0.0248 Correction, p= 0 .75 12 .068 ±0.384 1.162 ±0.029 11 .3737 ±0.0227 Correction, p= 0 .910 .267 ±0.281 1.186 ±0.036 11 .3558 ±0.0103
+> Heuristic →exact RLOO 13 .318 ±0.435 1.212 ±0.041 11 .3690 ±0.0198
+
+B.4 Inventory Dataset Construction 
+
+Transactions and temporal splits. We aggregate transactions across sales channels into daily product-level purchase counts, retaining duplicate transaction rows as multiple purchased units. Days without purchases are assigned zero sales. We retain products with nonempty normalized descriptions. Variants sharing a product code are grouped together; families sharing identical normalized descriptions of at least 40 characters are additionally merged for splitting. The resulting groups are assigned to cohorts according to their earliest observed purchase. Training cohorts first appear through December 2019, validation cohorts from January through March 2020, and test cohorts from April through September 2020. Groups first observed within the initial 90 days of the transaction dataset are excluded. Forecast origins are Mondays. Historical inputs use the preceding seven days, and targets use the following seven days. Target windows must fall entirely within the corresponding split and the observed data period. At each origin, eligible products have an observed age of 7–35 days and positive sales during the preceding week. Zero sales in the target week are retained. We select one variant per product family using a seeded hash and partition the selected products into groups of 16, discarding incomplete groups. All preprocessing parameters are fitted on training data only. 
+
+Inventory parameters. For product j, let aj denote its unit purchasing cost. We construct aj by dividing its historical median transaction price by the training-set median price and clipping the ratio to [0 .25 , 4]. The historical product price uses only transactions preceding the forecast origin. Overage and shortage costs are hj = 0 .5aj and bj = 2 aj , respectively. Let sj denote the preceding week’s sales and define the order increment 
+
+dj = max {1, ⌈sj /8⌉} .
+
+The permissible order quantities are Qj = {0, d j , . . . , 16 dj }. Let qref  
+
+> j
+
+be the smallest permissible quantity at least max {1, s j }. The purchasing budget is B = 0 .8 ∑ 
+
+> j
+
+aj qref  
+
+> j
+
+.For observed sales cj and order quantity wj , the inventory cost is 
+
+F (w, c ) = 
+
+> 16 ∑
+> j=1
+
+[hj (wj − cj )+ + bj (cj − wj )+] , (37) 
+
+> 28
+
+where ( u)+ = max {u, 0}. The feasible set is 
+
+W(x) = 
+
+> 
+
+w : wj ∈ Q j ,
+
+> 16 ∑
+> j=1
+
+aj wj ≤ B 
+
+> 
+
+. (38) The feasible set and inventory cost coefficients may depend on the observed context x. We suppress this dependence in our notation; for each instance, they remain fixed across predicted and observed parameter values. 
+
+Equivalent binary formulation. Index the permissible quantities as qjk = kd j , k = 0 , . . . , 16, and let zjk ∈ { 0, 1} indicate whether quantity qjk is selected for product j. The feasible set becomes 
+
+Z(x) := 
+
+> 
+
+z ∈ { 0, 1}16 ×17 :
+
+> 16 ∑
+> k=0
+
+zjk = 1 ∀j, 
+
+> 16 ∑
+> j=1 16 ∑
+> k=0
+
+aj qjk zjk ≤ B 
+
+> 
+
+.
+
+For sales vector c, define 
+
+vjk (c) := hj (qjk − cj )+ + bj (cj − qjk )+.
+
+Writing v(c) and z as vectors, the inventory problem is equivalently 
+
+z⋆(v(c)) ∈ arg min  
+
+> z∈Z (x)
+
+v(c)⊤z, 
+
+with order quantities wj = ∑16  
+
+> k=0
+
+qjk zjk . We use a fixed lexicographic order-quantity tie-breaking rule independent of the observed sales. 
+
+SPO+ reward. The binary formulation has a linear objective and a feasible set independent of the unknown sales. We therefore apply SPO+ to the predicted and observed cost vectors ˆ v = v(ˆ c)and v = v(c): 
+
+ℓSPO+ (ˆ v, v ) := max 
+
+> z∈Z (x)
+
+(v − 2ˆ v)⊤z + (2ˆ v − v)⊤z⋆(v). (39) The surrogate-reward conditions use −ℓSPO+ (v(ˆ c), v (c)) as reward. Evaluating Equation (39) requires an optimization call with coefficients 2 v(ˆ c) − v(c), which generally differ from v(2ˆ c − c)because the mapping from sales to menu costs is nonlinear. 
+
+B.5 Training Settings 
+
+Conventional predictors. Linear regression and XGBoost predict product-level sales. Numerical features include seven daily sales lags, their sum, historical price, observed product age, calendar variables, and inventory parameters. Product name, category, and color are one-hot encoded. Descriptions are encoded using unigram and bigram TF–IDF features. Linear regression uses these features directly; XGBoost uses a 64-dimensional truncated-SVD representation. All encoders and transformations are fitted on training data. For linear regression, we search the regularization strength α ∈ { 0.01 , 0.1, 1, 10 , 100 , 1000 }.Validation selects α = 1000. For XGBoost, we search learning rates {0.03 , 0.05 , 0.1}, maximum depths {3, 6}, and tree counts {100 , 300 , 600 , 1000 }. Validation selects a learning rate of 0.03, depth six, and 100 trees. 
+
+Supervised fine-tuning. We fine-tune Qwen3.5-4B using rank-16 LoRA adapters. The initial SFT run uses all 4,013 training instances for one epoch, a batch size of 16, and an initial learning rate of 10 −4 with linear decay. Cross-entropy is averaged over answer tokens within each instance 
+
+> 29
+
+and then over instances; prompt tokens are masked. Validation evaluates updates 0, 125, and 251 and selects update 125. 
+
+Policy optimization. The four non-thinking RL conditions share the SFT initialization and training-instance schedule. Each uses 64 updates with 16 instances and eight responses per instance, totaling 8,192 training responses per condition. Learning-rate selection uses eight development updates per candidate, followed by evaluation on the full validation set. The final training runs start from the shared SFT checkpoint with the selected learning rate. Training uses temperature 1, top-p = 1, and a maximum of 256 response tokens. We use one policy update per sampled batch and no KL penalty. Adam uses ( β1, β 2) = (0 .9, 0.95), ϵ = 10 −8,zero weight decay, and a gradient-norm limit of one. Checkpoints are selected at updates 0, 32, and 64. The negative-SPO+ RLOO condition selects update 32; the other three conditions select update 64. 
+
+Reasoning-trace initialization. The reasoning-trace SFT dataset contains 256 training instances selected across strata defined by calendar month, historical sales volume, and the number of zero-sales targets. GPT-6-luna receives each context and its observed-sales target and generates a target-conditioned explanation. The student is trained on the explanation followed by the unchanged target JSON, with context tokens masked. Reasoning-trace SFT uses rank-16 adapters, a batch size of 16, and one epoch of 16 updates, with an initial learning rate of 2 × 10 −5 and linear decay. Subsequent RLOO training enables thinking and assigns negative decision regret to the generated response based on its final parsed sales prediction. 
+
+# C Prompts 
+
+C.1 Inventory Prediction 
+
+The predictor receives the system prompt below and a user message containing the instance inputs as JSON. These inputs include product information, historical sales, and the downstream optimization problem, but exclude the observed next-week sales. 
+
+Prompt 1: System Prompt for Inventory Prediction 
+
+System: 
+
+> You are a retail sales forecasting model. TASK Predict the total number of units sold for each product during the forecast period, using the information provided in the input. INPUT INTERPRETATION - "origin" is the first day of the forecast period. - "forecast_horizon_days" specifies the length of that period. - "items" contains the products to forecast. - "past_daily_sales" lists observed sales from oldest to newest over the seven days immediately preceding the origin. - "past_seven_day_sales" is the sum of those historical daily sales. - "age_days" is the number of days since the product's first observed purchase. - Product descriptions, when provided, attributes, historical prices, and calendar information provide additional forecasting context. OPTIMIZATION CONTEXT The input includes an inventory optimization model explaining how your forecasts will be used. A downstream solver will choose order quantities using your forecasts, the inventory costs, the permitted order quantities, and the purchasing budget.
+
+30 Predict sales, not order quantities. Sales predictions do not need to belong to the order menus or satisfy the purchasing budget. Do not cap a forecast at the maximum permitted order quantity. OUTPUT REQUIREMENTS - Return exactly one JSON object with exactly one key: "sales". - The value of "sales" must be an array of nonnegative integers. - Include exactly one prediction for each product in "items". - Preserve the input product order: the first prediction corresponds to the first item, the second prediction to the second item, and so on. - Predict total sales over the entire forecast period, not daily sales. - Zero is a valid prediction. There is no fixed upper limit. - Return only the JSON object. Do not include explanations, reasoning, Markdown, product identifiers, or additional keys. OUTPUT FORMAT EXAMPLE For an input containing 16 products, a correctly formatted response is: {"sales": [12, 0, 35, 8, 21, 4, 67, 2, 15, 9, 0, 43, 6, 18, 3, 27]} These are invented values illustrating the format only. Generate predictions from the supplied input; do not copy the example values. Each position in the array corresponds to the product at the same position in "items". 
+
+User: 
+
+[INSTANCE INPUT JSON] 
+
+C.2 Reasoning-Trace Generation 
+
+To construct the reasoning-trace SFT examples, we provide GPT-6-luna with a training context and its observed-sales target using the following user prompt. The placeholders {input} and 
+
+{output} are replaced by the instance inputs and observed-sales JSON, respectively. The generated explanation is paired with the unchanged target JSON as the student’s supervised response. The observed-sales target is not included in the student’s input. 
+
+Prompt 2: Teacher Prompt for Generating Reasoning Traces 
+
+User: 
+
+You are given an input and a target output. Write an evidence-based prediction explanation for that output, using only the input as evidence. Treat `{output}` as the fixed prediction to explain. Every predicted value, category, and item association in your explanation must match `{output}` exactly. Do not revise or substitute predictions. Begin immediately with a concrete observation from the input and the inference it supports. Do not introduce your method, describe what you are about to do, or open with a general statement about the data. Avoid sentences such as "I use a baseline," "Most estimates are uncertain," or "The predictions should be interpreted cautiously." When a baseline is relevant, incorporate its actual value directly into the comparison rather than announcing the method. For each prediction, or group of predictions with genuinely similar evidence, identify concrete facts or patterns from the input, explain their predictive implications, and connect those implications to the estimate. Use specific numerical evidence where available. Establish a simple input-derived 
+
+31 baseline when appropriate, and distinguish the predicted direction and magnitude of change from that baseline. Check arithmetic and comparisons: do not describe a value below its baseline as an increase. Give more attention to substantial departures from a baseline, conflicting signals, and uncertain estimates. Group predictions only when the same explanation applies; identify meaningful exceptions. A broad statement about a pattern is not enough to justify several different numerical estimates. Write in a prospective style, such as: "Since [specific evidence], I expect [implication relative to the baseline]. Assuming [necessary assumption], I predict [quantity or outcome] to be [estimate]." Adapt this structure naturally instead of repeating it mechanically. Incorporate output values into their explanations; do not reproduce the complete output as a vector, list, or separate answer. Make each paragraph develop a prediction: connect evidence, its implication, any necessary assumption, and the resulting estimate. Prefer active phrasing such as "Since ..., I expect ..." and "Although ..., I predict ..." over detached commentary such as "the estimate is ..." or "the forecast is consistent with ...". Place any qualification next to the specific inference it limits. Do not add a generic opening, closing summary, or standalone disclaimer, and do not use causal connectors as a substitute for a supported connection. Use the output to identify the predictions to explain, not as evidence for them. Do not refer to the output as supplied, ground truth, observed, or already known. Do not claim that you made the prediction without access to the output. Do not invent facts, causal relationships, formulas, or numerical adjustments to force a match. State assumptions as assumptions. If the evidence supports only a direction or approximate magnitude, say so briefly; if a departure is not supported by the input, acknowledge that limitation rather than manufacturing a justification. Make uncertainty specific to the prediction instead of adding a generic disclaimer. Return only the explanation in approximately 250-400 words, starting with evidence and ending with a specific prediction or its relevant qualification. Prioritize substantive evidence-to-prediction connections over restating the task or listing values. INPUT: {input} OUTPUT: {output} 
+
+32

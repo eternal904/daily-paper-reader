@@ -1,0 +1,1517 @@
+Title: Thoughtful Prediction for Data-Efficient Pretraining
+
+URL Source: https://arxiv.org/pdf/2612.05253v1
+
+Published Time: Fri, 04 Dec 2026 02:29:58 GMT
+
+Number of Pages: 62
+
+Markdown Content:
+# Thoughtful Prediction for Data-Efficient Pretraining 
+
+Jack Hsieh *, Neil Band *, Tengyu Ma, Tatsunori Hashimoto Stanford University 
+
+{jhsiehca, nband, tengyuma, thashim}@stanford.edu 
+
+Abstract 
+
+As the supply of compute has outpaced the growth of the human-written web, continued scaling of language model pretraining requires data-efficient algorithms that learn more from a corpus. The objective of compressing documents through next-token prediction has been highly successful, but makes each prediction with a fixed amount of computation. Prior works have considered applying reasoning reinforcement learning (RL) to pretraining as a data efficiency intervention, optimizing chain-of-thought to unroll challenging next-token predictions and hence learn more from a given document. However, these methods have required complex interventions to combat instability in text prediction rewards and have not outperformed standard continued pretraining (CPT) in compressing text. We introduce TRIP (Thoughtful ReInforcement Pretraining), which first warmstarts a text prediction reward model with CPT, teaching it to robustly condition on thoughts. This enables a simple, stable pretraining algorithm that alternates between reasoning RL and CPT using thoughts. In data-constrained CPT on a corpus of machine learning papers, TRIP matches standard CPT given 
+
+1.94 × more tokens. We observe favorable scaling along the axes of unique token count, parameter count, and optimization steps, matching standard CPT given 3× more unique tokens at 8B parameters. Our results suggest a path to scaling data-constrained pretraining by directly optimizing reasoning for compression. 
+
+## 1 Introduction 
+
+Progress in the field of language modeling over the past half-decade has been driven largely by the paradigm of pretraining with next-token prediction (Radford et al., 2019; Brown et al., 2020; OpenAI, 2023; DeepSeek-AI, 2024). One way to understand its success is through compression; a model that assigns higher likelihood to a document can encode it in fewer bits (Huffman, 1952; Witten et al., 1987; Delétang et al., 2024). To better predict a document, or equivalently, to better compress it, a model must capture more of the structure that produced it. Indeed, the ability of a pretrained LLM to compress web text has correlated strongly with its downstream task performance and hence encourages further scaling (Gadre et al., 2025; Thrush et al., 2025; Huang et al., 2024; Pachocki, 2026). Yet while the availability of compute grows rapidly, the stock of high-quality internet data grows only slowly. This data wall (Villalobos et al., 2024; Muennighoff et al., 2023) has led frontier pretraining runs to epoch many times on high-quality domains (Kimi Team et al., 2025; MAI, 2026), and necessitates algorithms which extract more from each available document (Yang et al., 2025b; Ruan et al., 2025; Kim et al., 2026b; Prabhudesai et al., 2025; Ni et al., 2025; Kim et al., 2026a). To learn more from limited data, we look to the success of reasoning reinforcement learning (RL) in post-training (OpenAI et al., 2024; Guo et al., 2025). By teaching an LLM to decompose challenging tasks into simpler step-by-step predictions, reasoning RL on strong base models has enabled frontier applications such as agentic coding (Anthropic, 2026a,b), mathematical research (OpenAI, 2026a,c), 
+
+> *
+
+Equal contribution. 
+
+1arXiv:2612.05253v1 [cs.LG] 3 Dec 2026 and knowledge work (OpenAI, 2026b). Upstream, standard pretraining with next-token prediction performs only a single forward pass with fixed computation, limiting the model’s ability to learn from challenging tokens (Bachmann and Nagarajan, 2024; Li et al., 2024b; Nagarajan et al., 2025). If the model could unroll this hard prediction into a sequence of easier natural language steps, it could potentially mine richer structure from the same document. In this work, we focus on developing a simple, minimal pretraining objective that uses and optimizes reasoning in the service of compression. Prior work on RL pretraining (Zelikman et al., 2024; Ruan et al., 2025; Hatamizadeh et al., 2026) optimizes reasoning using a scheme we refer to as thoughtful prediction , in which a model serves two roles: a predictor and a thinker. Given a context, the thinker first writes a chain-of-thought about what comes next. The predictor then conditions on that chain-of-thought and the context to predict the next tokens (Figure 1). These works have not focused on compression as the core goal, and do not achieve better compression than standard continued pretraining (CPT) without thoughts. Hence, it remains unclear whether there is a simple pretraining objective that optimizes thoughts to improve compression. We introduce TRIP (Thoughtful ReInforcement Pretraining), a minimal pretraining algorithm for thoughtful prediction. We identify a key challenge that has led to complex RL pretraining methods with careful initialization and auxiliary heads (Zelikman et al., 2024) or EMA teachers (Hatamizadeh et al., 2026): the predictor is initially a poor and unstable reward function for the thinker. Our algorithm first warmstarts the predictor with CPT, training it to predict future tokens given a thought written by the initial thinker. We then freeze the predictor and use its likelihood rewards to train the thinker with RL. The improved thinker supplies fresh thoughts for another phase of CPT on the same corpus, and so on. These steps perform coordinate ascent on a lower bound of the document log-likelihood (Tang et al., 2025; Kwiatkowski et al., 2026), so both roles are trained for the same unified compression objective. 
+
+Our contributions. We provide a simple algorithm for RL pretraining, demonstrate that models pretrained to think under data constraints can better compress held-out documents, and observe favorable scaling along the axes of unique token count, model parameters, and algorithm steps. Our contributions are as follows: • We propose TRIP (Thoughtful ReInforcement Pretraining), which unifies pretraining and reason-ing RL into a single phase with one objective: to best compress a given corpus. We identify a key challenge leading to complexity in prior algorithms, a weak initial reward function, and find that warmstart through continued pretraining (CPT) enables a greatly simplified algorithm. • These simplifications enable a study of the scaling behavior of RL pretraining. We adopt the setting of data-constrained CPT on machine learning and humanities research papers, measuring how well the model compresses held-out documents when it thinks as it predicts. TRIP matches the validation loss of a standard CPT baseline with tuned epoching and replay trained on 1.94 ×
+
+more unique tokens from the target domain (§5.1). • Both the gains and the stability of RL improve with scale: increasing the training corpus from 40M to 80M and 160M tokens, or the model size from 4B to 8B parameters, yields larger gains from the RL phase and allows RL to run stably for longer, with the 8B model matching standard CPT given 3× more tokens (§5.2). Moreover, data efficiency scales with additional steps of TRIP; a second round of RL and CPT in the 40M-token, 4B parameter setting further lowers loss to match standard CPT given 2.36 × more tokens (§5.3). By introducing a simple RL pretraining recipe that scales well to modest token and parameter counts, we hope to enable studies that characterize the scaling laws of RL pretraining. Future work could also investigate how reasoning learned through RL pretraining transfers to downstream tasks. 22 Related Work 
+
+Learning to reason on general text. To sidestep the laborious curation of RL post-training envi-ronments, many works seek to mine RL tasks from raw pretraining documents. One line of work prompts LLMs to write document-grounded questions with verifiable answers (Yuan et al., 2025; Ma et al., 2025; Akter et al., 2026; Cen et al., 2026) or grading rubrics (Li et al., 2026b; Huang et al., 2026), or converts masked spans of text into multiple-choice questions (Lu et al., 2026). Other works reward reasoning directly by how well it predicts general text. Some reward a predicted next token or segment by exact match (Dong et al., 2025; Tian et al., 2026; Xing et al., 2025) or by a judge’s assessment against the true text (Li et al., 2026a; Tan et al., 2026). Closest to our work are Quiet-STaR (Zelikman et al., 2024) and RLP (Hatamizadeh et al., 2026), which reward thoughts with the log-likelihood of the tokens that follow. These works evaluate on downstream benchmarks, but do not report an improvement in held-out likelihood on a text corpus over a baseline continually pretrained on the same data. Quiet-STaR reports difficulties with instability and with the model learning to ignore its thoughts, necessitating a mixing head that interpolates between standard and thoughtful prediction. Notably, in both Quiet-STaR and RLP, the thoughts are scored by a predictor that has not been trained to condition on them. In our setup, this leads the thoughts to quickly collapse in length and become uninformative, and underperforms compared to prediction without thoughts (§D.2), a previously observed phenomenon in log-likelihood RL (Kwiatkowski et al., 2026). In addition, in RLP, the predictor is never trained to preserve its next-token prediction capability as its parameters receive policy gradient updates. Our instantiation of this approach leads to thought collapse (§D.4). In pursuit of a more stable objective that enables RL for thousands of steps with thousands of reasoning tokens, we find that warmstarting the predictor to condition on thoughts stabilizes RL. We alternate RL with training the predictor to use thoughts, and show that this achieves lower validation loss than tuned CPT both with and without thoughts. 
+
+Likelihood-based rewards in post-training. RL with verifiable rewards has been highly successful in math, logic, and coding (Zelikman et al., 2022; Shao et al., 2024; Lambert et al., 2024; Guo et al., 2025), but does not naturally extend to less verifiable domains, where LLM judges are prone to reward hacking (Mahmoud et al., 2026; Gandhi et al., 2026). An emerging alternative in post-training rewards reasoning by the likelihood of a reference answer under a text-prediction model (Tang et al., 2025; Zhou et al., 2026; Yu et al., 2025b; Liu et al., 2025; Xu et al., 2025; Wang et al., 2026; Piao and Park, 2026; Kwiatkowski et al., 2026; Viteri et al., 2026). JEPO (Tang et al., 2025) improves held-out log-likelihood over fine-tuning without thoughts on math proofs through an objective that jointly trains the predictor and thought generator. Gandhi et al. (2026) improve held-out likelihood over fine-tuning without thoughts on human dialogue traces. VR-CLI (Gurung and Lapata, 2025) learns plans that slightly improve the log-likelihood of a story’s next chapter under a frozen next-chapter generator. Kwiatkowski et al. (2026) find that for long-form, unverifiable answers, thoughts collapse to a few tokens. They also observe that a warmstart phase stabilizes RL (their Appendix D, Figure 13), but still observe collapse in thought length and fail to improve likelihood over fine-tuning. These works apply RL to curated, pre-formatted tasks in post-training, where the likelihood of the reference is a surrogate for downstream task performance. We instead develop a simple likelihood-based RL algorithm for pretraining on a given corpus, where the likelihood of the true continuation is itself the pretraining objective. We believe that likelihood-based RL in post-training is relatively stable because, through prior SFT and reasoning RL, post-trained models already competently condition their answer predictions on their produced chains-of-thought. This is not true in pretraining, which may explain our finding that warmstart of the predictor is critical. 3Pretraining data efficiency. An emerging body of work investigates data-efficient algorithms for language model pretraining, including classical machine learning approaches such as epoching (Muennighoff et al., 2023; Xue et al., 2023), regularization, and ensembling (Kim et al., 2026b), and alternative objectives based on diffusion (Prabhudesai et al., 2025; Ni et al., 2025) and energy-based models (Gladstone et al., 2026). Of particular interest are methods that use the capabilities of existing strong LLMs to extract more from the same text by training on synthetic rephrasings of web documents (Maini et al., 2024; Su et al., 2025; Nguyen et al., 2025; DatologyAI et al., 2025; Kang et al., 2025; Qin et al., 2025; Niklaus et al., 2026) or on synthetic text relating entities or documents (Yang et al., 2025b, 2026). Close to our work are Megadocs (Kim et al., 2026a) and BoLT (Ruan et al., 2025), which improve data efficiency by inserting generated thoughts between segments of real text, reasoning about their relationship. Like these methods, we use discrete reasoning to better compress a fixed corpus. However, our thoughts predict the text that follows rather than interpolate between spans of it, which allows us to improve them with RL; to our knowledge, we are the first to demonstrate that RL at pretraining time improves validation loss on a target corpus. 
+
+## 3 TRIP 
+
+We focus in this work on designing a minimal RL pretraining algorithm for data efficiency, which optimizes reasoning to break down challenging next-token predictions and learn more from each document. Given a token-limited training corpus Dtrain , we adopt the usual goal of pretraining and seek to minimize negative log-likelihood (NLL) on a held-out i.i.d. validation set Dval .Compared to standard pretraining which predicts each token in a single forward pass, RL pretraining lets a model reason in natural language before it predicts each short span of text (Zelikman et al., 2024; Ruan et al., 2025; Hatamizadeh et al., 2026). We term this scheme thoughtful prediction . The generative process of thoughtful prediction decomposes into two roles: a thinker reads the document so far and writes a thought about what comes next, and a predictor then predicts the next span, conditioned on both the document and the thought. To work towards a minimal RL pretraining algorithm, we first contrast standard prediction (§3.1) with thoughtful prediction (§3.2). Then we present TRIP, which begins with a warmstart CPT phase that prepares the predictor for its role as the thinker policy’s reward model (§3.3). This warmstart allows us to eschew complications of prior RL pretraining pipelines and enables us to study the scaling of RL pretraining in §5. 
+
+3.1 Standard next-token prediction 
+
+Let x be a document from a corpus D, with tokens xt for 1 ≤ t ≤ T . The standard autoregressive predictor pθ yields an NLL for document x,
+
+ℓstandard (θ; x) := − log pθ(x) = −
+
+> T
+
+X
+
+> t=1
+
+log pθ
+
+ xt | x<t 
+
+. (1) Standard pretraining trains and evaluates on the dataset NLL Lstandard (θ; D) := Ex∼D [ℓstandard (θ; x)] .
+
+3.2 Thoughtful prediction 
+
+Thoughtful prediction allows a model to reason before it predicts each chunk of a document. We first define this notion of chunking, and then provide the generative model and its objective. 4Standard prediction 
+
+c1 c2 c3 ⋅⋅ ⋅ cj−1 cj  
+
+> pθ(cj|c<j )
+
+Thoughtful prediction 
+
+c1 c2 c3 ⋅⋅ ⋅ cj−1 cj         
+
+> pθ(cj|c<j , z )
+> The text breaks off at “The following, ”
+> just after an FC layer replicated across time-steps …It likely goes on to introduce the network ’s next layer and how it connects to this one.
+> z∼qϕ(z|c<j )
+
+pθ
+
+> Standard Predictor
+
+pθ
+
+> Thoughtful Predictor
+> z
+
+qϕ
+
+> Thinker
+
+Figure 1: Standard versus thoughtful prediction of a chunk. In standard prediction, the predictor 
+
+pθ predicts the next chunk cj directly from the preceding chunks c<j . In thoughtful prediction, a thinker qϕ first reads c<j and samples a natural language thought z. The thoughtful predictor pθ
+
+then predicts cj conditioned on both c<j and z.
+
+Document chunking. We partition the tokens of document x into J contiguous chunks c1, . . . , c J ,each of size K. We write c<j to denote the chunks before chunk j. For standard prediction, the per-document loss may be equivalently written in terms of chunks (Figure 1, top) as 
+
+ℓstandard (θ; x) = −
+
+> J
+
+X
+
+> j=1
+
+log pθ
+
+ cj | c<j 
+
+, (2) where the log-probability of a chunk is the sum of its per-token log-probabilities: 
+
+log pθ
+
+ cj | c<j 
+
+ =
+
+> Kj
+
+X
+
+> t=K(j−1)+1
+
+log pθ
+
+ xt | x<t 
+
+.
+
+Generative model. Thoughtful prediction adds a second role alongside the predictor: a thinker qϕ
+
+that conditions on the preceding chunks c<j to generate thoughts useful in predicting the next chunk 
+
+cj (Figure 1, bottom). We adapt the predictor pθ to condition on thoughts, making it thoughtful, by inserting the thought into its context along with the preceding chunks (prompt details in §A.7). We predict the first chunk c1 with standard prediction, and later chunks cj , 2 ≤ j ≤ J, as follows: 1. Sample a thought z from the thinker, conditioned on the preceding chunks: z ∼ qϕ(z | c<j ).2. Predict the next chunk cj with the thoughtful predictor, conditioned on the preceding chunks and the thought: pθ(cj | c<j , z ).This defines a generative model from which we may sample. We may also compute the NLL of document x under this model as 
+
+− log pθ,ϕ (x) = − log pθ(c1) −
+
+> J
+
+X
+
+> j=2
+
+log Ez∼qϕ(z|c<j )
+
+h
+
+pθ
+
+ cj | c<j , z i
+
+. (3) 5The expectation inside the log is difficult to stably estimate, so we optimize its Jensen’s upper bound: 
+
+ℓthoughtful (θ, ϕ ; x) = − log pθ(c1) −
+
+> J
+
+X
+
+> j=2
+
+Ez∼qϕ(z|c<j )
+
+h
+
+log pθ
+
+ cj | c<j , z i
+
+≥ − log pθ,ϕ (x). (4) Altogether, the thoughtful NLL bound Lthoughtful (θ, ϕ ; D) = Ex∼D [ℓthoughtful (θ, ϕ ; x)] provides us with a simple likelihood-based objective for RL pretraining. It provides an unconditional form of the JEPO post-training objective (Tang et al., 2025) for pretraining documents, and formalizes the Quiet-STaR objective (Zelikman et al., 2024) as a document NLL bound. 
+
+3.3 Training algorithm 
+
+We train the thoughtful predictor pθ and thinker qϕ by optimizing 
+
+min  
+
+> θ,ϕ
+
+Lthoughtful (θ, ϕ ; Dtrain ). (5) For simplicity, we branch a base LM into two copies that separately play the roles of thoughtful predictor and thinker, and begin with a warmstart CPT step that prepares the predictor to condition on thoughts, using thoughts sampled from the initial thinker. This allows us to remove stabilization tricks previously employed by RL pretraining algorithms such as auxiliary heads (Zelikman et al., 2024) and EMA teachers (Hatamizadeh et al., 2026) (see §2 for further discussion). The training algorithm (Figure 2) works by alternating minimization. Before stating it in full, we describe the two alternating steps: optimizing the predictor with CPT, and the thinker with RL. 
+
+3.3.1 Optimizing the predictor 
+
+In CPT with thoughts (Figure 2, top left), we sample thoughts from a frozen thinker and use them in CPT of the predictor. The gradient of Eq. 4 with respect to the predictor’s parameters θ is 
+
+∇θℓthoughtful (θ, ϕ ; x) = −∇ θ log pθ(c1) −
+
+> J
+
+X
+
+> j=2
+
+Ez∼qϕ(z|c<j )
+
+h
+
+∇θ log pθ
+
+ cj | c<j , z i
+
+. (6) We estimate this gradient without bias by sampling one thought per chunk, inserting it into the thoughtful predictor’s context, and taking the usual gradient on the cross-entropy loss over the chunk’s tokens. We take no cross-entropy loss on the thought tokens themselves, though the model learns to condition on the thought for better chunk prediction. 
+
+3.3.2 Optimizing the thinker 
+
+Next, in RL on thoughts (Figure 2, bottom left), we freeze the thoughtful predictor and use it as a reward function to optimize the thinker with RL. The thinker’s gradient is 
+
+∇ϕℓthoughtful (θ, ϕ ; x) = −∇ ϕJX
+
+> j=2
+
+Ez∼qϕ(z|c<j )
+
+ log pθ
+
+ cj | c<j , z  (7) 
+
+∝ −∇ ϕEj∼Uni( {2,...,J })
+
+h
+
+Ez∼qϕ(z|c<j )
+
+log pθ
+
+ cj | c<j , z  i
+
+. (8) The green term is a dense, verifier-free reward rθ(z; c1, . . . , c j ) := log pθ
+
+ cj | c<j , z  that quantifies how useful the thought z is to the predictor pθ in predicting the chunk cj . As we freeze the predictor 
+
+pθ in this step, we may take the gradient with respect to ϕ using the standard log-derivative trick. 1   
+
+> 1If θ=ϕ, then the resulting gradient is the sum of the predictor and thinker gradients, as shown in Tang et al. (2025).
+
+6... across time-steps. The following  
+
+> The text describes an FC layer replicated over time. . .
+> layer then also takes as input a stack
+> Prefix c<j
+> ... The following
+> z(1)
+> z(2)
+> z(G)
+
+Ú
+
+Thinker qϕ   
+
+> Reads c<j ,writes thought z
+
+_
+
+Predictor pθ                      
+
+> Predicts cj
+> from c<j and z
+> Prefix c<j Thought z∼qϕNext chunk cj
+> No loss on zCross-entropy
+> Gthoughts Reward ri
+> from pθ
+> ri= log pθ
+> (cj|c<j , z (i))
+> Advantage Ai
+
+One shared objective: 
+
+min  
+
+> θ, ϕ
+
+Ez∼qϕ
+
+[
+
+− log pθ
+
+(cj | c<j , z )]
+
+CPT with thoughts 
+
+> Reasoning extracts more from each token
+
+RL on thoughts 
+
+> Likelihoods reward thoughts that help predict
+
+Generates thoughts z
+
+Trains predictor ∇θ
+
+Provides rewards ri
+
+Trains thinker ∇ϕ
+
+TRIP: Thoughtful ReInforcement Pretraining 
+
+Thinker Predictor 
+
+qϕ0
+
+pθ0
+
+qϕ1
+
+pθ1
+
+qϕ2
+
+pθ2
+
+pcold 
+
+CPT 
+
+warmstart 
+
+RL 
+
+Round 1 
+
+CPT 
+
+Round 1 
+
+RL 
+
+Round 2 
+
+CPT 
+
+Round 2 
+
+...  
+
+> qϕfrozen
+> pθfrozen
+> 1
+
+Figure 2: TRIP trains the thinker and predictor via alternating minimization of a Jensen’s upper bound on corpus negative log-likelihood. Left: In CPT with thoughts (§3.3.1), we freeze the thinker 
+
+qϕ, sample a thought z for each prefix c<j , and train the thoughtful predictor pθ with cross-entropy on the next chunk cj , taking no loss on z. In RL on thoughts (§3.3.2), we freeze the thoughtful predictor, sample G thoughts per prefix, reward each thought z(i) with ri = log pθ(cj | c<j , z (i)), and update the thinker with leave-one-out advantages Ai. Right: The alternating training procedure (Algorithm 1). We use CPT with thoughts warmstart to train pθ0 from pcold . Each round then applies RL on thoughts to the thinker followed by CPT with thoughts of the predictor. We optimize the thinker with RLOO against this reward (Kool et al., 2019; Ahmadian et al., 2024). Specifically, for chunk cj , we sample G thoughts z(1) , . . . , z (G) ∼ qϕ(z | c<j ) and use the thoughtful predictor to assign each thought z(i) a reward ri, and compute the leave-one-out advantage Ai:
+
+ri = log pθ
+
+ cj | c<j , z (i), Ai = ri − 1
+
+G − 1
+
+X
+
+i′̸ =i
+
+ri′ . (9) The chunk’s contribution to the policy gradient is then estimated without bias as 
+
+∇ϕEz∼qϕ(z|c<j )
+
+rθ(z; c1, . . . , c j ) ≈ 1
+
+G
+
+GX
+
+i=1 
+
+Ai ∇ϕ log qϕ
+
+ z(i) | c<j 
+
+. (10) We apply no reward standard deviation or length normalization, and we train fully on-policy. 7Algorithm 1: TRIP                                               
+
+> Given: Initial predictor pcold , initial thinker qϕ0, training corpus Dtrain , and RRL–CPT rounds. Reserve a fixed set of documents DRL ⊂ D train for RL.
+> CPT with thoughts, warmstart
+> On Dtrain \ D RL , sample thoughts with thinker qϕ0and CPT pcold into pθ0, predicting chunks given thoughts (Eq. 6).
+> for r= 1 , . . . , R do RL on thoughts
+> Update thinker qϕr−1to qϕron DRL with RLOO, using the log-probability that the frozen thoughtful predictor
+> pθr−1assigns to the next chunk as the reward (Eq. 9).
+> CPT with thoughts if r=Rthen DCPT ← D train
+> else DCPT ← D train \ D RL
+> On DCPT , sample fresh thoughts from qϕrand CPT pcold into pθr, predicting chunks given thoughts (Eq. 6).
+> end return pθR, q ϕR
+
+3.3.3 Alternating steps 
+
+Altogether, our training algorithm (Algorithm 1; Figure 2, right) first warmstarts the predictor using CPT with thoughts, so that it can reward useful thoughts during RL. Each subsequent round starts with RL of the thinker against the thoughtful predictor, rewarding thoughts that help the predictor anticipate the next chunk. Then, the round concludes with CPT of the predictor on thoughts sampled from the new thinker, adapting the reward function to the improved thought distribution. In all but the final CPT step, we split out the RL set DRL ⊂ D train , and CPT on Dtrain \ D RL . This ensures that during RL, the predictor is never used to provide a reward for documents on which it was continually pretrained. For simplicity, each CPT step restarts from the initial, pre-warmstart predictor pcold .
+
+## 4 Experimental Setup 
+
+Having described a minimal algorithm for RL pretraining, we now discuss the setup in which we evaluate its performance and scalability: CPT in a data-constrained regime with a token-limited training corpus. Our experiments ask two questions: 1. Does TRIP achieve a lower validation NLL than standard prediction? 2. If so, do the gains persist with a larger corpus, larger model, or on different domains? 
+
+Data. Our main experiments 2 use a corpus from the stat.ML arXiv category, which contains dense and technical statistical machine learning papers. We take the L ATEX sources of the papers from RedPajama (Weber et al., 2024) and sample one 4,096-token window from each paper. We consider train corpora Dtrain with 40M, 80M, and 160M tokens. At all data scales, we hold out 1M tokens for RL on DRL and evaluate on a fixed 20M-token validation set. To test TRIP on a variety of high-quality text, we also consider a corpus of humanities journal articles filtered from peS2o (Soldaini and Lo, 2023; Kandpal et al., 2025). §A.1 describes corpus construction in full. 
+
+Models. Prior studies of synthetic data or reasoning for pretraining data efficiency use a strong, often frontier teacher model to generate synthetic data (Ben Allal et al., 2024; Maini et al., 2024; Yang  
+
+> 2All datasets are available at https://huggingface.co/JackHsieh .
+
+8et al., 2025b; Ruan et al., 2025; Kim et al., 2026a). In contrast with these works, we use a thoughtful predictor and thinker of matched capability to mitigate the contribution of distillation to the gains of our method. We initialize the predictor and thinker to the base and post-trained variants of the same pretrained model (e.g., Qwen3-4B-Base as the predictor and Qwen3-4B as the thinker) (Yang et al., 2025a). We prefer this to initializing both roles from the same parameters because in practice, the base model is a stronger next-token predictor and the post-trained model has a better initial thought distribution. We also test our method at a larger scale by pairing Qwen3-8B-Base with Qwen3-8B. 
+
+Baseline: CPT without thoughts. We compare to standard CPT, that is, a thoughtless predictor trained with CPT without thoughts on the same train corpus Dtrain . CPT without thoughts initializes from the same pretrained base model and performs CPT on the train corpus with replay from the DCLM web corpus (Li et al., 2024a). We tune the learning rate, replay rate, and number of epochs until they are locally certified, meaning that the selected configuration is better than any distance-1 neighbor on the hyperparameter grid, following Wen et al. (2026); Kim et al. (2026b) (§A.6). 
+
+TRIP. For the CPT phase of TRIP, we reuse the hyperparameters of CPT without thoughts with no further tuning. We think every 8 tokens, by splitting each 4,096-token document into 512 chunks of 
+
+K = 8 tokens. We train on replay documents without thoughts, exactly as in CPT without thoughts. For RL, we tune only the learning rate, and find that a KL penalty is not necessary (§A.8). 
+
+Evaluation loss. We report validation loss as mean per-token NLL. For CPT without thoughts, this is the standard loss in Eq. 2. For TRIP, we match evaluation to training and use thinking to report an unbiased estimate of the Jensen’s upper bound in Eq. 4, with one sampled thought per chunk. Averaging over more thoughts would tighten the bound (Burda et al., 2016). For plots that track loss with respect to epochs or RL steps, we subsample the chunks over which we compute the validation loss for efficiency. We report the full validation loss in final results. Further evaluation details are provided in §A.3. 
+
+Quantifying data efficiency with a data efficiency multiplier . To measure the data efficiency of our method, we fit a power law to the validation loss of our standard CPT baseline trained and tuned at each corpus size. Given a method’s validation loss, we use this law to estimate the equivalent number of unique tokens that standard CPT would require to achieve the same validation loss. A method that matches the validation loss of standard CPT on 80M unique tokens, while training only on 40M unique tokens, would achieve a data efficiency multiplier of 2×. Details on the power law fit are provided in §A.4. 
+
+## 5 Results 
+
+To answer the two questions posed in §4, we first consider CPT on the stat.ML arXiv corpus and introduce subsequent steps of the alternating minimization (Algorithm 1), finding that validation loss consistently improves beyond that of CPT without thoughts (§5.1). Then, we show that the gains persist with scaling in the number of unique tokens, model size, and on a corpus of humanities journal articles (§5.2). Our data scaling experiments provide quantitative justification for the warmstart CPT step, as we find that the stability and absolute loss improvement from RL on thoughts scale with the number of tokens used for warmstart. For simplicity and to keep experiments computationally tractable, we conduct our case study, data and model scaling studies, and domain ablation using a single round ( R = 1 in Algorithm 1). We conclude with the natural extension of iterating TRIP for additional rounds, finding continued loss improvements (§5.3). 91.234 1.236 1.238 1.240 
+
+> Validation NLL (nats/token), lower is better CPT without thoughts CPT with thoughts, warmstart RL on thoughts, Round 1 CPT with thoughts, Round 1 CPT without thoughts (2× data) 40M 80M 40M
+> Unique tokens
+> 1.00× 1.16× 1.40×
+> 1.94×
+> —
+> Data efficiency multiplier
+> TRIP
+> 1.2388 1.2383 1.2375 1.2359 1.2356
+
+Figure 3: One round of TRIP matches CPT without thoughts on 1.94 × more unique tokens. We report validation NLL (lower is better) on stat.ML arXiv with Qwen3-4B. 0 1 2
+
+> Epoch 1.220 1.222 1.224 1.328 1.349 Validation NLL (nats/token)
+> Without thoughts CPT, Warmstart RL, Round 1 CPT, Round 1
+
+(a) NLL versus CPT epochs 0 200 400 600 800 960  
+
+> RL step −1.2220 −1.2218 −1.2216 −1.2214 −1.2212 Validation LL (nats/token)
+> selected
+
+(b) RL on thoughts, Round 1 
+
+Figure 4: CPT with thoughts starts far behind CPT without thoughts but overtakes it, and RL improves the thoughts throughout the run. (a) Validation NLL (lower is better) over CPT epochs. The arrow marks the gain from performing Round-1 RL on thoughts using the warmstarted predictor as a fixed reward, and then evaluating using the thoughts from the RL-trained thinker. (b) Validation log-likelihood (higher is better) during Round-1 RL on thoughts, under the fixed warmstarted predictor. Validation losses are reported on a fixed subset of chunks for efficiency (§A.3). 
+
+5.1 Case study: TRIP improves validation loss over CPT without thoughts 
+
+Each step of alternation lowers validation NLL. Figure 3 reports validation NLL after each step of the training algorithm (Algorithm 1) using Qwen3-4B on the stat.ML arXiv corpus. As the baseline, CPT without thoughts on 40M unique tokens has a data efficiency multiplier of 1× by definition. The first step of TRIP, warmstart CPT with thoughts, uses thoughts from the untrained thinker qϕ0 to raise this to 1.16 ×. Next, performing RL on thoughts, generating thoughts from the resulting thinker 
+
+qϕ1 , and evaluating the warmstarted predictor pθ0 with them raises the data efficiency multiplier to 1.40 ×. Lastly, a final step of CPT on those thoughts over the full training set produces pθ1 and reaches 1.94 ×. We now inspect each step in more detail. 10 40M 80M 160M 
+
+> Unique training tokens 1.225 1.230 1.235 1.240 1.245 Validation NLL (nats/token)  CPT without thoughts CPT with thoughts, warmstart RL on thoughts, Round 1 CPT with thoughts, Round 1
+
+Figure 5: TRIP consistently outperforms CPT without thoughts as the unique token count scales. 
+
+Validation NLL (lower is better) on stat.ML arXiv at 40M, 80M, and 160M tokens with Qwen3-4B. 
+
+CPT with thoughts starts behind CPT without thoughts, but quickly overtakes it. Before training, the initial thoughtful predictor pcold has never seen thoughts in its context, so on step 0 its validation NLL is substantially worse than that of the base model (Figure 4a). However, in the warmstart CPT with thoughts phase, it catches up to the thoughtless predictor baseline after about 1 epoch. This demonstrates that the predictor must be explicitly trained to condition on thoughts. In Round-1 CPT with thoughts, the thoughtful predictor starts even further behind the thoughtless predictor baseline yet improves much faster than during warmstart CPT. 
+
+RL improves the thoughts throughout the run. During RL on thoughts, the predictor is fixed, so any change in its validation NLL comes from the thoughts alone. Validation log-likelihood is noisy between evaluations but continues to improve for 960 steps (Figure 4b). On the full validation set, the selected RL checkpoint increases the data efficiency multiplier from 1.16 × to 1.40 × (Figure 3). Qualitatively, we find that the thoughts become longer and more informative while remaining well-formed (§C.1.1). Moreover, thoughts from the RL-trained thinker qϕ1 enable substantial further gains in Round-1 CPT with thoughts, which adapts to the improved thought distribution of qϕ1 .Altogether, this case study demonstrates that TRIP achieves a substantially lower validation NLL than standard prediction on the same 40M unique tokens, and that each step of TRIP contributes. 
+
+5.2 Gains persist across data scale, model scale, and domains 
+
+We now turn to our second question and vary the number of unique tokens, model size, and text domain in turn, repeating the full pipeline and re-tuning the CPT without thoughts baseline to local certification in each setting. 
+
+Gains hold as data scales. First, in Figure 5, we scale the size of the training corpus Dtrain beyond 40M unique tokens, repeating the algorithm on 80M and 160M unique tokens. On the 80M-token training set, we see TRIP’s gains improve compared to the 40M-token training set. Warmstart CPT with thoughts alone achieves a data efficiency multiplier of 1.44 ×, Round-1 RL on thoughts raises it to 1.70 ×, and lastly, Round-1 CPT with thoughts reaches 1.99 ×. At 160M tokens, Round-1 RL on thoughts achieves a data efficiency multiplier of 1.59 ×.11 0 500 1000 1500 2000 
+
+RL step 0.0000 0.0005 0.0010 0.0015 0.0020 0.0025 0.0030 Val LL gain over step 0 (nats/token)   
+
+> Warmstart data 40M 80M 160M
+
+Figure 6: RL on thoughts gains more against a predictor warmstarted on more data. Gain in validation log-likelihood over step 0 (higher is better) during Round-1 RL on thoughts on stat.ML arXiv with Qwen3-4B, for each size of the warmstart corpus. Large markers show the selected RL checkpoints (§A.8). Validation losses are reported on a fixed subset of chunks for efficiency (§A.3). 1.190 1.192 1.194 1.196 Validation NLL (nats/token), lower is better CPT without thoughts CPT with thoughts, warmstart RL on thoughts, Round 1 CPT with thoughts, Round 1 CPT without thoughts (2× data) 1.00× 1.12× 1.74× 
+
+> 3.00×
+> —Data efficiency multiplier
+> TRIP Qwen3-8B
+> 1.1943 1.1941 1.1930 1.1907 1.1925
+
+(a) Final validation NLL 0 1 2Epoch 1.174 1.176 1.178 1.269 1.279 Validation NLL (nats/token)  
+
+> Without thoughts CPT, Warmstart RL, Round 1 CPT, Round 1
+
+(b) NLL versus CPT epochs 
+
+Figure 7: TRIP achieves a larger data efficiency multiplier as parameters scale from 4B to 8B. 
+
+Validation NLL (lower is better) on stat.ML arXiv at 40M tokens with Qwen3-8B-Base as the predictor and Qwen3-8B as the thinker. (a) After each step, in the format of Figure 3. (b) Over CPT epochs, in the format of Figure 4a; the RL curve is in Figure 15. Validation losses are reported on a fixed subset of chunks for efficiency (§A.3). We observe that gains scale in the number of unique tokens. To better understand this trend, we investigate how the data scale interacts with the stability of RL on thoughts. Figure 6 shows Round-1 RL on thoughts against predictors warmstarted on 40M to 160M unique tokens. Warmstarting on larger corpora gives the predictor more steps to learn how to use thoughts, which we hypothesize yields higher-quality rewards during RL. This allows RL to remain more stable, continue improving for longer, and achieve larger absolute improvements in log-likelihood. 12 2.382 2.384 2.386 2.388 2.390 Validation NLL (nats/token), lower is better CPT without thoughts CPT with thoughts, warmstart RL on thoughts, Round 1 CPT with thoughts, Round 1 CPT without thoughts (2× data) 1.00× 1.21× 1.37×    
+
+> 1.56×
+> —Data efficiency multiplier
+> TRIP peS2o humanities
+> 2.3881 2.3872 2.3866 2.3858 2.3841 (a) Final validation NLL 012Epoch 2.370 2.375 2.553 2.557 Validation NLL (nats/token)
+> Without thoughts CPT, Warmstart RL, Round 1 CPT, Round 1 (b) NLL versus CPT epochs
+
+Figure 8: TRIP outperforms CPT without thoughts on humanities journal articles, matching CPT without thoughts on 1.56 × more unique tokens. Validation NLL (lower is better) on peS2o humanities at 40M tokens with Qwen3-4B. (a) After each step, in the format of Figure 3. (b) Over CPT epochs, in the format of Figure 4a; the RL curve is in Figure 15. Validation losses are reported on a fixed subset of chunks for efficiency (§A.3). 
+
+Gains hold for a larger model. In Figure 7, we apply TRIP with Qwen3-8B-Base as predictor and Qwen3-8B as thinker on 40M tokens. Warmstart CPT with thoughts achieves a data efficiency multiplier of 1.12 × at 8B, compared to 1.16 × at 4B. Round-1 RL on thoughts raises it to 1.74 ×,compared to 1.40 × at 4B. Lastly, Round-1 CPT with thoughts reaches a data efficiency multiplier of 
+
+3.00 ×, compared to 1.94 × at 4B. Moreover, analogous to the correlation we observe between data scale and the stability of RL on thoughts, the RL curve at 8B is more stable than the 4B curve (§B.2, Figure 15). 
+
+Gains hold on humanities corpora. To evaluate TRIP in a domain where thoughts are harder to verify, we curate a 40M-token corpus of journal articles in history, law, philosophy, art, and political science from peS2o (Soldaini and Lo, 2023; Kandpal et al., 2025) (§A.1.2). At 4B parameters, the final thoughtful predictor achieves a data efficiency multiplier of 1.56 × (Figure 8). Altogether, the gains of TRIP hold as the unique token count scales 4×, as model parameters scale 
+
+2×, and on humanities text. 
+
+5.3 Further rounds of improvement 
+
+Our prior experiments use one RL–CPT round after the warmstart ( R = 1 in Algorithm 1). To test whether another round improves loss further, in Figure 9, we iterate R = 2 rounds in the case study setting of 40M stat.ML arXiv tokens and Qwen3-4B (Figure 3). The Round-1 CPT with thoughts step now holds out the RL corpus DRL , so that the predictor pθ1
+
+can score thoughts on them during Round-2 RL on thoughts. Round-2 RL on thoughts initializes the thinker from qϕ1 , the selected Round-1 RL checkpoint; we found that this works better than restarting the thinker from qϕ0 . Round-2 RL on thoughts again improves loss, raising the data efficiency multiplier from 1.91 × to 2.13 ×. Lastly, the final Round-2 CPT with thoughts step uses all of Dtrain with thoughts from the thinker qϕ2 .Altogether, we find that this second round raises the data efficiency multiplier from 1.91 × after Round-1 CPT with thoughts to 2.36 × after Round-2 CPT with thoughts. 13 1.234 1.236 1.238 1.240 Validation NLL (nats/token), lower is better CPT without thoughts CPT with thoughts, warmstart RL on thoughts, Round 1 CPT with thoughts, Round 1 RL on thoughts, Round 2 CPT with thoughts, Round 2 CPT without thoughts (2× data) 1.00× 1.16× 1.40× 1.91× 2.13× 
+
+> 2.36×
+> —Data efficiency multiplier
+> TRIP
+> 1.2388 1.2383 1.2375 1.2360 1.2353 1.2346 1.2356
+
+(a) Final validation NLL 0 1 2Epoch 1.220 1.225 1.328 1.346 1.349 Validation NLL (nats/token)  
+
+> Without thoughts CPT, Warmstart RL, Round 1 CPT, Round 1 RL, Round 2 CPT, Round 2
+
+(b) NLL versus CPT epochs 
+
+Figure 9: An additional round of RL and CPT lowers validation NLL further. Validation NLL (lower is better) for the extended pipeline on 40M tokens of stat.ML arXiv at 4B parameters. (a) After each step, in the format of Figure 3. (b) Over CPT epochs, in the format of Figure 4a, with the curves of Figure 4a faded; the Round-2 RL curve is in Figure 15. Validation losses are reported on a fixed subset of chunks for efficiency (§A.3). 
+
+## 6 Discussion 
+
+6.1 Conclusions 
+
+We introduce a minimal RL pretraining algorithm, TRIP, based on the principle that RL may learn to reason through challenging next-token predictions in order to extract more from a text. The algorithm alternatingly trains a thinker producing thoughts given context, and a predictor conditioning on thoughts and context to predict future tokens, both optimized under a unified likelihood bound. Empirically, TRIP improves pretraining data efficiency, that is, a model’s ability to compress held-out documents under data constraints. We find that warmstarting the predictor with a CPT phase is critical for its use as a stable text-prediction reward model (§D.2). This enables an algorithm simplifying prior RL pretraining work (Zelikman et al., 2024; Hatamizadeh et al., 2026), and we find that it scales favorably compared to a tuned CPT baseline along the axes of unique token count, model size, and algorithm steps. 
+
+6.2 Limitations and future work 
+
+Controlling test-time compute. Our algorithm is evaluated in the manner that it is trained, using thoughts. Because the thinker sees only the prefix, the result is still a valid likelihood bound of the text (Eq. 4), but does involve extra test-time compute compared to the standard predictor. Future work could control the test-time compute while retaining the data efficiency gains of thinking, such as by distilling from the joint distribution of predictor and thinker as a bootstrapped teacher. 
+
+Deciding where to think. Because our goal is to establish a minimal RL pretraining algorithm that improves pretraining data efficiency, we adopt a simple heuristic for selecting the points at which a model thinks: every K tokens. However, we anticipate that certain tokens benefit disproportionately from thinking, such as those involving logical or commonsense reasoning. Future work could 14 consider algorithms that prioritize thinking at such points to improve the compute efficiency of RL pretraining procedures. 
+
+Downstream transfer. Our study demonstrates that reasoning may be optimized in the service of compression during pretraining. Another intriguing facet of RL pretraining is that it provides an abundance of environments for exploring and improving reasoning patterns. We hope that future studies characterize how such patterns developed during RL pretraining transfer through post-training to downstream tasks, and that our minimal algorithm could be a testbed. 
+
+## Acknowledgments 
+
+We thank Luke Bailey, Kaiyue Wen, Michael Y. Li, and members of the Tatsu Lab, Tengyu Lab, and Stanford NLP Group for their helpful feedback. JH acknowledges support from the Stanford CURIS program. NB acknowledges support from an NSF Graduate Research Fellowship, Quad Fellowship, and Mercor Graduate Fellowship. TM thanks the support of NSF 2522743. TH was supported by a grant by HAI, gifts from Open Philanthropy, Amazon, Schmidt Sciences, the Tianqiao and Chrissy Chen Foundation and a grant under the NSF CAREER IIS-2338866, ONR N00014-24-1-2609, and DARPA Cooperative Agreement HR00112520013. This work does not necessarily reflect the position or policy of the government and no official endorsement should be inferred. We gratefully acknowledge compute support from Nebius, the Stanford HAI–Google Cloud Credits Program, and the Google TPU Research Cloud (TRC). This work also used Marlowe (Kapfer et al., 2025), Stanford University’s GPU-based Computational Instrument, supported by Stanford HAI and Stanford Research Computing. Additionally, this work used the DeltaAI system at the National Center for Supercomputing Applications [award OAC 2320345] through allocation CIS261256 from the Advanced Cyberinfrastructure Coordination Ecosystem: Services & Support (ACCESS) program (Boerner et al., 2023), which is supported by National Science Foundation grants #2138259, #2138286, #2138307, #2137603, and #2138296. 
+
+## References 
+
+Arash Ahmadian, Chris Cremer, Matthias Gallé, Marzieh Fadaee, Julia Kreutzer, Olivier Pietquin, Ahmet Üstün, and Sara Hooker. Back to basics: Revisiting REINFORCE-style optimization for learning from human feedback in LLMs. In Proceedings of the 62nd Annual Meeting of the Association for Computational Linguistics (Volume 1: Long Papers) , pages 12248–12267, 2024. doi: 10.18653/v1/2024.acl-long.662. URL https://arxiv.org/abs/2402.14740 .Syeda Nahida Akter, Shrimai Prabhumoye, Matvei Novikov, Seungju Han, Ying Lin, Evelina Bakhturina, Eric Nyberg, Yejin Choi, Mostofa Patwary, Mohammad Shoeybi, and Bryan Catanzaro. Nemotron-CrossThink: Scaling self-learning beyond math reasoning. In Proceedings of the 19th Conference of the European Chapter of the Association for Computational Linguistics (Volume 1: Long Papers) , pages 984–1002, 2026. doi: 10.18653/v1/2026.eacl-long.43. URL https://arxiv.org/ abs/2504.13941 .Anthropic. Introducing Claude Fable 5.2 and Claude Mythos 5.2. https://www.anthropic. com/claude-fable-and-mythos-5-2 , November 2026a. Accessed: 2026-11-13. Anthropic. Introducing Claude Opus 5.5. https://www.anthropic.com/claude-opus-5-5 ,September 2026b. Accessed: 2026-11-13. 15 Gregor Bachmann and Vaishnavh Nagarajan. The pitfalls of next-token prediction. In Proceedings of the 41st International Conference on Machine Learning , volume 235 of Proceedings of Machine Learning Research , pages 2296–2318. PMLR, 2024. URL https://proceedings.mlr.press/v235/ bachmann24a.html .Loubna Ben Allal, Anton Lozhkov, Guilherme Penedo, Thomas Wolf, and Leandro von Werra. Cosmopedia, February 2024. URL https://huggingface.co/datasets/HuggingFaceTB/ cosmopedia .Timothy J. Boerner, Stephen Deems, Thomas R. Furlani, Shelley L. Knuth, and John Towns. ACCESS: Advancing innovation: NSF’s advanced cyberinfrastructure coordination ecosystem: Services & support. In Practice and Experience in Advanced Research Computing , pages 173–176. Association for Computing Machinery, 2023. doi: 10.1145/3569951.3597559. Tom B. Brown, Benjamin Mann, Nick Ryder, Melanie Subbiah, Jared Kaplan, Prafulla Dhariwal, Arvind Neelakantan, Pranav Shyam, Girish Sastry, Amanda Askell, Sandhini Agarwal, Ariel Herbert-Voss, Gretchen Krueger, Tom Henighan, Rewon Child, Aditya Ramesh, Daniel M. Ziegler, Jeffrey Wu, Clemens Winter, Christopher Hesse, Mark Chen, Eric Sigler, Mateusz Litwin, Scott Gray, Benjamin Chess, Jack Clark, Christopher Berner, Sam McCandlish, Alec Radford, Ilya Sutskever, and Dario Amodei. Language models are few-shot learners. In Advances in Neural Information Processing Systems , volume 33, pages 1877–1901, 2020. URL https://arxiv.org/ abs/2005.14165 .Yuri Burda, Roger Grosse, and Ruslan Salakhutdinov. Importance weighted autoencoders. In 4th International Conference on Learning Representations , 2016. URL https://arxiv.org/abs/1509. 00519 .Zhepeng Cen, Haolin Chen, Shiyu Wang, Zuxin Liu, Zhiwei Liu, Jielin Qiu, Ding Zhao, Silvio Savarese, Caiming Xiong, Huan Wang, and Weiran Yao. Webscale-RL: Automated data pipeline for scaling RL data to pretraining levels. In The Fourteenth International Conference on Learning Representations , 2026. URL https://arxiv.org/abs/2510.06499 .DatologyAI, Pratyush Maini, Vineeth Dorna, Parth Doshi, Aldo Carranza, Fan Pan, Jack Urbanek, Paul Burstein, Alex Fang, Alvin Deng, Amro Abbas, Brett Larsen, Cody Blakeney, Charvi Bannur, Christina Baek, Darren Teh, David Schwab, Haakon Mongstad, Haoli Yin, Josh Wills, Kaleigh Mentzer, Luke Merrick, Ricardo Monti, Rishabh Adiga, Siddharth Joshi, Spandan Das, Zhengping Wang, Bogdan Gaza, Ari Morcos, and Matthew Leavitt. BeyondWeb: Lessons from scaling syn-thetic data for trillion-scale pretraining, 2025. URL https://arxiv.org/abs/2508.10975 .DeepSeek-AI. DeepSeek-V3 technical report, 2024. URL https://arxiv.org/abs/2412. 19437 .Grégoire Delétang, Anian Ruoss, Paul-Ambroise Duquenne, Elliot Catt, Tim Genewein, Christopher Mattern, Jordi Grau-Moya, Li Kevin Wenliang, Matthew Aitchison, Laurent Orseau, Marcus Hutter, and Joel Veness. Language modeling is compression. In The Twelfth International Conference on Learning Representations , 2024. URL https://arxiv.org/abs/2309.10668 .Qingxiu Dong, Li Dong, Yao Tang, Tianzhu Ye, Yutao Sun, Zhifang Sui, and Furu Wei. Reinforcement pre-training, 2025. URL https://arxiv.org/abs/2506.08007 .Samir Yitzhak Gadre, Georgios Smyrnis, Vaishaal Shankar, Suchin Gururangan, Mitchell Wortsman, Rulin Shao, Jean Mercat, Alex Fang, Jeffrey Li, Sedrick Keh, Rui Xin, Marianna Nezhurina, Igor 16 Vasiljevic, Jenia Jitsev, Luca Soldaini, Alexandros G. Dimakis, Gabriel Ilharco, Pang Wei Koh, Shuran Song, Thomas Kollar, Yair Carmon, Achal Dave, Reinhard Heckel, Niklas Muennighoff, and Ludwig Schmidt. Language models scale reliably with over-training and on downstream tasks. In The Thirteenth International Conference on Learning Representations , 2025. URL https: //arxiv.org/abs/2403.08540 .Kanishk Gandhi, Agam Bhatia, and Noah D. Goodman. Learning to simulate human dialogue, 2026. URL https://arxiv.org/abs/2601.04436 .Alexi Gladstone, Ganesh Nanduru, Md Mofijul Islam, Peixuan Han, Hyeonjeong Ha, Aman Chadha, Yilun Du, Heng Ji, Jundong Li, and Tariq Iqbal. Energy-based transformers are scalable learners and thinkers. In The Fourteenth International Conference on Learning Representations , 2026. URL 
+
+https://arxiv.org/abs/2507.02092 .Sachin Goyal, Ziwei Ji, Ankit Singh Rawat, Aditya Krishna Menon, Sanjiv Kumar, and Vaishnavh Nagarajan. Think before you speak: Training language models with pause tokens. In The Twelfth International Conference on Learning Representations , 2024. URL https://arxiv.org/abs/2310. 02226 .Daya Guo, Dejian Yang, Haowei Zhang, Junxiao Song, Peiyi Wang, Qihao Zhu, Runxin Xu, Ruoyu Zhang, Shirong Ma, Xiao Bi, Xiaokang Zhang, Xingkai Yu, Yu Wu, Z. F. Wu, Zhibin Gou, Zhihong Shao, Zhuoshu Li, Ziyi Gao, Aixin Liu, Bing Xue, Bingxuan Wang, Bochao Wu, Bei Feng, Chengda Lu, Chenggang Zhao, Chengqi Deng, Chong Ruan, Damai Dai, Deli Chen, Dongjie Ji, Erhang Li, Fangyun Lin, Fucong Dai, Fuli Luo, Guangbo Hao, Guanting Chen, Guowei Li, H. Zhang, Hanwei Xu, Honghui Ding, Huazuo Gao, Hui Qu, Hui Li, Jianzhong Guo, Jiashi Li, Jingchang Chen, Jingyang Yuan, Jinhao Tu, Junjie Qiu, Junlong Li, J. L. Cai, Jiaqi Ni, Jian Liang, Jin Chen, Kai Dong, Kai Hu, Kaichao You, Kaige Gao, Kang Guan, Kexin Huang, Kuai Yu, Lean Wang, Lecong Zhang, Liang Zhao, Litong Wang, Liyue Zhang, Lei Xu, Leyi Xia, Mingchuan Zhang, Minghua Zhang, Minghui Tang, Mingxu Zhou, Meng Li, Miaojun Wang, Mingming Li, Ning Tian, Panpan Huang, Peng Zhang, Qiancheng Wang, Qinyu Chen, Qiushi Du, Ruiqi Ge, Ruisong Zhang, Ruizhe Pan, Runji Wang, R. J. Chen, R. L. Jin, Ruyi Chen, Shanghao Lu, Shangyan Zhou, Shanhuang Chen, Shengfeng Ye, Shiyu Wang, Shuiping Yu, Shunfeng Zhou, Shuting Pan, S. S. Li, Shuang Zhou, Shaoqing Wu, Tao Yun, Tian Pei, Tianyu Sun, T. Wang, Wangding Zeng, Wen Liu, Wenfeng Liang, Wenjun Gao, Wenqin Yu, Wentao Zhang, W. L. Xiao, Wei An, Xiaodong Liu, Xiaohan Wang, Xiaokang Chen, Xiaotao Nie, Xin Cheng, Xin Liu, Xin Xie, Xingchao Liu, Xinyu Yang, Xinyuan Li, Xuecheng Su, Xuheng Lin, X. Q. Li, Xiangyue Jin, Xiaojin Shen, Xiaosha Chen, Xiaowen Sun, Xiaoxiang Wang, Xinnan Song, Xinyi Zhou, Xianzu Wang, Xinxia Shan, Y. K. Li, Y. Q. Wang, Y. X. Wei, Yang Zhang, Yanhong Xu, Yao Li, Yao Zhao, Yaofeng Sun, Yaohui Wang, Yi Yu, Yichao Zhang, Yifan Shi, Yiliang Xiong, Ying He, Yishi Piao, Yisong Wang, Yixuan Tan, Yiyang Ma, Yiyuan Liu, Yongqiang Guo, Yuan Ou, Yuduan Wang, Yue Gong, Yuheng Zou, Yujia He, Yunfan Xiong, Yuxiang Luo, Yuxiang You, Yuxuan Liu, Yuyang Zhou, Y. X. Zhu, Yanping Huang, Yaohui Li, Yi Zheng, Yuchen Zhu, Yunxian Ma, Ying Tang, Yukun Zha, Yuting Yan, Z. Z. Ren, Zehui Ren, Zhangli Sha, Zhe Fu, Zhean Xu, Zhenda Xie, Zhengyan Zhang, Zhewen Hao, Zhicheng Ma, Zhigang Yan, Zhiyu Wu, Zihui Gu, Zijia Zhu, Zijun Liu, Zilin Li, Ziwei Xie, Ziyang Song, Zizheng Pan, Zhen Huang, Zhipeng Xu, Zhongyu Zhang, and Zhen Zhang. DeepSeek-R1 incentivizes reasoning in LLMs through reinforcement learning. Nature , 645(8081):633–638, 2025. doi: 10.1038/s41586-025-09422-z. Alexander Gurung and Mirella Lapata. Learning to reason for long-form story generation, 2025. URL https://arxiv.org/abs/2503.22828 .17 Ali Hatamizadeh, Syeda Nahida Akter, Shrimai Prabhumoye, Jan Kautz, Mostofa Patwary, Mo-hammad Shoeybi, Bryan Catanzaro, and Yejin Choi. RLP: Reinforcement as a pretraining objective. In The Fourteenth International Conference on Learning Representations , 2026. URL 
+
+https://arxiv.org/abs/2510.01265 .Joel Hestness, Sharan Narang, Newsha Ardalani, Gregory Diamos, Heewoo Jun, Hassan Kianinejad, Md. Mostofa Ali Patwary, Yang Yang, and Yanqi Zhou. Deep learning scaling is predictable, empirically, 2017. URL https://arxiv.org/abs/1712.00409 .John Hewitt. Initializing new word embeddings for pretrained language models. https://cs. columbia.edu/~johnhew/vocab-expansion.html , 2021. Chengyu Huang, Sheng-Yen Chou, Zhengxin Zhang, and Claire Cardie. Bootstrapping post-training signals for open-ended tasks via rubric-based self-play on pre-training text, 2026. URL 
+
+https://arxiv.org/abs/2604.20051 .Yuzhen Huang, Jinghan Zhang, Zifei Shan, and Junxian He. Compression represents intelligence linearly. In First Conference on Language Modeling , 2024. URL https://arxiv.org/abs/2404. 09937 .David A. Huffman. A method for the construction of minimum-redundancy codes. Proceedings of the IRE , 40(9):1098–1101, 1952. Nikhil Kandpal, Brian Lester, Colin Raffel, Sebastian Majstorovic, Stella Biderman, Baber Abbasi, Luca Soldaini, Enrico Shippole, A. Feder Cooper, Aviya Skowron, John Kirchenbauer, Shayne Longpre, Lintang Sutawika, Alon Albalak, Zhenlin Xu, Guilherme Penedo, Loubna Ben Allal, Elie Bakouch, John David Pressman, Honglu Fan, Dashiell Stander, Guangyu Song, Aaron Gokaslan, Tom Goldstein, Brian R. Bartoldson, Bhavya Kailkhura, and Tyler Murray. The Common Pile v0.1: An 8TB dataset of public domain and openly licensed text. In Advances in Neural Information Processing Systems , volume 38, pages 63792–63848, 2025. URL https://arxiv.org/abs/2506. 05209 .Feiyang Kang, Newsha Ardalani, Michael Kuchnik, Youssef Emad, Mostafa Elhoushi, Shubhabrata Sengupta, Shang-Wen Li, Ramya Raghavendra, Ruoxi Jia, and Carole-Jean Wu. Demystifying synthetic data in LLM pre-training: A systematic study of scaling laws, benefits, and pitfalls. In Proceedings of the 2025 Conference on Empirical Methods in Natural Language Processing , pages 10750–10769, 2025. doi: 10.18653/v1/2025.emnlp-main.544. URL https://arxiv.org/abs/ 2510.01631 .Craig Kapfer, Kurt Stine, Balasubramanian Narasimhan, Christopher Mentzel, and Emmanuel Candès. Marlowe: Stanford’s GPU-based computational instrument, 2025. URL https://doi. org/10.5281/zenodo.14751899 .Konwoo Kim, Suhas Kotha, Yejin Choi, Tatsunori Hashimoto, Nick Haber, and Percy Liang. Data-efficient pre-training by scaling synthetic megadocs, 2026a. URL https://arxiv.org/abs/ 2603.18534 .Konwoo Kim, Suhas Kotha, Percy Liang, and Tatsunori Hashimoto. Pre-training under infinite compute. In The Fourteenth International Conference on Learning Representations , 2026b. URL 
+
+https://arxiv.org/abs/2509.14786 .18 Kimi Team, Yifan Bai, Yiping Bao, Y. Charles, Cheng Chen, Guanduo Chen, Haiting Chen, Huarong Chen, Jiahao Chen, Ningxin Chen, Ruijue Chen, Yanru Chen, Yuankun Chen, Yutian Chen, Zhuofu Chen, Jialei Cui, Hao Ding, Mengnan Dong, Angang Du, Chenzhuang Du, Dikang Du, Yulun Du, Yu Fan, Yichen Feng, Kelin Fu, Bofei Gao, Chenxiao Gao, Hongcheng Gao, Peizhong Gao, Tong Gao, Yuyao Ge, Shangyi Geng, Qizheng Gu, Xinran Gu, Longyu Guan, Haiqing Guo, Jianhang Guo, Xiaoru Hao, Tianhong He, Weiran He, Wenyang He, Yunjia He, Chao Hong, Hao Hu, Yangyang Hu, Zhenxing Hu, Weixiao Huang, Zhiqi Huang, Zihao Huang, Tao Jiang, Zhejun Jiang, Xinyi Jin, Yongsheng Kang, Guokun Lai, Cheng Li, Fang Li, Haoyang Li, Ming Li, Wentao Li, Yang Li, Yanhao Li, Yiwei Li, Zhaowei Li, Zheming Li, Hongzhan Lin, Xiaohan Lin, Zongyu Lin, Chengyin Liu, Chenyu Liu, Hongzhang Liu, Jingyuan Liu, Junqi Liu, Liang Liu, Shaowei Liu, T. Y. Liu, Tianwei Liu, Weizhou Liu, Yangyang Liu, Yibo Liu, Yiping Liu, Yue Liu, Zhengying Liu, Enzhe Lu, Haoyu Lu, Lijun Lu, Yashuo Luo, Shengling Ma, Xinyu Ma, Yingwei Ma, Shaoguang Mao, Jie Mei, Xin Men, Yibo Miao, Siyuan Pan, Yebo Peng, Ruoyu Qin, Zeyu Qin, Bowen Qu, Zeyu Shang, Lidong Shi, Shengyuan Shi, Feifan Song, Jianlin Su, Zhengyuan Su, Lin Sui, Xinjie Sun, Flood Sung, Yunpeng Tai, Heyi Tang, Jiawen Tao, Qifeng Teng, Chaoran Tian, Chensi Wang, Dinglu Wang, Feng Wang, Hailong Wang, Haiming Wang, Jianzhou Wang, Jiaxing Wang, Jinhong Wang, Shengjie Wang, Shuyi Wang, Si Wang, Xinyuan Wang, Yao Wang, Yejie Wang, Yiqin Wang, Yuxin Wang, Yuzhi Wang, Zhaoji Wang, Zhengtao Wang, Zhengtao Wang, Zhexu Wang, Chu Wei, Qianqian Wei, Haoning Wu, Wenhao Wu, Xingzhe Wu, Yuxin Wu, Chenjun Xiao, Jin Xie, Xiaotong Xie, Weimin Xiong, Boyu Xu, Jinjing Xu, L. H. Xu, Lin Xu, Suting Xu, Weixin Xu, Xinran Xu, Yangchuan Xu, Ziyao Xu, Jing Xu, Jing Xu, Junjie Yan, Yuzi Yan, Hao Yang, Xiaofei Yang, Yi Yang, Ying Yang, Zhen Yang, Zhilin Yang, Zonghan Yang, Haotian Yao, Xingcheng Yao, Wenjie Ye, Zhuorui Ye, Bohong Yin, Longhui Yu, Enming Yuan, Hongbang Yuan, Mengjie Yuan, Siyu Yuan, Haobing Zhan, Dehao Zhang, Hao Zhang, Wanlu Zhang, Xiaobin Zhang, Yadong Zhang, Yangkun Zhang, Yichi Zhang, Yizhi Zhang, Yongting Zhang, Yu Zhang, Yutao Zhang, Yutong Zhang, Zheng Zhang, Haotian Zhao, Yikai Zhao, Zijia Zhao, Huabin Zheng, Shaojie Zheng, Longguang Zhong, Jianren Zhou, Xinyu Zhou, Zaida Zhou, Jinguo Zhu, Zhen Zhu, Weiyu Zhuang, and Xinxing Zu. Kimi K2: Open agentic intelligence, 2025. URL https://arxiv.org/abs/2507.20534 .Wouter Kool, Herke van Hoof, and Max Welling. Buy 4 REINFORCE samples, get a baseline for free! In Deep Reinforcement Learning Meets Structured Prediction, ICLR 2019 Workshop , 2019. URL 
+
+https://openreview.net/forum?id=r1lgTGL5DE .Ariel Kwiatkowski, Natasha Butt, Ismail Labiad, Julia Kempe, and Yann Ollivier. Likelihood-based reward designs for general LLM reasoning, 2026. URL https://arxiv.org/abs/2602. 03979 .Nathan Lambert, Jacob Morrison, Valentina Pyatkin, Shengyi Huang, Hamish Ivison, Faeze Brahman, Lester James V. Miranda, Alisa Liu, Nouha Dziri, Shane Lyu, Yuling Gu, Saumya Malik, Victoria Graf, Jena D. Hwang, Jiangjiang Yang, Ronan Le Bras, Oyvind Tafjord, Chris Wilhelm, Luca Soldaini, Noah A. Smith, Yizhong Wang, Pradeep Dasigi, and Hannaneh Hajishirzi. Tulu 3: Pushing frontiers in open language model post-training, 2024. URL https://arxiv.org/abs/ 2411.15124 .Jeffrey Li, Alex Fang, Georgios Smyrnis, Maor Ivgi, Matt Jordan, Samir Gadre, Hritik Bansal, Etash Guha, Sedrick Keh, Kushal Arora, Saurabh Garg, Rui Xin, Niklas Muennighoff, Reinhard Heckel, Jean Mercat, Mayee Chen, Suchin Gururangan, Mitchell Wortsman, Alon Albalak, Yonatan Bitton, Marianna Nezhurina, Amro Abbas, Cheng-Yu Hsieh, Dhruba Ghosh, Josh Gardner, Maciej Kilian, Hanlin Zhang, Rulin Shao, Sarah Pratt, Sunny Sanyal, Gabriel Ilharco, Giannis Daras, Kalyani 19 Marathe, Aaron Gokaslan, Jieyu Zhang, Khyathi Chandu, Thao Nguyen, Igor Vasiljevic, Sham Kakade, Shuran Song, Sujay Sanghavi, Fartash Faghri, Sewoong Oh, Luke Zettlemoyer, Kyle Lo, Alaaeldin El-Nouby, Hadi Pouransari, Alexander Toshev, Stephanie Wang, Dirk Groeneveld, Luca Soldaini, Pang Wei Koh, Jenia Jitsev, Thomas Kollar, Alexandros G. Dimakis, Yair Carmon, Achal Dave, Ludwig Schmidt, and Vaishaal Shankar. DataComp-LM: In search of the next generation of training sets for language models. In Advances in Neural Information Processing Systems , volume 37, pages 14200–14282, 2024a. URL https://arxiv.org/abs/2406.11794 .Siheng Li, Kejiao Li, Zenan Xu, Guanhua Huang, Evander Yang, Kun Li, Haoyuan Wu, Jiajia Wu, Zihao Zheng, Chenchen Zhang, Kun Shi, Kyrierl Deng, Qi Yi, Ruibin Xiong, Tingqiang Xu, Yuhao Jiang, Jianfeng Yan, Yuyuan Zeng, Guanghui Xu, Jinbao Xue, Zhijiang Xu, Zheng Fang, Shuai Li, Qibin Liu, Xiaoxue Li, Zhuoyu Li, Yangyu Tao, Fei Gao, Cheng Jiang, Bo Chao Wang, Kai Liu, Jianchen Zhu, Wai Lam, Wayyt Wang, Bo Zhou, and Di Wang. Reinforcement learning on pre-training data. In Proceedings of the 64th Annual Meeting of the Association for Computational Linguistics , 2026a. URL https://arxiv.org/abs/2509.19249 .Xiaoyuan Li, Keqin Bao, Moxin Li, Yubo Ma, Yichang Zhang, Wenjie Wang, Fuli Feng, and Dayiheng Liu. ARES: Automated rubric synthesis for scalable LLM reinforcement learning, 2026b. URL 
+
+https://arxiv.org/abs/2605.23454 .Zhiyuan Li, Hong Liu, Denny Zhou, and Tengyu Ma. Chain of thought empowers transformers to solve inherently serial problems. In The Twelfth International Conference on Learning Representations ,2024b. URL https://openreview.net/forum?id=3EWTEy9MTM .Wei Liu, Siya Qi, Xinyu Wang, Chen Qian, Yali Du, and Yulan He. NOVER: Incentive training for language models via verifier-free reinforcement learning. In Proceedings of the 2025 Conference on Empirical Methods in Natural Language Processing , pages 7450–7469, 2025. doi: 10.18653/v1/2025. emnlp-main.378. URL https://arxiv.org/abs/2505.16022 .Ximing Lu, David Acuna, Jaehun Jung, Jian Hu, Di Zhang, Shizhe Diao, Yunheng Zou, Shaokun Zhang, Brandon Cui, Mingjie Liu, Hyunwoo Kim, Prithviraj Ammanabrolu, Jan Kautz, Yi Dong, and Yejin Choi. Golden Goose: A simple trick to synthesize unlimited RLVR tasks from unverifiable internet text, 2026. URL https://arxiv.org/abs/2601.22975 .Xueguang Ma, Qian Liu, Dongfu Jiang, Ge Zhang, Zejun Ma, and Wenhu Chen. General-Reasoner: Advancing LLM reasoning across all domains. In Advances in Neural Information Processing Systems ,volume 38, pages 63009–63031, 2025. URL https://arxiv.org/abs/2505.14652 .Anas Mahmoud, MohammadHossein Rezaei, Zihao Wang, Anisha Gunjal, Bing Liu, and Yunzhong He. Reward hacking in rubric-based reinforcement learning, 2026. URL https://arxiv.org/ abs/2605.12474 .MAI. Frontier pre-training at Microsoft AI. https://microsoft.ai/news/ frontier-pre-training-at-microsoft-ai/ , October 2026. Pratyush Maini, Skyler Seto, He Bai, David Grangier, Yizhe Zhang, and Navdeep Jaitly. Rephrasing the web: A recipe for compute and data-efficient language modeling. In Proceedings of the 62nd Annual Meeting of the Association for Computational Linguistics (Volume 1: Long Papers) , pages 14044–14072, 2024. doi: 10.18653/v1/2024.acl-long.757. URL https://arxiv.org/abs/2401. 16380 .20 Niklas Muennighoff, Alexander M. Rush, Boaz Barak, Teven Le Scao, Aleksandra Piktus, Nouamane Tazi, Sampo Pyysalo, Thomas Wolf, and Colin Raffel. Scaling data-constrained language models. In Advances in Neural Information Processing Systems , volume 36, pages 50358–50376, 2023. URL 
+
+https://arxiv.org/abs/2305.16264 .Vaishnavh Nagarajan, Chen Henry Wu, Charles Ding, and Aditi Raghunathan. Roll the dice & look before you leap: Going beyond the creative limits of next-token prediction. In Proceedings of the 42nd International Conference on Machine Learning , volume 267 of Proceedings of Machine Learning Research , pages 45395–45436. PMLR, 2025. URL https://proceedings.mlr.press/v267/ nagarajan25a.html .Thao Nguyen, Yang Li, Olga Golovneva, Luke Zettlemoyer, Sewoong Oh, Ludwig Schmidt, and Xian Li. Recycling the web: A method to enhance pre-training data quality and quantity for language models. In Second Conference on Language Modeling , 2025. URL https://arxiv.org/ abs/2506.04689 .Jinjie Ni, Qian Liu, Longxu Dou, Chao Du, Zili Wang, Hang Yan, Tianyu Pang, and Michael Qizhe Shieh. Diffusion language models are super data learners, 2025. URL https://arxiv.org/ abs/2511.03276 .Joel Niklaus, Atsuki Yamaguchi, Michal Štefánik, Guilherme Penedo, Hynek Kydlíˇ cek, Elie Bakouch, Lewis Tunstall, Edward Emanuel Beeching, Thibaud Frere, Colin Raffel, Leandro von Werra, and Thomas Wolf. How can we synthesize high-quality pretraining data? A systematic study of prompt design, generator model, and source data. In Third Conference on Language Modeling , 2026. URL https://arxiv.org/abs/2604.13977 .OpenAI. GPT-4 technical report, 2023. URL https://arxiv.org/abs/2303.08774 .OpenAI. Working with academic communities to build scientific understanding. https://openai. com/index/building-scientific-understanding-with-academic-communities/ ,October 2026a. Accessed: 2026-11-13. OpenAI. GPT-6 Astra. https://openai.com/index/gpt-6-astra/ , September 2026b. Ac-cessed: 2026-11-13. OpenAI. On the Navier–Stokes Millennium Prize Problem. https://openai.com/index/ navier-stokes-solution/ , September 2026c. Accessed: 2026-11-13. OpenAI, Aaron Jaech, Adam Kalai, Adam Lerer, Adam Richardson, Ahmed El-Kishky, Aiden Low, Alec Helyar, Aleksander Madry, Alex Beutel, Alex Carney, Alex Iftimie, Alex Karpenko, Alex Tachard Passos, Alexander Neitz, Alexander Prokofiev, Alexander Wei, Allison Tam, Ally Bennett, Ananya Kumar, Andre Saraiva, Andrea Vallone, Andrew Duberstein, Andrew Kondrich, Andrey Mishchenko, Andy Applebaum, Angela Jiang, Ashvin Nair, Barret Zoph, Behrooz Ghor-bani, Bohan Zhang, Ben Rossen, Benjamin Sokolowsky, Boaz Barak, Bob McGrew, Borys Minaiev, Botao Hao, Bowen Baker, Brandon Houghton, Brandon McKinzie, Brydon Eastman, Camillo Lugaresi, Cary Bassin, Cary Hudson, Chak Ming Li, Charles de Bourcy, Chelsea Voss, Chen Shen, Chong Zhang, Chris Koch, Chris Orsinger, Christopher Hesse, Claudia Fischer, Clive Chan, Dan Roberts, Daniel Kappler, Daniel Levy, Daniel Selsam, David Dohan, David Farhi, David Mely, David Robinson, Dimitris Tsipras, Doug Li, Dragos Oprica, Eben Freeman, Eddie Zhang, Edmund Wong, Elizabeth Proehl, Enoch Cheung, Eric Mitchell, Eric Wallace, Erik Ritter, Evan Mays, Fan Wang, Felipe Petroski Such, Filippo Raso, Florencia Leoni, Foivos Tsimpourlas, Francis Song, Fred 21 von Lohmann, Freddie Sulit, Geoff Salmon, Giambattista Parascandolo, Gildas Chabot, Grace Zhao, Greg Brockman, Guillaume Leclerc, Hadi Salman, Haiming Bao, Hao Sheng, Hart Andrin, Hessam Bagherinezhad, Hongyu Ren, Hunter Lightman, Hyung Won Chung, Ian Kivlichan, Ian O’Connell, Ian Osband, Ignasi Clavera Gilaberte, Ilge Akkaya, Ilya Kostrikov, Ilya Sutskever, Irina Kofman, Jakub Pachocki, James Lennon, Jason Wei, Jean Harb, Jerry Twore, Jiacheng Feng, Jiahui Yu, Jiayi Weng, Jie Tang, Jieqi Yu, Joaquin Quiñonero Candela, Joe Palermo, Joel Parish, Johannes Heidecke, John Hallman, John Rizzo, Jonathan Gordon, Jonathan Uesato, Jonathan Ward, Joost Huizinga, Julie Wang, Kai Chen, Kai Xiao, Karan Singhal, Karina Nguyen, Karl Cobbe, Katy Shi, Kayla Wood, Kendra Rimbach, Keren Gu-Lemberg, Kevin Liu, Kevin Lu, Kevin Stone, Kevin Yu, Lama Ahmad, Lauren Yang, Leo Liu, Leon Maksin, Leyton Ho, Liam Fedus, Lilian Weng, Linden Li, Lindsay McCallum, Lindsey Held, Lorenz Kuhn, Lukas Kondraciuk, Lukasz Kaiser, Luke Metz, Madelaine Boyd, Maja Trebacz, Manas Joglekar, Mark Chen, Marko Tintor, Mason Meyer, Matt Jones, Matt Kaufer, Max Schwarzer, Meghan Shah, Mehmet Yatbaz, Melody Y. Guan, Mengyuan Xu, Mengyuan Yan, Mia Glaese, Mianna Chen, Michael Lampe, Michael Malek, Michele Wang, Michelle Fradin, Mike McClay, Mikhail Pavlov, Miles Wang, Mingxuan Wang, Mira Murati, Mo Bavarian, Mostafa Rohaninejad, Nat McAleese, Neil Chowdhury, Nick Ryder, Nikolas Tezak, Noam Brown, Ofir Nachum, Oleg Boiko, Oleg Murk, Olivia Watkins, Patrick Chao, Paul Ashbourne, Pavel Izmailov, Peter Zhokhov, Rachel Dias, Rahul Arora, Randall Lin, Rapha Gontijo Lopes, Raz Gaon, Reah Miyara, Reimar Leike, Renny Hwang, Rhythm Garg, Robin Brown, Roshan James, Rui Shu, Ryan Cheu, Ryan Greene, Saachi Jain, Sam Altman, Sam Toizer, Sam Toyer, Samuel Miserendino, Sandhini Agarwal, Santiago Hernandez, Sasha Baker, Scott McKinney, Scottie Yan, Shengjia Zhao, Shengli Hu, Shibani Santurkar, Shraman Ray Chaudhuri, Shuyuan Zhang, Siyuan Fu, Spencer Papay, Steph Lin, Suchir Balaji, Suvansh Sanjeev, Szymon Sidor, Tal Broda, Aidan Clark, Tao Wang, Taylor Gordon, Ted Sanders, Tejal Patwardhan, Thibault Sottiaux, Thomas Degry, Thomas Dimson, Tianhao Zheng, Timur Garipov, Tom Stasi, Trapit Bansal, Trevor Creech, Troy Pe-terson, Tyna Eloundou, Valerie Qi, Vineet Kosaraju, Vinnie Monaco, Vitchyr Pong, Vlad Fomenko, Weiyi Zheng, Wenda Zhou, Wenting Zhan, Wes McCabe, Wojciech Zaremba, Yann Dubois, Yinghai Lu, Yining Chen, Young Cha, Yu Bai, Yuchen He, Yuchen Zhang, Yunyun Wang, Zheng Shao, and Zhuohan Li. OpenAI o1 system card, 2024. URL https://arxiv.org/abs/2412.16720 .Jakub Pachocki. Perplexity and intelligence. https://openai.com/index/ perplexity-and-intelligence/ , November 2026. Shengmin Piao and Sanghyun Park. GeneralThinker: Domain-general reasoning through likelihood-guided answer-conditioned optimization, 2026. URL https://arxiv.org/abs/2605.27934 .Mihir Prabhudesai, Mengning Wu, Amir Zadeh, Katerina Fragkiadaki, and Deepak Pathak. Diffu-sion beats autoregressive in data-constrained settings. In Advances in Neural Information Processing Systems , volume 38, pages 11735–11760, 2025. URL https://arxiv.org/abs/2507.15857 .Zeyu Qin, Qingxiu Dong, Xingxing Zhang, Li Dong, Xiaolong Huang, Ziyi Yang, Mahmoud Khademi, Dongdong Zhang, Hany Hassan Awadalla, Yi R. Fung, Weizhu Chen, Minhao Cheng, and Furu Wei. Scaling laws of synthetic data for language models. In Second Conference on Language Modeling , 2025. URL https://arxiv.org/abs/2503.19551 .Alec Radford, Jeffrey Wu, Rewon Child, David Luan, Dario Amodei, and Ilya Sutskever. Language models are unsupervised multitask learners. Technical report, OpenAI, 2019. Yangjun Ruan, Neil Band, Chris J. Maddison, and Tatsunori Hashimoto. Reasoning to learn from latent thoughts, 2025. URL https://arxiv.org/abs/2503.18866 .22 Zhihong Shao, Peiyi Wang, Qihao Zhu, Runxin Xu, Junxiao Song, Xiao Bi, Haowei Zhang, Mingchuan Zhang, Y. K. Li, Y. Wu, and Daya Guo. DeepSeekMath: Pushing the limits of mathemat-ical reasoning in open language models, 2024. URL https://arxiv.org/abs/2402.03300 .Guangming Sheng, Chi Zhang, Zilingfeng Ye, Xibin Wu, Wang Zhang, Ru Zhang, Yanghua Peng, Haibin Lin, and Chuan Wu. HybridFlow: A flexible and efficient RLHF framework. In Proceedings of the Twentieth European Conference on Computer Systems (EuroSys) , pages 1279–1297. Association for Computing Machinery, 2025. doi: 10.1145/3689031.3696075. URL https://arxiv.org/ abs/2409.19256 .Luca Soldaini and Kyle Lo. peS2o (Pretraining Efficiently on S2ORC) Dataset. Technical report, Allen Institute for AI, 2023. ODC-By, https://github.com/allenai/pes2o .Dan Su, Kezhi Kong, Ying Lin, Joseph Jennings, Brandon Norick, Markus Kliegl, Mostofa Patwary, Mohammad Shoeybi, and Bryan Catanzaro. Nemotron-CC: Transforming Common Crawl into a refined long-horizon pretraining dataset. In Proceedings of the 63rd Annual Meeting of the Association for Computational Linguistics (Volume 1: Long Papers) , pages 2459–2475, 2025. doi: 10.18653/v1/ 2025.acl-long.123. URL https://arxiv.org/abs/2412.02595 .Ellen Xiaoqing Tan, Jack Lanchantin, Zichun Yu, Polina Kirichenko, Shehzaad Dhuliawala, Danwei Li, Thao Nguyen, Jing Xu, Ping Yu, Ilia Kulikov, Sainbayar Sukhbaatar, Jason Weston, Xian Li, and Olga Golovneva. Self-improving training & thinking, 2026. URL https://arxiv.org/abs/ 2601.21343 .Yunhao Tang, Sid Wang, Lovish Madaan, and Rémi Munos. Beyond verifiable rewards: Scaling reinforcement learning in language models to unverifiable data. In Advances in Neural Information Processing Systems , volume 38, pages 82853–82880, 2025. URL https://arxiv.org/abs/2503. 19618 .Tristan Thrush, Christopher Potts, and Tatsunori Hashimoto. Improving pretraining data using perplexity correlations. In The Thirteenth International Conference on Learning Representations , 2025. URL https://arxiv.org/abs/2409.05816 .Yijun Tian, Shaoyu Chen, Zhichao Xu, Yawei Wang, Jinhe Bi, Peng Han, and Wei Wang. Reinforce-ment mid-training. In The Fourteenth International Conference on Learning Representations , 2026. URL 
+
+https://arxiv.org/abs/2509.24375 .Pablo Villalobos, Anson Ho, Jaime Sevilla, Tamay Besiroglu, Lennart Heim, and Marius Hobbhahn. Position: Will we run out of data? Limits of LLM scaling based on human-generated data. In 
+
+Proceedings of the 41st International Conference on Machine Learning , volume 235 of Proceedings of Machine Learning Research , pages 49523–49544. PMLR, 2024. URL https://arxiv.org/abs/ 2211.04325 .Scott W. Viteri, Max Lamparth, Peter Chatain, and Clark Barrett. Markovian transformers for infor-mative language modeling. In The Fourteenth International Conference on Learning Representations ,2026. URL https://openreview.net/forum?id=OMjcX1Z6Uu .Yuanfu Wang, Zhixuan Liu, Xiangtian Li, Chaochao Lu, and Chao Yang. Native reasoning models: Training language models to reason on unverifiable data. In The Fourteenth International Conference on Learning Representations , 2026. URL https://arxiv.org/abs/2602.11549 .23 Maurice Weber, Daniel Fu, Quentin Anthony, Yonatan Oren, Shane Adams, Anton Alexandrov, Xiaozhong Lyu, Huu Nguyen, Xiaozhe Yao, Virginia Adams, Ben Athiwaratkun, Rahul Chalamala, Kezhen Chen, Max Ryabinin, Tri Dao, Percy Liang, Christopher Ré, Irina Rish, and Ce Zhang. RedPajama: an open dataset for training large language models. In Advances in Neural Information Processing Systems , volume 37, pages 116462–116492, 2024. URL https://arxiv.org/abs/ 2411.12372 .Kaiyue Wen, David Leo Wright Hall, Tengyu Ma, and Percy Liang. Fantastic pretraining optimizers and where to find them. In The Fourteenth International Conference on Learning Representations , 2026. URL https://openreview.net/forum?id=2J51qUZ0iG .Ian H. Witten, Radford M. Neal, and John G. Cleary. Arithmetic coding for data compression. 
+
+Communications of the ACM , 30(6):520–540, 1987. Xingrun Xing, Zhiyuan Fan, Jie Lou, Guoqi Li, Jiajun Zhang, and Debing Zhang. PretrainZero: Reinforcement active pretraining, 2025. URL https://arxiv.org/abs/2512.03442 .Yifei Xu, Tusher Chakraborty, Srinagesh Sharma, Leonardo Nunes, Swati Sharma, Kate Drakos Demopulos, Emre Kıcıman, Songwu Lu, and Ranveer Chandra. Direct reasoning optimization: Token-level reasoning reflectivity meets rubric gates for unverifiable tasks, 2025. URL https: //arxiv.org/abs/2506.13351 .Fuzhao Xue, Yao Fu, Wangchunshu Zhou, Zangwei Zheng, and Yang You. To repeat or not to repeat: Insights from scaling LLM under token-crisis. In Advances in Neural Information Processing Systems ,volume 36, pages 59304–59322, 2023. URL https://arxiv.org/abs/2305.13230 .An Yang, Anfeng Li, Baosong Yang, Beichen Zhang, Binyuan Hui, Bo Zheng, Bowen Yu, Chang Gao, Chengen Huang, Chenxu Lv, Chujie Zheng, Dayiheng Liu, Fan Zhou, Fei Huang, Feng Hu, Hao Ge, Haoran Wei, Huan Lin, Jialong Tang, Jian Yang, Jianhong Tu, Jianwei Zhang, Jianxin Yang, Jiaxi Yang, Jing Zhou, Jingren Zhou, Junyang Lin, Kai Dang, Keqin Bao, Kexin Yang, Le Yu, Lianghao Deng, Mei Li, Mingfeng Xue, Mingze Li, Pei Zhang, Peng Wang, Qin Zhu, Rui Men, Ruize Gao, Shixuan Liu, Shuang Luo, Tianhao Li, Tianyi Tang, Wenbiao Yin, Xingzhang Ren, Xinyu Wang, Xinyu Zhang, Xuancheng Ren, Yang Fan, Yang Su, Yichang Zhang, Yinger Zhang, Yu Wan, Yuqiong Liu, Zekun Wang, Zeyu Cui, Zhenru Zhang, Zhipeng Zhou, and Zihan Qiu. Qwen3 technical report, 2025a. URL https://arxiv.org/abs/2505.09388 .Zitong Yang, Neil Band, Shuangping Li, Emmanuel Candès, and Tatsunori Hashimoto. Synthetic continued pretraining. In The Thirteenth International Conference on Learning Representations , 2025b. URL https://arxiv.org/abs/2409.07431 .Zitong Yang, Aonan Zhang, Hong Liu, Tatsunori Hashimoto, Emmanuel Candès, Chong Wang, and Ruoming Pang. Synthetic bootstrapped pretraining. In The Fourteenth International Conference on Learning Representations , 2026. URL https://arxiv.org/abs/2509.15248 .Qiying Yu, Zheng Zhang, Ruofei Zhu, Yufeng Yuan, Xiaochen Zuo, Yu Yue, Weinan Dai, Tiantian Fan, Gaohong Liu, Juncai Liu, LingJun Liu, Xin Liu, Haibin Lin, Zhiqi Lin, Bole Ma, Guangming Sheng, Yuxuan Tong, Chi Zhang, Mofan Zhang, Ru Zhang, Wang Zhang, Hang Zhu, Jinhua Zhu, Jiaze Chen, Jiangjie Chen, Chengyi Wang, Hongli Yu, Yuxuan Song, Xiangpeng Wei, Hao Zhou, Jingjing Liu, Wei-Ying Ma, Ya-Qin Zhang, Lin Yan, Yonghui Wu, and Mingxuan Wang. DAPO: An open-source LLM reinforcement learning system at scale. In Advances in Neural Information Processing Systems , volume 38, 2025a. URL https://openreview.net/forum?id=2a36EMSSTp .24 Tianyu Yu, Bo Ji, Shouli Wang, Shu Yao, Zefan Wang, Ganqu Cui, Lifan Yuan, Ning Ding, Yuan Yao, Zhiyuan Liu, Maosong Sun, and Tat-Seng Chua. RLPR: Extrapolating RLVR to general domains without verifiers, 2025b. URL https://arxiv.org/abs/2506.18254 .Weizhe Yuan, Jane Yu, Song Jiang, Karthik Padthe, Yang Li, Ilia Kulikov, Kyunghyun Cho, Dong Wang, Yuandong Tian, Jason E. Weston, and Xian Li. NaturalReasoning: Reasoning in the wild with 2.8M challenging questions. In Advances in Neural Information Processing Systems , volume 38, pages 74615–74646, 2025. URL https://arxiv.org/abs/2502.13124 .Eric Zelikman, Yuhuai Wu, Jesse Mu, and Noah D. Goodman. STaR: Bootstrapping reasoning with reasoning. In Advances in Neural Information Processing Systems , volume 35, pages 15476–15488, 2022. URL https://arxiv.org/abs/2203.14465 .Eric Zelikman, Georges Harik, Yijia Shao, Varuna Jayasiri, Nick Haber, and Noah D. Goodman. Quiet-STaR: Language models can teach themselves to think before speaking. In First Conference on Language Modeling , 2024. URL https://arxiv.org/abs/2403.09629 .Xiangxin Zhou, Zichen Liu, Anya Sims, Haonan Wang, Tianyu Pang, Chongxuan Li, Liang Wang, Min Lin, and Chao Du. Reinforcing general reasoning without verifiers. In The Fourteenth International Conference on Learning Representations , 2026. URL https://arxiv.org/abs/2505. 21493 .25 Appendix contents 
+
+A Experiment details 27 
+
+A.1 Data . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . 27 A.2 Models . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . 28 A.3 Chunking and evaluation . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . 28 A.4 Data efficiency multiplier estimate . . . . . . . . . . . . . . . . . . . . . . . . . . . . . 29 A.5 Thought generation . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . 30 A.6 CPT without thoughts . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . 32 A.7 CPT with thoughts . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . 33 A.8 RL on thoughts . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . 34 
+
+B Additional results 34 
+
+B.1 Validation NLL for all settings . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . 35 B.2 RL curves and thought length for all settings . . . . . . . . . . . . . . . . . . . . . . . 35 B.3 Filler “thoughts” . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . 35 
+
+C Thoughts 35 
+
+C.1 Examples of thoughts . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . 35 C.2 Most helpful and most harmful thoughts . . . . . . . . . . . . . . . . . . . . . . . . . 45 C.3 Could the thinker leak memorized text? . . . . . . . . . . . . . . . . . . . . . . . . . . 52 
+
+D Likelihood-based RL against an untrained predictor 52 
+
+D.1 Prepending versus interjecting thoughts . . . . . . . . . . . . . . . . . . . . . . . . . . 52 D.2 RL against an untrained predictor fails . . . . . . . . . . . . . . . . . . . . . . . . . . . 53 D.3 Do rewards from an untrained predictor reflect a thought’s usefulness? . . . . . . . 54 D.4 RL with a thinker and predictor that share parameters . . . . . . . . . . . . . . . . . . 56 26 A Experiment details 
+
+In this section, we give further details on our training and evaluation setup. 
+
+A.1 Data 
+
+A.1.1 stat.ML arXiv 
+
+Our main dataset is available at https://huggingface.co/datasets/JackHsieh/ statML-arxiv-iid-160M-20M .We start from the .tex files in the arxiv split of RedPajama-Data-1T, 3 which have already been stripped of their preambles, comments, and bibliographies. We keep papers that are in the stat.ML 
+
+arXiv category and are at least 4,096 tokens long under the Qwen3 tokenizer. From these, we subsample 38,912 train papers and 4,864 validation papers. From each paper, we sample a single random 4,096-token window, which we treat as one document. We take only one window per paper to avoid correlations between documents. These documents form our 160M-token train set and 20M-token validation set. The train sets are nested: the 80M-token train set is a fixed random subset of 19,456 documents from the 160M-token train set, and the 40M-token train set is a fixed random subset of 9,728 documents from the 80M-token train set. The validation set is fixed. 
+
+A.1.2 peS2o humanities 
+
+This dataset is available at https://huggingface.co/datasets/JackHsieh/ peS2o-humanities-160M-20M-iid .We filter raw documents from common-pile/peS2o 4, a full-text, openly licensed subset of peS2o. In addition to the text extracted from each PDF, this dataset exposes two sets of field-of-study labels for each paper as metadata, s2fieldsofstudy and extfieldsofstudy . To filter out papers from the hard sciences, we keep a paper if i. its S2 labels are a subset of {History, Law, Philosophy, Art, Political Science} and include at least one label other than Political Science, and ii. its Ext labels are a subset of {Art, Business, Economics, Geography, History, Philosophy, Political Science, Sociology}. Figure 10 shows the mix of subjects. The remaining processing steps are identical to those for stat.ML arXiv (§A.1.1). Although we collect 160M train tokens, we only use the 40M-token train subset for our main experiments, as well as the 80M-token train subset to fit the power law for the data efficiency multiplier (§A.4). 
+
+> 3https://huggingface.co/datasets/togethercomputer/RedPajama-Data-1T
+> 4https://huggingface.co/datasets/common-pile/peS2o
+
+27 0 20 40  
+
+> Documents with label (%) History Law Philosophy Art Political Science
+> 33% 25% 26% 24% 12% 34% 23% 26% 24% 12%
+> Train (160M tokens) Validation (20M tokens)
+
+Figure 10: History, law, philosophy, and art each label a quarter to a third of peS2o humanities documents, in nearly equal shares across the splits. Share of peS2o humanities documents carrying each S2 field-of-study label, in the 160M-token training set and the 20M-token validation set. Papers can carry several labels, so the percentages sum to more than 100%. 
+
+A.1.3 Replay 
+
+Our replay data is available online. 5
+
+We take documents from DCLM-Baseline, 6 concatenate them with <|endoftext|> separators, and chunk the resulting stream into sequences of 4,096 tokens. 
+
+A.2 Models 
+
+For our main experiments, we use the Qwen3-4B family. We initialize the predictor from Qwen3-4B-Base and the thinker from the post-trained Qwen3-4B. For our model scaling experiments, we use Qwen3-8B-Base and Qwen3-8B in the same roles. 
+
+A.3 Chunking and evaluation 
+
+Chunks. We chunk each 4,096-token train and validation document into 512 chunks of 8 tokens each. We designate all chunks except the first (511 of 512) as thoughtful chunks: for each one we generate, and condition on, a thought that attempts to predict that chunk. The first chunk is excluded, as there is no context from which to generate a useful thought. 
+
+Reported NLL. For every model, thoughtful or thoughtless, we sum the log-probabilities of the tokens in the 511 thoughtful chunks and the first chunk of each document and divide by 4,095 . For thoughtful predictors this quantity is the Jensen upper bound of Eq. 4 with one thought per chunk. 
+
+Subsampled evaluation during training. Whenever a plot tracks validation loss over the course of a run—that is, the x-axis is in epochs or RL steps—we evaluate on a fixed subset of one in every 32 thoughtful chunks to save compute. Concretely, with chunks numbered 1, 2, . . . , 512 , we aggregate only over chunks 33 , 65 , 97 , . . . , 481 . We refer to this subset as stride32 , and to the full set of chunks 1, 2, . . . , 512 as stride1 . The stride32 mean does not equal the stride1 mean, but it tracks it closely. All final reported losses in the body use stride1 , i.e., the full validation set. 
+
+> 5https://huggingface.co/datasets/JackHsieh/dclm-replay.seq-4096.tokens-32B
+> 6https://huggingface.co/datasets/mlfoundations/dclm-baseline-1.0
+
+28 A.4 Data efficiency multiplier estimate 
+
+To estimate the data efficiency multiplier, we fit a power law 
+
+Lstandard (D) = L0 + B
+
+ D
+
+40 M
+
+−β
+
+,
+
+where D is the number of unique training tokens, to the validation NLL of CPT without thoughts, tuned at each corpus size we train on. We fit a separate law for each model and domain (Figure 11), except for the peS2o humanities domain, in which we borrow β from the stat.ML arXiv domain and fit the other two parameters. For a method that achieves validation NLL L on D unique tokens, we invert the fit to obtain the number of unique tokens D′ that CPT without thoughts would need to reach the same loss, and report the ratio data efficiency multiplier = D′
+
+D , D′ = 40 M ·
+
+ L − L0
+
+B
+
+−1/β 
+
+.
+
+Figure 12 illustrates this procedure for Round-1 CPT with thoughts with Qwen3-4B on 40M unique tokens of stat.ML arXiv, which matches CPT without thoughts at 77.4M unique tokens, a data efficiency multiplier of 1.94 ×.10M 20M 40M 80M 160M          
+
+> Unique training tokens D 1.220 1.225 1.230 1.235 1.240 Validation NLL (nats/token)
+> Qwen3-4B, stat.ML arXiv
+> L= 1.24212 − 0.00335 ( D/40M) 0.944
+> 10M 20M 40M 80M 160M
+> Unique training tokens D 1.185 1.190 1.195
+> Qwen3-8B, stat.ML arXiv
+> L= 1.19638 − 0.00204 ( D/40M) 0.939
+> 10M 20M 40M 80M 160M
+> Unique training tokens D 2.370 2.380 2.390
+> Qwen3-4B, peS2o humanities
+> L= 2.39233 − 0.00427 ( D/40M) 0.944
+
+Figure 11: Power-law fits to the validation NLL of CPT without thoughts across corpus sizes. Each panel fits Lstandard (D) to the tuned CPT without thoughts baseline (points) for one setting: Qwen3-4B on stat.ML arXiv (left), Qwen3-8B on stat.ML arXiv (middle), and Qwen3-4B on peS2o humanities (right). Each fit is solid between the observed corpus sizes and dashed where it extrapolates. In every setting, the best fit is concave, with B < 0 and β < 0.29 10M 20M 40M 80M 160M  
+
+> Unique training tokens D 1.220 1.225 1.230 1.235 1.240 Validation NLL (nats/token)
+> CPT with thoughts, Round 1 Effective tokens: 77.4M Data efficiency multiplier: 77.4M / 40M = 1.94× Without thoughts
+> Qwen3-4B, stat.ML arXiv
+> L= 1.24212 − 0.00335 ( D/40M) 0.944
+
+Figure 12: Reading off the data efficiency multiplier from the fit. With Qwen3-4B on 40M unique tokens of stat.ML arXiv, Round-1 CPT with thoughts reaches a validation NLL that the CPT without thoughts fit attains at 77.4M unique tokens, a data efficiency multiplier of 77 .4M/40 M = 1 .94 ×.We find that the best fits have B < 0 and β < 0, which is atypical. The concavity is unlikely to persist for sufficiently large D. We attribute this concavity to the data-constrained regime in which we train, akin to the small data region identified by Hestness et al. (2017) before entering the more standard power-law region. In most cases, we use the fit only to interpolate between observed CPT without thoughts datapoints. The only case in which we extrapolate is at 160M tokens, as it is the largest corpus size available. Here, our power law assumes the concavity continues and so offers a conservative estimate of the data efficiency multiplier. 
+
+A.5 Thought generation 
+
+For each train and validation document and each j ∈ { 2, 3, . . . , 512 }, we generate a thought condi-tioned on the prefix c<j (the first 8( j − 1) tokens of the document), with the goal of predicting the chunk cj (the next 8 tokens). For CPT with thoughts and for evaluation, the document text is known in advance, so we generate all thoughts ahead of time. 
+
+Prompt. Our thinkers (Qwen3-4B and Qwen3-8B) are hybrid models; we sample from them in non-thinking mode to reduce computational cost. We use the prompt in Figure 13, splicing in the prefix c<j .
+
+Prompt for peS2o humanities. For peS2o humanities, the prompt is identical except for the last line of the user turn, 
+
+> The text stops there. Write your note about the next 8 tokens.
+
+which is replaced by a version with an explicit length guide: 
+
+> That is where the cut falls. Write your note about the next 8 tokens. Do not write more than 2 paragraphs. ,→
+
+30 <|im_start|>system You are reading raw text that has been cut off mid-stream. Write a long, dense note that reasons about what comes IMMEDIATELY next — specifically the next 8 tokens, i.e. just the very next words right after the cut. The goal is reasoning that, combined with a model's raw token-level prediction from the text, helps a model or human predict what follows. 
+
+> ,→
+> ,→
+> ,→
+
+Focus tightly on the immediate continuation — the rest of the current word, symbol, clause, or sentence. Start by quoting the last few words before the cut exactly as they appear, and identify the exact state at the cut (mid-word, mid-clause, inside an equation, just after a heading or a colon, between list items, etc.). Then reason about what the very next few tokens must be there: what the local grammar, notation, or argument calls for, and which specific content or notation is most plausible right at that point. Use the earlier text — its notation, names, recurring patterns, and the direction of its argument — wherever it bears on the next words. Do NOT try to finish the paragraph, summarize the section, or describe where the broader text is heading — that is too far ahead. Stay at the scale of the next 8 tokens. 
+
+> ,→
+> ,→
+> ,→
+> ,→
+> ,→
+> ,→
+> ,→
+> ,→
+> ,→
+
+You do not need to write the continuation verbatim, but you may name the likely next words or notation when it sharpens the reasoning. ,→
+
+Write the note as plain prose: no labels, bullets, lists, headings, or other markup. Every sentence should carry information about the immediate continuation; no filler and no meta-commentary. Your note is read on its own, so put the reasoning itself in it, not a summary of it. 
+
+> ,→
+> ,→
+> ,→
+
+<|im_end|> <|im_start|>user The text so far: <text> 
+
+(the text prefix inserted verbatim here) 
+
+</text> The text stops there. Write your note about the next 8 tokens.<|im_end|> <|im_start|>assistant <think> </think> The text 
+
+Figure 13: The prompt given to the thinker to generate a thought. The prefix c<j replaces the placeholder in blue . The assistant turn is prefilled with an empty thinking block to trigger non-thinking mode, and with the words “The text”. We found this necessary to prevent run-ons when sampling from Qwen3-4B. All other sampling settings are identical. 
+
+Sampling. We sample with vllm , stopping at <|im_end|> or at a maximum output length of 1,024 tokens in most settings. We use the officially recommended sampling hyperparam-eters for non-thinking mode: temperature=0.7 , top_p=0.8 , top_k=20 , min_p=0 , and 
+
+repetition_penalty=1.0 .Generation within the RL loop uses different sampling settings (§A.8). Once an RL checkpoint is selected, we return to the recommended hyperparameters above when sampling its thoughts for out-of-loop evaluation (i.e., stride1 evaluation) and for CPT with thoughts. 
+
+Post-processing. We post-process each generation by i. stripping leading or trailing whitespace and <|im_end|> , and ii. wrapping the thought as 31 <|note|> KEY: (the last 8 tokens of the prefix) 
+
+> THOUGHT: (the thought, including the prefilled "The text")
+> <|/note|>
+
+where <|note|> and <|/note|> are newly introduced tokens with ids 151669 and 151670 ,respectively. The key is spliced in from the raw token ids of the preceding chunk cj−1, to help the predictor associate the thought with the text. We find that providing this key slightly improves the performance of CPT with thoughts, though our gains persist without it. §A.7 describes how the embeddings of <|note|> and <|/note|> are initialized during CPT with thoughts. 
+
+Examples. Examples of prefixes, the thoughts generated for them before and after RL, and the true next chunks are in §C.1. 
+
+A.6 CPT without thoughts 
+
+We train with AdamW, with weight decay 0.01, β1 = 0 .9, β2 = 0 .95 , and ϵ = 10 −8, and clip the gradient norm at 1. We use a batch size of 32 and a cosine learning-rate schedule, with warmup over the first 5% of training and decay to 0 by the end. All CPT runs use FlashAttention-2 and FSDP2. We tune the number of epochs, the learning rate, and the replay rate, as described below. At each scale, across two seeds, which control the data order, the validation NLL of CPT without thoughts varies by less than 5 × 10 −5 nats per token. 
+
+Replay. Replay is additive: each epoch uses all main documents, plus enough replay documents that the fraction of replay documents in the epoch matches the specified replay rate as closely as possible. The number of steps per epoch is therefore fixed at approximately # train documents batch size · (1 − replay rate ) .
+
+We sample new replay documents each epoch and never reuse them. 
+
+Finding locally certified hyperparameters. We initialize the thoughtless predictor from the base model and sweep the learning rate over {7 × 10 −7, 10 −6, 3 × 10 −6, . . . , 3 × 10 −5}, the replay rate over {0.1, 0.25 , 0.5, 0.75 }, and the number of epochs over {1, 2, 4}. We sweep until a configuration is locally certified; that is, moving any one of the three to a neighboring grid value does not lower the final validation NLL. Table 1 lists the chosen values for each setting. 32 Table 1: CPT without thoughts hyperparameters. Top: locally optimal values chosen for each setting. Bottom: values shared by all settings. CPT with thoughts reuses the values of the same setting. The 10M- and 20M-token settings are used only to fit the data scaling law (§A.4).                                                              
+
+> Corpus stat.ML arXiv peS2o humanities Model (Qwen3) 4B 4B 4B 4B 4B 8B 4B Train tokens 10M 20M 40M 80M 160M 40M 40M Learning rate 3×10 −63×10 −63×10 −67×10 −61×10 −53×10 −63×10 −6
+> Replay rate (DCLM) 10% 10% 10% 25% 10% 25% 25% Epochs 2222222Batch size 32 sequences ×4,096 tokens Optimizer AdamW, (β1, β 2) = (0 .9,0.95) ,ϵ= 10 −8, weight decay 0.01 Schedule Cosine, 5% warmup, decay to 0 Gradient clipping 1.0
+
+A.7 CPT with thoughts 
+
+Rather than sweep again, we reuse the locally optimal hyperparameters found for CPT without thoughts in the same setting (Table 1). As a result, our CPT with thoughts may be slightly undertuned, although we find that these hyperparameters work well. 
+
+Placing the thought into context. For each thoughtful chunk cj , j ∈ { 2, . . . , 512 }, the post-processed thought is prepended to the prefix c<j . The cross-entropy loss is then evaluated on 
+
+cj conditioned on [thought] ⊕c<j as context. §D.1 compares this with interjecting the thought between the prefix and the target. 
+
+Initializing the new tokens. Similar to Hewitt (2021), we initialize the embeddings of <|note|> 
+
+and <|/note|> by drawing two different samples from a diagonal Gaussian whose mean and per-element standard deviation are computed from the existing vocabulary embedding matrix. These embeddings are set only in the input embedding matrix. 
+
+Training/Validation step. When taking a training step or validating over a batch, for each document in the batch: • If the document is a source (non-replay) document: 1. The first chunk c1 is trained/evaluated in a standard autoregressive manner, without a thought. 2. Every other chunk is trained/evaluated with its thought placed into context, as above. • If the document is a replay document (only during training), we train on it with a single standard autoregressive pass, just as in CPT without thoughts. We compute the standard cross-entropy loss on each chunk, conditioning on the preceding text and the thought. No loss is computed on the thought tokens during CPT. When we re-encounter a chunk in a later epoch, we use a fresh thought rather than reusing an earlier one. These thoughts are sampled from the same prompt and prefix and thus differ only due to sampling variability. 33 Held-out documents for RL. We do not want to train the thinker with RL against documents its thoughtful predictor has already seen and possibly overfit to. Thus, in CPT runs that are followed by an RL phase, we hold out 256 documents ( ≈1M tokens) for RL and train the first thoughtful predictor on the remaining documents. We hold the number of RL documents at 256 for every data size, though one could instead hold out a fixed proportion. The final CPT step uses all training documents. The validation set is unchanged. 
+
+A.8 RL on thoughts 
+
+We use the trained thoughtful predictor as the rewarder to train the thinker with RL. We perform fully on-policy RL using verl (Sheng et al., 2025), initializing the thinker from the post-trained model of the same size and family as the predictor in the first round, and from the selected RL checkpoint of the previous round in any later round (§5.3). 
+
+Sampling. The sampling setup is the same as for thought generation (§A.5), except for the follow-ing. • We use temperature=1.0 and top_p=1.0 to encourage diversity during RL, though at the expense of widening the in-loop Jensen’s gap. • The maximum generation length is extended to 2,560 tokens, to encourage longer but coherent thoughts. 
+
+Reward. The thoughts are post-processed exactly as they are in §A.5. The log-probabilities are then obtained from the trained thoughtful predictor in exactly the same way as in §A.7. The reward is the summed log-probability of the true next 8 tokens divided by 8, minus the length penalty described below. Advantages are computed with RLOO; we apply neither standard-deviation normalization of rewards nor length normalization of the loss. 
+
+Length penalty. We introduce a DAPO-style length penalty (Yu et al., 2025a) that scales from 0 at 2,048 tokens to 0.1 at 2,560 tokens. This maximum penalty is about three times the within-group standard deviation of rewards and a tenth of the magnitude of the mean reward. Rollouts that exceed this length limit are clipped but included in the gradient with the maximum penalty of 0.1.
+
+Training. We use an RL batch size of 64 prompts per optimizer step, with 8 rollouts per prompt. We train for at most 2 epochs, with a constant learning rate, no warmup, and no KL penalty. We sweep the learning rate over {3 × 10 −7, 7 × 10 −7}.
+
+Validation and checkpoint selection. We validate on the same 20M-token validation set with one rollout per prompt ( G = 1 ), on the stride32 subset (§A.3), and select the checkpoint with the highest stride32 validation reward. 
+
+## B Additional results 
+
+In this section, we report the validation NLL of every stage in every setting (§B.1), the validation log-likelihood and thought length over each RL on thoughts run (§B.2), and a control that replaces thoughts with repetitions of the context (§B.3). 34 B.1 Validation NLL for all settings 
+
+Figure 14 extends the bar charts of §5 to every setting in which we ran the full pipeline. In each setting, every stage improves on CPT without thoughts on the same data, and the final stage reaches a data efficiency multiplier between 1.56 × and 3.00 × (§A.4). 
+
+B.2 RL curves and thought length for all settings 
+
+Figure 15 shows the validation log-likelihood and the mean length of the sampled thoughts over each RL on thoughts run. These are the RL curves for every setting in Figure 14. In every stat.ML arXiv setting, the thoughts roughly double or triple in length during RL while staying coherent (§C), from about 200 tokens before RL to between about 400 and 750 tokens at the selected checkpoint. On peS2o humanities, by contrast, the thoughts stay at about 200 tokens throughout. In the second round, RL starts from the longer thoughts of the Round-1 thinker (about 400 tokens) and lengthens them further, to about 600 tokens. Unlike in §D, where the thoughts collapse, RL against a warmstarted predictor improves the reward without shortening the thoughts. 
+
+B.3 Filler “thoughts” 
+
+A potential concern with prepending thoughts (§A.7) is that, by allowing another forward pass that focuses only on predicting a particular 8-token target, the model could tailor its representations of the prefix to only those 8 tokens at a time. The content of the thoughts would then provide orientation more than information, with the real gains coming from the repeated forward pass. To test this hypothesis, we compare against a thoughtful run (stat.ML arXiv, 40M train tokens, Qwen3-4B) in which each thought is replaced by 32 repetitions of the 8 tokens before the prediction target, signaling where the prediction target lies and allowing the model to orient itself accordingly (Figure 16a). At our scale, such filler “thoughts” do worse than both standard prediction and our model-sampled thoughts: CPT with them reaches a validation NLL of 1.2394 nats per token, compared with 1.2388 for CPT without thoughts and 1.2383 for warmstart CPT with thoughts (Figure 16). With enough training, we believe that these “thoughts” should have a slight advantage over standard autoregressive prediction. However, this effect clearly does not explain all of our gains. 
+
+## C Thoughts 
+
+In this section, we show examples of thoughts before and after RL, across data scale, and across model size (§C.1), and the thoughts that help and hurt the predictor most (§C.2), and discuss whether the thinker could leak memorized text (§C.3). How long thoughts are, and how their length changes during RL, is shown in §B.2. All examples are from the validation sets of stat.ML arXiv and peS2o humanities. 
+
+C.1 Examples of thoughts 
+
+Each example shows the end of a prefix, the true next 8 tokens, which the thinker never sees, and the thought that each thinker generates for that prefix. Prefixes are shown from their last few hundred characters, with “[...]” marking where we cut the start; the thinker sees the whole prefix. All thoughts are sampled with the out-of-loop sampling hyperparameters of §A.5 and begin with the prefilled “The text”. The title of each box gives the length of the thought in tokens and its gain : the NLL per token of the true chunk under the thinker’s own predictor without the thought, minus that 35 1.234 1.236 1.238 1.240 
+
+CPT without thoughts CPT with thoughts, warmstart RL on thoughts, Round 1 CPT with thoughts, Round 1 CPT without thoughts (2× data) 40M 80M 40M 
+
+> Unique tokens
+
+1.00× 1.16× 1.40× 
+
+1.94× 
+
+—
+
+> Data efficiency multiplier
+> TRIP
+
+1.2388 1.2383 1.2375 1.2359 1.2356 
+
+0 1 21.220 1.225 1.328 1.349 
+
+> NLL (nats/token)
+
+RL 
+
+1.230 1.235 
+
+CPT without thoughts CPT with thoughts, warmstart RL on thoughts, Round 1 CPT with thoughts, Round 1 CPT without thoughts (2× data) 80M 160M 80M 1.00× 1.44× 1.70× 
+
+1.99× 
+
+—
+
+> TRIP
+
+1.2356 1.2331 1.2315 1.2298 1.2297 
+
+0 1 21.215 1.220 1.225 1.328 1.400 
+
+> NLL (nats/token)
+
+RL 
+
+1.220 1.225 1.230 
+
+CPT without thoughts CPT with thoughts, warmstart RL on thoughts, Round 1 160M 160M 1.00× 1.37× 
+
+1.59× 
+
+> TRIP
+
+1.2297 1.2254 1.2229 
+
+0 1 21.210 1.220 1.329 
+
+> NLL (nats/token)
+
+RL 
+
+1.190 1.192 1.194 1.196 
+
+CPT without thoughts CPT with thoughts, warmstart RL on thoughts, Round 1 CPT with thoughts, Round 1 CPT without thoughts (2× data) 40M 80M 40M 1.00× 1.12× 1.74× 
+
+3.00× 
+
+—
+
+> TRIP
+
+1.1943 1.1941 1.1930 1.1907 1.1925 
+
+0 1 21.174 1.176 1.178 1.269 1.279 
+
+> NLL (nats/token)
+
+RL 
+
+2.382 2.384 2.386 2.388 2.390 
+
+CPT without thoughts CPT with thoughts, warmstart RL on thoughts, Round 1 CPT with thoughts, Round 1 CPT without thoughts (2× data) 40M 80M 40M 1.00× 1.21× 1.37× 
+
+1.56× 
+
+—
+
+> TRIP
+
+2.3881 2.3872 2.3866 2.3858 2.3841 
+
+0 1 22.370 2.375 2.553 2.557 
+
+> NLL (nats/token)
+
+RL 
+
+1.234 1.236 1.238 1.240 
+
+Validation NLL (nats/token), lower is better CPT without thoughts CPT with thoughts, warmstart RL on thoughts, Round 1 CPT with thoughts, Round 1 RL on thoughts, Round 2 CPT with thoughts, Round 2 CPT without thoughts (2× data) 40M 80M 40M 1.00× 1.16× 1.40× 1.91× 2.13× 
+
+2.36× 
+
+—
+
+> TRIP
+
+1.2388 1.2383 1.2375 1.2360 1.2353 1.2346 1.2356 
+
+0 1 2
+
+Epoch 
+
+1.220 1.225 1.328 1.346 1.349 
+
+> NLL (nats/token)
+
+RL RL 
+
+Qwen3-4B, 40M tokens, stat.ML arXiv Qwen3-4B, 80M tokens, stat.ML arXiv Qwen3-4B, 160M tokens, stat.ML arXiv Qwen3-8B, 40M tokens, stat.ML arXiv Qwen3-4B, 40M tokens, peS2o humanities Qwen3-4B, 40M tokens, stat.ML arXiv, second round 
+
+CPT without thoughts CPT with thoughts, warmstart CPT with thoughts, Round 1 CPT with thoughts, Round 2 RL on thoughts, Round 1 RL on thoughts, Round 2 Figure 14: In every setting, TRIP outperforms CPT without thoughts on validation NLL while training on the same data. Each row is one setting; the setting’s difference from the case study (Qwen3-4B, 40M tokens, stat.ML arXiv) is in red. Left : validation NLL after each stage, with CPT without thoughts on twice as many unique tokens below the dashed line for reference; the columns give the number of unique tokens and the data efficiency multiplier of each stage. Right : validation NLL over CPT epochs, with the result of RL on thoughts, Round 1 (and Round 2, in the last row) marked at the final epoch. At 160M tokens, we did not run Round-1 CPT with thoughts or CPT without thoughts on twice the data. In the last row, Round-1 CPT with thoughts holds out the 256 RL documents for Round-2 RL on thoughts (§A.7), so its result differs slightly from the first row. Bars use the full validation set ( stride1 ), and curves use the stride32 subset (§A.3). 36 0 200 400 600 800 960 −1.2220 −1.2215 
+
+> LL (nats/token)
+
+selected 0 200 400 600 800 960 0200 400 600 
+
+> Length (tokens)
+
+0 500 1000 1472 −1.2170 −1.2165 −1.2160 −1.2155 
+
+> LL (nats/token)
+
+selected 0 500 1000 1472 0200 400 
+
+> Length (tokens)
+
+0 500 1000 1500 2176 −1.2090 −1.2080 −1.2070 
+
+> LL (nats/token)
+
+selected 0 500 1000 1500 2176 0500 
+
+> Length (tokens)
+
+0 500 1000 1664 −1.1780 −1.1775 −1.1770 −1.1765 
+
+> LL (nats/token)
+
+selected 0 500 1000 1664 0500 
+
+> Length (tokens)
+
+0 500 1000 1500 1856 −2.3700 −2.3695 
+
+> LL (nats/token)
+
+selected 0 500 1000 1500 1856 0100 200 300 
+
+> Length (tokens)
+
+0 500 1000 1376 
+
+RL step 
+
+−1.2195 −1.2190 
+
+> LL (nats/token)
+
+selected 0 500 1000 1376 
+
+RL step 
+
+0500 1000 
+
+> Length (tokens)
+
+Qwen3-4B, 40M tokens, stat.ML arXiv Qwen3-4B, 80M tokens, stat.ML arXiv Qwen3-4B, 160M tokens, stat.ML arXiv Qwen3-8B, 40M tokens, stat.ML arXiv Qwen3-4B, 40M tokens, peS2o humanities Qwen3-4B, 40M tokens, stat.ML arXiv, second round 
+
+Validation LL over RL Mean thought length over RL 
+
+RL on thoughts, Round 1 RL on thoughts, Round 2 Figure 15: RL against a warmstarted predictor lengthens the thoughts in every stat.ML arXiv setting while improving validation log-likelihood. Each row is one RL on thoughts run. Left :validation log-likelihood of the fixed predictor, with the selected checkpoint marked (§A.8). Right :mean length, in tokens, of the thoughts sampled for the validation chunks at each evaluation. Validation losses are reported on a fixed subset of chunks for efficiency (§A.3). 37 <|note|> applications of the adjacency operator on the features applications of the adjacency operator on the features applications of the adjacency operator on the features... applications of the adjacency operator on the features<|/note|> 
+
+> ,→
+> ,→
+
+(a) Repeated-context “thought” for the prefix of Example 1 in §C.1.1 1.2380 1.2385 1.2390 1.2395 
+
+> Validation NLL (nats/token), lower is better CPT without thoughts CPT with filler thoughts CPT with chain-of-thoughts
+> 1.2388 1.2394 1.2383
+
+(b) Final validation NLL 0 1 2 
+
+> Epoch 1.222 1.224 1.295 1.328 Validation NLL (nats/token)
+> CPT, filler thoughts Without thoughts CPT, chain-of-thought
+
+(c) Validation NLL over CPT epochs 
+
+Figure 16: Repeating the context instead of thinking does worse than both CPT without thoughts and real thoughts. (a) The control replaces each thought with 32 repetitions of the 8 tokens before the target. (b) Validation NLL after two epochs at 40M tokens with Qwen3-4B; the faded bar is warmstart CPT with thoughts, using chain-of-thoughts sampled from the initial thinker. (c) The same runs over CPT epochs, on the stride32 subset (§A.3).      
+
+> Wrapped thought, as prepended to the chunk
+> <|note|> KEY: applications of the adjacency operator on the features
+> THOUGHT: The text cuts off mid-sentence in the process of explaining the practical limitations of using a high number of layers Kin graph neural networks like the GCN or SGC, which had previously been simplified by removing intermediate non-linearities. . . . 230 tokens omitted . . . The continuation would likely elaborate on the specific challenges posed by deep propagation in this context, perhaps by discussing the interplay between the graph structure, the number of layers, and the effectiveness of feature learning, and how these factors influence the design choices in graph neural network architectures.
+> <|/note|>
+
+Figure 17: A thought as the predictor sees it. The thought is wrapped in the new <|note|> and 
+
+<|/note|> tokens, after a key that repeats the last 8 tokens of the prefix. with the thought, so that a positive gain means that the thought helps. A thinker’s own predictor is the warmstarted predictor of its setting, against which it was trained with RL; for Round-2 RL, it is the Round-1 CPT with thoughts predictor trained without the 256 RL documents. Since each thinker is scored by a different predictor, gains are only roughly comparable across thinkers. Where a thought is too long to show in full, we mark approximately how many tokens we omit. We typeset the math in the thoughts, and set in bold the phrases that the captions discuss. 
+
+How a thought is wrapped. Figure 17 shows the Round-1 RL thought of Example 1 (Figure 18) after post-processing (§A.5), as it is placed in front of the chunk for the predictor. 
+
+C.1.1 stat.ML arXiv 
+
+For each example, we compare the thinker before and after RL (Figures 18 and 21), across the amount of data used for RL (Figures 19 and 22), and across model sizes (Figures 20 and 23). 38 Prefix 
+
+[...] features. Despite its simplicity, SGC performs on par with GCN on standard benchmarks (cf. Table \ref{tab:statistics}). \paragraph*{Approximate personalized propagation of neural predictions (APPNP)} In theory, the number of layers $K$ of a GCN \eqref{eq:gcn} or a SGC \eqref{eq:sgc} can be arbitrary. However, high values of $K$ are rarely used in practice. The reason is that multiple applications of the adjacency operator on the features 
+
+Qwen3-4B before RL 184 tokens, gain +0 .027 
+
+The text stops mid-sentence, specifically in the middle of the phrase “the adjacency operator on the features.” The next tokens would logically continue the explanation of why high values of K are not commonly used in practice. Given the context, the author is discussing the practical limitations of using a large number of layers in graph neural networks. The immediate continuation would likely explain that repeated applications of the adjacency operator lead to diminishing returns or increased computational cost ,which is a common consideration in machine learning model design. The next few tokens would probably introduce a reason related to either computational efficiency, overfitting, or the behavior of the graph’s spectral properties. The most plausible continuation is: “lead to 
+
+diminishing returns or increased computational cost , as the influence of distant nodes becomes negligible after a certain number of layers.” This follows the logical flow of the argument and aligns with the discussion of graph neural network design and practical considerations. 
+
+After Round-1 RL (step 960) 337 tokens, gain +0 .088 
+
+The text cuts off mid-sentence in the process of explaining the practical limitations of using a high number of layers K in graph neural networks like the GCN or SGC, which had previously been simplified by removing intermediate non-linearities. The sentence under construction elaborates on why, despite the theoretical possibility of using arbitrarily many layers, in practice high values of K are not commonly employed. The reason given is that multiple applications of the adjacency operator on the features lead to diminishing returns or other issues that make such extensive propagation less effective or feasible. The sentence continues to explain the nature of these issues—perhaps by describing the mathematical consequences of applying the adjacency operator repeatedly, such as the loss of discriminative information , the degradation of feature representations, or the increased computational cost without corresponding gains in performance. It may also connect this observation to the broader context of the paper’s argument, which is that the effectiveness of graph neural networks depends on the data structure and the ratio 
+
+Nobs /D , and that in regimes where this ratio is small—typical of many benchmark datasets—simple, linear models like SGC perform well because they avoid the complications of deep propagation. The sentence thus serves to justify why, even though deeper networks might be possible, they are not generally used, thereby reinforcing the paper’s hypothesis that the appropriate complexity of a graph neural network depends on the specific characteristics of the dataset. The continuation would likely elaborate on the specific challenges posed by deep propagation in this context, perhaps by discussing the interplay between the graph structure, the number of layers, and the effectiveness of feature learning, and how these factors influence the design choices in graph neural network architectures. 
+
+After Round-2 RL (step 1,376) 475 tokens, gain +0 .442 
+
+The text cuts off mid-sentence explaining why high values of K (the number of propagation layers) are not commonly used in practice for graph neural networks like GCN or SGC. The sentence continues to describe the issue with applying the adjacency operator multiple times on the features. Specifically, applying the adjacency matrix multiple times (i.e., raising it to a high power K) leads to a situation where the features become a linear combination of the original features weighted by the K-th power of the adjacency matrix. This process, while mathematically valid, has practical limitations. For example, as K
+
+increases, the influence of distant nodes in the graph becomes more pronounced, which can lead to over-smoothing : the features of nodes become too similar to each other, losing the ability to distinguish between different nodes based on their local structure. This is a well-known problem in graph neural networks, where increasing the number of layers can cause the model to lose discriminative power. Additionally, the computational cost of computing ˜AK for large K becomes prohibitive, as it requires matrix exponentiation , which is computationally expensive. . . . 200 tokens omitted . . . This is part of the broader effort to understand how the design of graph neural networks, including the choice of K, affects their performance on node classification tasks, especially in the regime where Nobs /D is small. 
+
+True next 8 tokens (never shown to the thinker) NLL under CPT without thoughts: 3.455 
+
+tend to produce an important smoothing effect on 
+
+Figure 18: Example 1, before and after RL: RL brings the thinker’s explanation closer to the true continuation. The text continues “tend to produce an important smoothing effect on”. Before RL, the thinker blames large K on “diminishing returns or increased computational cost”. After Round-1 RL, it adds “the loss of discriminative information”, and after Round-2 RL, it names over-smoothing, though it also wrongly claims that computing ˜AK “requires matrix exponentiation”. 39 Prefix 
+
+[...] features. Despite its simplicity, SGC performs on par with GCN on standard benchmarks (cf. Table \ref{tab:statistics}). \paragraph*{Approximate personalized propagation of neural predictions (APPNP)} In theory, the number of layers $K$ of a GCN \eqref{eq:gcn} or a SGC \eqref{eq:sgc} can be arbitrary. However, high values of $K$ are rarely used in practice. The reason is that multiple applications of the adjacency operator on the features 
+
+Qwen3-4B before RL (abridged) 184 tokens, gain +0 .027 
+
+The text stops mid-sentence, specifically in the middle of the phrase “the adjacency operator on the features.” . . . 50 tokens omitted . . . The immediate continuation would likely explain that repeated applications of the adjacency operator lead to diminishing returns or increased computational cost , which is a common consideration in machine learning model design. . . . 80 tokens omitted . . . 
+
+After RL, 40M tokens (step 960) (abridged) 337 tokens, gain +0 .088 
+
+The text cuts off mid-sentence in the process of explaining the practical limitations of using a high number of layers K in graph neural networks like the GCN or SGC, which had previously been simplified by removing intermediate non-linearities. . . . 70 tokens omitted . . . The sentence continues to explain the nature of these issues—perhaps by describing the mathematical consequences of applying the adjacency operator repeatedly, such as the loss of discriminative information , the degradation of feature representations, or the increased computational cost without corresponding gains in performance. . . . 170 tokens omitted . . . 
+
+After RL, 80M tokens (step 1,472) 436 tokens, gain +0 .142 
+
+The text stops mid-sentence with the phrase “The reason is that multiple applications of the adjacency operator on the features.” . . . 50 tokens omitted . . . Given the context of graph neural networks and their training, the next words should address the specific challenges of repeated application, such as computational cost, vanishing or exploding gradients, or the loss of information due to repeated propagation. The immediate continuation would likely elaborate on the computational inefficiency of high K values. . . . 60 tokens omitted . . . This would involve mentioning the computational burden of applying the adjacency matrix multiple times, the potential for feature degradation ,or the difficulty in optimizing with many layers. The next 8 tokens would therefore most plausibly be: “lead to high computational cost and feature degradation , making them impractical for large graphs.” This continuation aligns with the previous discussion on the efficiency of SGC and the importance of the Nobs /D ratio. . . . 150 tokens omitted . . . 
+
+After RL, 160M tokens (step 2,176) 803 tokens, gain +0 .481 
+
+The text cuts off mid-sentence, specifically within the explanation of why high values of K are rarely used in practice for graph neural networks like GCN or SGC. . . . 60 tokens omitted . . . 
+
+The sentence is explaining why increasing the number of propagation steps K is not commonly used in practice. The adjacency operator, when applied repeatedly, has a significant impact on the features of the nodes. Specifically, in the context of graph signal processing, repeated application of the adjacency matrix (or its normalized version) corresponds to a low-pass filtering operation in the graph Fourier domain. This means that as K increases, the influence of distant nodes on the features of a given node diminishes, and the signal becomes increasingly smoothed out . This is a key insight from spectral graph theory, where the adjacency matrix is treated as a linear operator that can be diagonalized in the graph Fourier basis. . . . 110 tokens omitted . . . 
+
+The continuation would likely discuss the implications of this behavior for the performance of graph neural networks. . . . 100 tokens omitted . . . 
+
+Furthermore, the text might introduce the concept of “ graph smoothing ”and how it affects the model’s ability to capture fine-grained patterns in the data. . . . 210 tokens omitted . . . 
+
+In summary, the immediate continuation of the text would elaborate on the consequences of repeatedly applying the adjacency matrix in graph neural networks, the role of graph spectral properties in determining the effectiveness of different K values, and the implications of this behavior for model design and performance in semi-supervised learning tasks. . . . 40 tokens omitted . . . 
+
+True next 8 tokens (never shown to the thinker) NLL under CPT without thoughts: 3.455 
+
+tend to produce an important smoothing effect on 
+
+Figure 19: Example 1, across data scale: thinkers trained with RL on more data come closer to the true continuation. All thinkers are Qwen3-4B. The thoughts move from “diminishing returns or increased computational cost” before RL, to “the loss of discriminative information” after RL at 40M tokens and “feature degradation” at 80M, to “a low-pass filtering operation” under which “the signal becomes increasingly smoothed out” at 160M, a notion that the paper introduces earlier. Abridged thoughts are shown in full in Figure 18. 40 Prefix 
+
+[...] features. Despite its simplicity, SGC performs on par with GCN on standard benchmarks (cf. Table \ref{tab:statistics}). \paragraph*{Approximate personalized propagation of neural predictions (APPNP)} In theory, the number of layers $K$ of a GCN \eqref{eq:gcn} or a SGC \eqref{eq:sgc} can be arbitrary. However, high values of $K$ are rarely used in practice. The reason is that multiple applications of the adjacency operator on the features 
+
+Qwen3-4B after RL, 40M tokens (step 960) (abridged) 337 tokens, gain +0 .088 
+
+The text cuts off mid-sentence in the process of explaining the practical limitations of using a high number of layers K in graph neural networks like the GCN or SGC, which had previously been simplified by removing intermediate non-linearities. . . . 70 tokens omitted . . . The sentence continues to explain the nature of these issues—perhaps by describing the mathematical consequences of applying the adjacency operator repeatedly, such as the loss of discriminative information , the degradation of feature representations, or the increased computational cost without corresponding gains in performance. . . . 170 tokens omitted . . . 
+
+Qwen3-8B before RL 190 tokens, gain +0 .010 
+
+The text ends with “the features” and the next token is likely to be a noun or a prepositional phrase . Given the context, the sentence is discussing the application of the adjacency operator on features, which suggests the next word is “matrix” or “vector”. The following words are likely to be “matrix” or “vector”, followed by a description of the operation, such as “in the graph” or “through the graph”. The next few tokens are expected to elaborate on the effect of applying the adjacency operator multiple times, possibly mentioning the graph structure or the transformation of features. The continuation is likely to be “matrix” or “vector”, followed by a phrase that explains the operation’s impact, such as “in the graph” or “through the graph”. The next 8 tokens are expected to include “matrix”, “in”, “the”, “graph”, “structure”, “or”, “through”, “the”. 
+
+Qwen3-8B after RL (step 1,664) 393 tokens, gain +0 .180 
+
+The text introduces the practical limitation of using a large number of propagation steps K
+
+in both GCN and SGC models, setting the stage for a discussion of the trade-off between the number of layers and model performance. The very next step in the argument is likely to explain why high values of K are not commonly used, typically by pointing out that increasing K leads to a phenomenon known as “over-smoothing.” This occurs because applying the adjacency matrix multiple times aggregates information from increasingly distant nodes, eventually causing the representations of all nodes to converge to a similar distribution and losing the ability to distinguish between different classes. Following this explanation, the discussion will probably introduce the APPNP model, which addresses this issue by introducing a mechanism to balance the influence of the initial node features and the propagated signals. Specifically, the next step is likely to present the APPNP formulation, which introduces a parameter α that controls the proportion of the final output that comes from the initial features versus the propagated representations, with the model defined as 
+
+h(X) = (1 − α)X + α ˜AK XW , or a more general formulation that allows for multiple layers of propagation with varying weights. This will be followed by a discussion of how APPNP mitigates over-smoothing by allowing a controlled blend of local and global information, potentially leading into a comparison of the expressiveness and effectiveness of APPNP relative to GCN and SGC, particularly in scenarios where the ratio 
+
+Nobs /D is high. The argument may then proceed to discuss empirical results demonstrating that APPNP can achieve better performance than both GCN and SGC by optimizing this balance, possibly referencing the experimental results from the figure mentioned earlier, which varies the proportion of observed nodes and the number of random features. 
+
+True next 8 tokens (never shown to the thinker) NLL under CPT without thoughts: 3.455 
+
+tend to produce an important smoothing effect on 
+
+Figure 20: Example 1, across model size: after RL, Qwen3-8B names the smoothing effect. All thinkers are trained at 40M tokens. Before RL, Qwen3-8B only guesses the part of speech of the next word (“a noun or a prepositional phrase”); after RL, it names “a phenomenon known as ‘over-smoothing’ ”, which the true text describes as “an important smoothing effect”. Abridged thoughts are shown in full in Figure 18. 41 Prefix 
+
+[...] learning to create user clusters for privacy, which can then be utilized by advertisers at ad serving time. FLEDGE / PARAKEET / MACAW are proposals for running privacy-preserving auctions, where user signals are masked from advertising servers entirely while an auction mechanism determines which ads to show on a page. In contrast, both Masked LARk and the Google's proposal \cite{google2020aggregatereporting} work on data \emph{after} 
+
+Qwen3-4B before RL 267 tokens, gain +0 .155 
+
+The text stops there, mid-sentence, with the last few words being “data after”. The next token is likely to be a verb or a noun that follows the phrase “work on data after”. Given the context of the preceding discussion about privacy-preserving techniques in web advertising, the next words are likely to continue explaining the approach of Masked LARk in relation to data processing. The sentence is discussing how both Masked LARk and the Google’s proposal work on data after a certain point, which suggests the next words might introduce a specific point in the data processing pipeline or a particular step in the methodology. The most plausible continuation would be a noun or a phrase that specifies the point in the data processing pipeline, such as “collection”, “processing”, “analysis”, or “transmission”. The next few tokens are likely to introduce a specific stage or aspect of the data handling process that follows the initial data collection or preprocessing step. The sentence is likely to elaborate on how the data is handled after a certain point in the workflow, which could involve data transformation, anonymization, or secure computation. The next words are expected to clarify the specific point in the data lifecycle where the privacy-preserving techniques are applied, thus continuing the explanation of how Masked LARk operates in the context of web advertising privacy. 
+
+After Round-1 RL (step 960) 456 tokens, gain +0 .021 
+
+The text cuts off mid-sentence in the process of explaining the distinction between the Masked LARk system and Google’s earlier proposal, which also aims to address privacy concerns in web advertising by handling user data in a way that protects individual privacy while still allowing advertisers to gather useful metrics. The sentence under construction elaborates on the nature of the difference between the two approaches: while Google’s proposal involves setting up a trusted third party—comprising a single entity or a small, carefully managed group—that aggregates and reports user data to ad servers, Masked LARk takes a different approach by using secure multi-party computation (MPC) to distribute the processing of user data across multiple semi-trusted helpers. . . . 260 tokens omitted . . . The next words would elaborate on the specific technical differences between the two systems, perhaps by describing the cryptographic protocols used in Masked LARk, the roles of the helpers in the MPC framework, or the ways in which the system ensures that the ad server cannot infer individual user data from the aggregated results. 
+
+After Round-2 RL (step 1,376) 536 tokens, gain +0 .393 
+
+The text cuts off mid-sentence explaining the difference between the proposed Masked LARk system and Google’s earlier proposal \cite{google2020aggregatereporting}, which also uses secure multi-party computation (MPC) to build a privacy-preserving system for web advertising. Both systems aim to allow advertisers to collect and analyze user conversion data without exposing raw user data to ad servers, but they differ in the timing and nature of the data processing. Google’s proposal processes data after the user has interacted with a website (i.e., after a conversion event) , where the user’s data is split into secret shares and sent to MPC helpers who perform aggregation and reporting. Masked LARk, on the other hand, is described as working on data \emph{after} some event, but the text cuts off before specifying what that event is. . . . 340 tokens omitted . . . The text is building up to explaining the architecture and methodology of Masked LARk, contrasting it with existing approaches to highlight its innovations and benefits. 
+
+True next 8 tokens (never shown to the thinker) NLL under CPT without thoughts: 3.792 
+
+the impression, click or view has occurred 
+
+Figure 21: Example 2, before and after RL: only after Round-2 RL does the thinker name the event that the data comes after. The text continues “the impression, click or view has occurred”. Before RL, the thinker expects only “a specific point in the data processing pipeline”, and after Round-1 RL, it discusses the differences between the two systems without naming the event. After Round-2 RL, it says that the data is processed “after the user has interacted with a website (i.e., after a conversion event)”. 42 Prefix 
+
+[...] learning to create user clusters for privacy, which can then be utilized by advertisers at ad serving time. FLEDGE / PARAKEET / MACAW are proposals for running privacy-preserving auctions, where user signals are masked from advertising servers entirely while an auction mechanism determines which ads to show on a page. In contrast, both Masked LARk and the Google's proposal \cite{google2020aggregatereporting} work on data \emph{after} 
+
+Qwen3-4B before RL (abridged) 267 tokens, gain +0 .155 
+
+The text stops there, mid-sentence, with the last few words being “data after”. . . . 110 tokens omitted . . . The most plausible continuation would be a noun or a phrase that specifies the point in the data processing pipeline , such as “collection”, “processing”, “analysis”, or “transmission”. . . . 110 tokens omitted . . . 
+
+After RL, 40M tokens (step 960) (abridged) 456 tokens, gain +0 .021 
+
+The text cuts off mid-sentence in the process of explaining the distinction between the Masked LARk system and Google’s earlier proposal, which also aims to address privacy concerns in web advertising by handling user data in a way that protects individual privacy while still allowing advertisers to gather useful metrics. . . . 400 tokens omitted . . . 
+
+After RL, 80M tokens (step 1,472) 455 tokens, gain +0 .228 
+
+The text stops mid-sentence with the phrase “data after” in the context of contrasting Masked LARk and Google’s proposal. . . . 30 tokens omitted . . . The key point here is that Google’s proposal works on data “after” some processing , likely referring to data that has already been aggregated or transformed. . . . 60 tokens omitted . . . 
+
+The next 8 tokens will logically continue this comparison, explaining how Masked LARk operates on data after it has been securely shared and processed, and how this differs from Google’s method. . . . 80 tokens omitted . . . 
+
+The next 8 tokens are likely to be: “the data is shared and processed in a privacy-preserving manner, allowing for more flexible and accurate aggregation while maintaining user anonymity.” This continuation makes sense because it directly follows the contrast between the two approaches, explaining that Masked LARk operates on data that has been securely shared and processed, and that this allows for more accurate and flexible aggregation without compromising user privacy. . . . 110 tokens omitted . . . 
+
+After RL, 160M tokens (step 2,176) 789 tokens, gain +0 .598 
+
+The text cuts off mid-sentence, specifically after the phrase “data after” in the sentence: “In contrast, both Masked LARk and the Google’s proposal \cite{google2020aggregatereporting} work on data \emph{after}”. . . . 40 tokens omitted . . . The sentence is in the process of explaining the key difference between these two approaches, particularly in terms of when and how the data is processed relative to the conversion events or user behavior that the system aims to measure. The immediate continuation of the sentence would logically elaborate on the distinction between the two approaches. . . . 40 tokens omitted . . . 
+
+Specifically, the author is likely explaining that both systems process data that occurs after the user has interacted with the website or completed a conversion event, such as clicking on an ad or making a purchase. . . . 80 tokens omitted . . . 
+
+For example, the text might continue by stating that both Masked LARk and Google’s proposal operate on data that is collected after the user has taken action (e.g., after a conversion), but before the ad is served or the bid is determined . . . . 30 tokens omitted . . . 
+
+Following this, the text might describe how the data is processed in these systems. . . . 110 tokens omitted . . . 
+
+Additionally, the text may contrast this approach with others, such as FLoC, which uses federated learning to create user clusters based on behavior, or FLEDGE, which focuses on privacy-preserving auctions where user signals are entirely masked. . . . 40 tokens omitted . . . 
+
+The next 8 tokens would thus likely read something like: “the user has completed a conversion event, such as clicking on an ad or making a purchase, and before the ad is served or the bid is determined. . . . 70 tokens omitted . . . 
+
+This continuation would clarify the operational timeline of the systems, their data processing methods, and how they differ from other privacy-preserving approaches in the field of web advertising. . . . 40 tokens omitted . . . 
+
+True next 8 tokens (never shown to the thinker) NLL under CPT without thoughts: 3.792 
+
+the impression, click or view has occurred 
+
+Figure 22: Example 2, across data scale: only the thinker trained with RL on 160M tokens relates the data to the user’s actions. All thinkers are Qwen3-4B. Before RL and after RL at 40M tokens, the thinker never names the event that the data comes after, and at 80M, it says only “after some processing”. At 160M, it places the processing “relative to the conversion events or user behavior”, though it also wrongly adds “before the ad is served or the bid is determined”. Abridged thoughts are shown in full in Figure 21. 43 Prefix 
+
+[...] learning to create user clusters for privacy, which can then be utilized by advertisers at ad serving time. FLEDGE / PARAKEET / MACAW are proposals for running privacy-preserving auctions, where user signals are masked from advertising servers entirely while an auction mechanism determines which ads to show on a page. In contrast, both Masked LARk and the Google's proposal \cite{google2020aggregatereporting} work on data \emph{after} 
+
+Qwen3-4B after RL, 40M tokens (step 960) (abridged) 456 tokens, gain +0 .021 
+
+The text cuts off mid-sentence in the process of explaining the distinction between the Masked LARk system and Google’s earlier proposal, which also aims to address privacy concerns in web advertising by handling user data in a way that protects individual privacy while still allowing advertisers to gather useful metrics. . . . 400 tokens omitted . . . 
+
+Qwen3-8B before RL 126 tokens, gain +0 .083 
+
+The text stops at “data \emph{after}”. The sentence is mid-clause, with the word “after” following the phrase “data \emph{after}”. The next token is likely a preposition or a noun that completes the phrase, such as “processing” or “collection”, which would logically follow “data after” in the context of discussing when data is handled in the system. Given the surrounding discussion about data flow and processing steps in the system, the next token is most plausibly “processing” , setting up a continuation about when or how data is processed in the context of the proposed system. 
+
+Qwen3-8B after RL (step 1,664) 353 tokens, gain +0 .153 
+
+The text introduces a contrast between Masked LARk and Google’s proposal by noting that both operate on data “after” a certain point in the advertising workflow, which sets the stage for a discussion of the stage at which privacy-preserving computations are applied. The next logical step is to specify this point, likely referring to the stage where conversion data is processed after user interaction with ads . This would be followed by a comparison of the two approaches: Google’s proposal, which relies on a trusted third party with secure aggregation protocols, and Masked LARk, which introduces a framework that extends beyond simple aggregation to support more complex operations like machine learning model training. The discussion would then likely introduce the concept of “conversion signals” or “user interaction data” as the input to these systems, leading into a discussion of how each approach handles the confidentiality and utility of this data. Specifically, the text would probably introduce the idea that both systems aim to prevent advertisers from directly accessing individual user data, but differ in how they enable the computation of aggregate metrics or the training of predictive models. This would be followed by a discussion of the technical differences, such as the role of secure multi-party computation in Google’s approach versus the use of masking techniques in Masked LARk to enable private gradients and model updates. The sentence might then introduce the concept of “masked gradients” or “private aggregation,” leading into a discussion of how these mechanisms ensure that neither the helpers nor the advertising server can infer individual user behavior while still allowing for the computation of useful aggregate statistics. Finally, the paragraph would likely transition into a discussion of the privacy guarantees provided by each approach, potentially introducing concepts like differential privacy, secure computation, or cryptographic guarantees that underpin the security of the system. 
+
+True next 8 tokens (never shown to the thinker) NLL under CPT without thoughts: 3.792 
+
+the impression, click or view has occurred 
+
+Figure 23: Example 2, across model size: after RL, Qwen3-8B names the user interaction that the data comes after. All thinkers are trained at 40M tokens. Before RL, Qwen3-8B names nothing, expecting the next token to be “processing”; after RL, it expects that “conversion data is processed after user interaction with ads”. Abridged thoughts are shown in full in Figure 21. 44 C.1.2 peS2o humanities 
+
+Prefix 
+
+in religion.He also seems to be more prepared to acknowledge the role of religion in the public sphere than in the past.The question is how Habermas conceives the role of religion in the public sphere in these later works.But knowing that he is more open towards the public role of religion does not yet explain what this role is or should be.In this section we therefore explore Habermas's view of 
+
+Qwen3-4B before RL 207 tokens, gain +0 .062 
+
+The text cuts mid-sentence, ending with “In this section we therefore explore Habermas’s view of”. The next token is likely to be a noun that follows “view of”, such as “public sphere” or “social theory”. Given the context of discussing Habermas’s conception of religion in the public sphere, the next word is most likely “public” to continue the discussion of the public role of religion. The following tokens would then likely introduce the specific aspect of Habermas’s view being explored, such as “discourse”, “rationality”, or “communication”. The structure suggests a continuation of the analysis, so the next few words would logically introduce the specific element of Habermas’s theory that is being examined in this section. This would align with the previous discussion about the role of religion in the public sphere and the need to clarify what that role is. Therefore, the next tokens are likely to be “public discourse” or “public rationality”, setting up the focus of the section. 
+
+After Round-1 RL (step 1,856) 172 tokens, gain +0 .063 
+
+The text cuts off mid-sentence in the process of introducing the section’s focus, specifically the exploration of Habermas’s view of the role of religion in the public sphere . The next tokens are likely to continue specifying the topic of the section, perhaps by introducing a key concept, such as “the public sphere as a site of rational discourse,” or by referencing a specific argument or text by Habermas, such as “the lifeworld” or “the constitutional state.” The immediate continuation would likely clarify the theoretical framework being employed—whether it is a critique of religion’s exclusion from public discourse, a defense of its potential contribution, or an analysis of its integration into rational communicative action. The next few tokens would therefore introduce the specific theoretical lens through which Habermas is examining religion’s role, setting up the rest of the section’s argument. 
+
+True next 8 tokens (never shown to the thinker) NLL under CPT without thoughts: 0.276 
+
+the role of religion in the public sphere 
+
+Figure 24: peS2o humanities, before and after RL: after RL, the thinker names the true continua-tion almost verbatim. The thought after RL says that the section explores “Habermas’s view of the role of religion in the public sphere”, which is the true continuation. The phrase also occurs several times in the prefix, and both thoughts help the predictor by about the same amount. There is no Round-2 RL on peS2o humanities. 
+
+C.2 Most helpful and most harmful thoughts 
+
+Unlike in §C.1, here we fix one thinker and one thoughtful predictor: thoughts are generated by the thinker after Round-1 RL, and the thoughtful predictor is the Round-1 CPT with thoughts predictor. For each validation chunk, we compute how much the thought changes the log-probability of the chunk: the log-probability under the thoughtful predictor given the thought, minus the log-probability under the thoughtless predictor trained by CPT without thoughts on the full 40M tokens. In each figure, we report the NLL of the chunk per token (the negative log-probability summed over the 8 tokens and divided by 8, in nats) under the thoughtless predictor and under the thoughtful predictor. 
+
+C.2.1 stat.ML arXiv 
+
+Figures 25 and 26 show two examples from the top 1%, and Figures 27 and 28 show two from the bottom 1%. 45 Prefix 
+
+> [...] Intuitively, if several coordinates are masked and thus not perturbed, the determinant of the covariance matrix reduces to
+> Thought from the thinker after Round-1 RL
+
+The text cuts off mid-sentence in the process of explaining the intuitive implication of the general case of p ≥ 2 for the bound given by the central Lemma \ref{lemma1}, which extends the specific case of p = 2 discussed earlier. The sentence under construction elaborates on the idea that when multiple coordinates are masked—i.e., not perturbed by the sparse random vector ¯u—the structure of the covariance matrix of the perturbations changes in a way that reduces its determinant, and this reduction has direct consequences for the expected norm of the perturbations. The earlier discussion established that for p = 2 , the expected squared norm of the sparse perturbation ¯u equals the number of non-zero entries ¯n in the mask, which itself is a function of the sparsity pattern. For general p ≥ 2,the expected p-th power of the norm of ¯u would depend on the covariance structure of the perturbations, which is determined by the mask m and the properties of the sparse random vector. The sentence continues to explain that when coordinates are masked, the covariance matrix of ¯u is not the full identity matrix but a sparse version where the masked coordinates have zero variance, leading to a covariance matrix that is diagonal with non-zero entries only in the positions corresponding to the unmasked coordinates. This sparsification reduces the determinant of the covariance matrix, which in turn affects the expected norm of the perturbations, thereby influencing the iteration complexity bounds in the convergence analysis of sparse stochastic zeroth-order optimization methods. The explanation aims to make precise the relationship between the sparsity of the perturbations, the structure of the covariance matrix, and the resulting bounds on the expected norm, thereby grounding the general case in the intuition developed for the specific case of p = 2 . The sentence thus elaborates on how the determinant of the covariance matrix, through its relation to the expected norm of the perturbations, becomes a key factor in understanding the iteration complexity when applying sparse random perturbations in optimization algorithms.  
+
+> True next 8 tokens NLL per token, thoughtless: 1.54, thoughtful: 1.33
+> a product of variances of the un
+
+Figure 25: Top 1%, example 1: the thought works out the answer. The thought reasons that masked coordinates have zero variance, so the covariance matrix is diagonal with non-zero entries only for the unmasked coordinates. The determinant of such a matrix is the product of those entries, which is what the text goes on to say (“a product of variances of the un[masked]. . . ”). 46 Prefix 
+
+> [...] in general, since the MAB TS only works when the rewards of the candidate hyper-parameters in the tuning set stay stationary over time. For hyper
+> Thought from the thinker after Round-1 RL
+
+The text cuts off mid-sentence in the process of explaining the specific content of the sentence that begins with “For hyper,” which is introducing the next topic or elaboration that follows the previous explanation of the method’s limitations. The sentence that was cut off continues the discussion initiated by the prior sentence, which described a method where hyper-parameters are treated as “arms” in a multi-armed bandit (MAB) setup, specifically using a Thompson Sampling (TS) algorithm to select parameters for a contextual bandit algorithm, but noted that this approach lacks theoretical guarantees because the rewards from candidate hyper-parameters in a tuning set may not remain stationary over time. The sentence that was cut off begins “For hyper-” and is therefore likely explaining the nature of the hyper-parameters in more detail—perhaps by specifying what exactly is meant by “hyper-parameters” in this context, perhaps by identifying the types of hyper-parameters being considered, or by explaining the role of the tuning set in relation to these hyper-parameters. It might be elaborating on the relationship between the stationary rewards and the selection of hyper-parameters, perhaps by explaining why the stationary rewards are a necessary condition for the MAB TS algorithm to work in this context, or by discussing the implications of non-stationary rewards for the method’s theoretical guarantees. The sentence is likely providing a clarification or further explanation that ties together the previous discussion of the method’s limitations with the specific characteristics of the hyper-parameters and their rewards in the setup being described. The continuation would thus elaborate on the technical aspects of the hyper-parameters, their rewards, and how these factors influence the applicability of the MAB TS algorithm in the context of hyper-parameter tuning for a contextual bandit algorithm.  
+
+> True next 8 tokens NLL per token, thoughtless: 2.11, thoughtful: 1.85
+> -parameter selections in contextual bandit problems,
+
+Figure 26: Top 1%, example 2: the thought brings back the right terms. The thought completes “hyper” as “hyper-parameters” and recalls from earlier in the document that they are being selected for a contextual bandit algorithm. The true chunk uses these terms (“-parameter selections in contextual bandit problems”). 47 Prefix 
+
+> [...] \subsection{Related Datasets} The two most benchmarked word-level language modelling datasets either stress the modelling of stand
+> Thought from the thinker after Round-1 RL
+
+The text cuts off mid-sentence in the process of explaining the two most benchmarked word-level language modelling datasets that stress the modelling of stand... The sentence is introducing two datasets that are currently the most prominent in the field of word-level language modelling, datasets that emphasize the challenge of modelling “stand” — though the sentence is cut off before specifying what “stand” refers to here. The context establishes that the passage is discussing datasets used for evaluating language models, particularly in the domain of word-level modelling, and that the authors are introducing a new benchmark called PG-19. The sentence under consideration continues to introduce the two existing datasets that have been widely used for this purpose, explaining their characteristics or the specific challenges they present in the context of word-level language modelling. The sentence would likely elaborate on the nature of these datasets — perhaps by naming them, describing their size, the types of texts they contain, the length of the contexts they involve, or the specific aspects of word-level modelling they emphasize. For example, it might mention that these datasets are known for their long sequences, their diversity of text types, or their particular focus on rare words or complex syntactic structures, thereby setting up the rationale for introducing the new PG-19 benchmark as a larger and more comprehensive alternative. The sentence would thus serve to contextualize the new benchmark by contrasting it with the existing ones, explaining why PG-19 is an improvement or a necessary extension in the field of long-context sequence modelling. The continuation would elaborate on the features of the two existing datasets that make them significant in the field, thereby providing the background needed to justify the introduction of the new benchmark.  
+
+> True next 8 tokens NLL per token, thoughtless: 1.72, thoughtful: 1.90
+> -alone sentences (Billion Word Benchmark from
+
+Figure 27: Bottom 1%, example 1: the thought points the wrong way. The thought does not complete “stand” as “stand-alone” and says its meaning is unclear. It then suggests the two datasets are known for long sequences, whereas the text describes one of them as modelling stand-alone sentences. 48 Prefix 
+
+> [...] As the agent learns the optimal policy, each layer converges with a high probability to a particular quantization bitwidth.
+> Thought from the thinker after Round-1 RL
+
+The text cuts off mid-sentence in the process of explaining the results of the agent’s learning in the context of layer-wise quantization bitwidths. The sentence under construction continues to describe the progression of the agent’s learning: it has established that as the agent learns the optimal policy, each layer converges with high probability to a particular quantization bitwidth, and now it elaborates on the nature of that convergence, perhaps by specifying the patterns or mechanisms through which layers achieve their bitwidths, maybe by explaining the relationship between the agent’s learning process and the resulting bitwidth assignments, perhaps by describing the statistical or computational characteristics of the convergence process, such as the rate at which layers converge, the variability among layers in their convergence behavior, or the factors that influence which layers converge to which bitwidths. The sentence may also introduce further details about the experimental setup or the theoretical framework that underlies the agent’s ability to determine bitwidths for different layers, perhaps by explaining the role of the reward function in guiding the convergence, or by describing the interaction between the agent’s policy learning and the structural properties of the neural networks being quantized. The continuation would elaborate on the empirical or theoretical basis for the observed convergence behavior, perhaps by referencing earlier discussions of the reward function’s design, the structure of the neural networks, or the specific algorithms (like PPO) that the agent employs in its learning process. The sentence is explaining the learning dynamics that lead to the layer-wise bitwidth assignments, providing context for the earlier statements about the bitwidths of different networks like MobileNet and ResNet-20, and setting up for further discussion of the implications of these bitwidth assignments for accuracy, efficiency, or other network properties.  
+
+> True next 8 tokens NLL per token, thoughtless: 0.02, thoughtful: 0.43
+> As shown in the \bench{
+
+Figure 28: Bottom 1%, example 2: the thought misreads where the text stops. The prefix ends at the end of a sentence, but the thought says the text “cuts off mid-sentence” and predicts that the sentence continues. The text instead starts a new paragraph, which the thoughtless predictor predicts well without a thought. 
+
+C.2.2 peS2o humanities 
+
+We repeat the procedure on peS2o humanities, with thoughts from the thinker after Round-1 RL (step 1,856) and the Round-1 CPT with thoughts predictor. Over all 2,485,504 validation chunks, the top 1% of chunks have gains of at least +0 .157 nats per token and the bottom 1% have gains of at most −0.145 , narrower tails than on stat.ML arXiv. Figures 29 and 30 show two examples from the top 1%. In the bottom tail, the most common failure is generic drift, where the thought predicts the topic rather than the next words. Other failures include a misread cut and a concrete but wrong guess. Figures 31 and 32 show one typical example of each of the two main failure types. 49 Prefix 
+
+> [...] the eve of Yom Kippur, he stands outside and gazes at, but does not enter, the synagogue in which he had once written Torah scrolls. A straightforward realistic narrative, it seems, but it does provoke a degree of hesitation. Strange characters appear on the scene; the protagonist's beloved late teacher's house is now inhabited by ghosts, the child clothes herself with her long hair and utters gnomic words of wisdom. The story could comply with
+> Thought from the thinker after Round-1 RL (step 1,856)
+
+The text cuts off mid-sentence in the middle of a discussion of Agnon’s story “Im kenissat hayom,” specifically in the phrase “The story could comply with” — the next tokens would likely continue explaining whether this story fits within Todorov’s definition of the Fantastic , perhaps by analyzing the supernatural elements (ghosts, the child’s supernatural speech) and the narrative’s tension between realism and the uncanny . The author is likely to delve into how the story’s apparent realism is undercut by these elements, and whether the reader’s hesitation aligns with Todorov’s criteria, particularly the third condition of rejecting allegorical or poetic interpretations. The next few tokens would probably elaborate on this analysis, perhaps by referencing specific details of the story or contrasting it with other examples of fantasy or surrealism. The immediate focus remains on applying Todorov’s framework to Agnon’s work, testing the boundaries of his theory in a specific literary case.  
+
+> True next 8 tokens NLL per token, thoughtless: 0.74, thoughtful: 0.32
+> Todorov's definition of the Unc
+
+Figure 29: peS2o humanities, top 1%, example 1: the thought brings back the theory that the paper set up. The prefix ends “The story could comply with”. The thought recalls “Todorov’s definition of the Fantastic” from earlier in the paper and names “the uncanny”; the text continues “Todorov’s definition of the Unc[anny]”. 
+
+> Prefix
+> 016).Many analyses focus on the problem of multi-banking among companies (Bennouri et al., 2017;Carletti et al., 2007;Ongena & Smith, 2000), but there is
+> Thought from the thinker after Round-1 RL (step 1,856)
+
+The text cuts off mid-sentence in the middle of a list of references, specifically after the phrase “there is” in the sentence that begins with “but there is”. The next tokens are likely to continue the sentence that was interrupted, elaborating on the claim that while many analyses focus on multi-banking, there is a gap or another aspect of the problem that has not been sufficiently addressed . The next few tokens would probably introduce a contrasting point, such as “however, there is a growing body of research that examines...” or “but there is also evidence that...” to continue the argument or introduce a new dimension to the discussion. The sentence is likely to expand on the idea of under-researched areas 
+
+or alternative perspectives within the topic of multi-banking among companies.  
+
+> True next 8 tokens NLL per token, thoughtless: 2.73, thoughtful: 2.47
+> a lack of consumer research on this issue
+
+Figure 30: peS2o humanities, top 1%, example 2: the thought anticipates a research gap. After “but there is”, the thought expects “a gap or another aspect of the problem that has not been sufficiently addressed” and “under-researched areas”; the text continues “a lack of consumer research on this issue”. The thought wrongly says that the cut is inside a list of references. 50 Prefix 
+
+> [...] are imminent (or have occurred) to generate guilt and shame, but begins to do so when we take cognitive steps towards such actions, for example, by considering or committing to intentions, policies, or conceptions of the good life that motivate and make sense of.Indeed, given the intimate connection between action and cognition, this is what we would expect from a conscience effectively fulfilling its function.The internalised moral values
+> Thought from the thinker after Round-1 RL (step 1,856)
+
+The text cuts off mid-sentence in the middle of a discussion about the internalised moral values that conscience is tied to, specifically in the context of the housewife example . The next tokens are likely to continue explaining how internalised moral values are connected to the internalisation process McLeod describes, perhaps by elaborating on how these values are formed, maintained, or challenged through conscience. The immediate continuation would clarify the relationship between internalised values and the reflective retooling process, perhaps by addressing how conscience interacts with these values in the context of moral growth or conflict. The author is likely to delve into the mechanics of how internalised values are shaped by conscience, perhaps by contrasting them with inauthentic values or by exploring how they can be both a source of motivation and a barrier to change. The next few tokens would probably define or elaborate on the role of internalised moral values in the dynamic view, setting up a more detailed analysis of how conscience functions in relation to them.  
+
+> True next 8 tokens NLL per token, thoughtless: 3.00, thoughtful: 3.23
+> making the wife feel guilt and shame about
+
+Figure 31: peS2o humanities, bottom 1%, example 1: the thought stays at the level of the topic. 
+
+This is the most common failure. The thought even names “the housewife example”, but then expects an abstract account of how internalised values “are formed, maintained, or challenged”; the text instead returns to the example: “making the wife feel guilt and shame about”. 
+
+> Prefix
+> [...] mentioned in the chapter X of the OAS Charter can request advisory opinions from the Court on distinct topics (e.g., interpretation of the American Convention or of other treaties relating to the protection of human rights in the American States with the American Convention or other human rights treaties).The Court has also been developing, in recent years, a remarkable practice on provisional or interim measures of protection 18 . Out of the
+> Thought from the thinker after Round-1 RL (step 1,856)
+
+The text cuts off mid-sentence in the middle of a list or enumeration, specifically after “Out of the” in the context of a discussion about the Court’s practices. The next tokens are likely to continue the enumeration of cases or examples related to the Court’s advisory opinions or provisional measures, perhaps listing specific instances, numbers, or references to cases where the Court has issued advisory opinions or provisional measures. The immediate continuation would probably introduce a specific example or a statistical reference, such as “ out of the 150 advisory opinions issued in the last decade, ” or “ out of the 30 cases involving provisional measures, ” followed by a further explanation or breakdown of those cases. The next few tokens would likely provide a concrete example or data point to illustrate the point being made about the Court’s role in advisory opinions and provisional measures.  
+
+> True next 8 tokens NLL per token, thoughtless: 2.59, thoughtful: 2.77
+> 23 States Parties, only Grenada
+
+Figure 32: peS2o humanities, bottom 1%, example 2: the thought makes a concrete wrong guess. 
+
+After “Out of the”, the thought expects a count of cases (“out of the 150 advisory opinions”, “out of the 30 cases involving provisional measures”), but the text counts countries: “23 States Parties, only Grenada”. The “18” in the prefix is a footnote marker. 51 C.3 Could the thinker leak memorized text? 
+
+A potential concern with Qwen3-4B is that it may have been additionally post-trained on arXiv or related data that the base model was not. Contamination or memorization could then cause the thinker’s thoughts to leak information that the thoughtful predictor would not know. The observed gains would then come from additional data rather than from thinking. However, we do not see any obvious examples of memorization leakage when generating from Qwen3-4B. This would only be a problem if Qwen3-4B elicits knowledge of the validation documents that Qwen3-4B-Base does not have. If the thinker merely elicits knowledge that Qwen3-4B-Base also possesses but does not readily express, the gain is a legitimate benefit of thinking. All Qwen3 models are trained on the same pretraining data, and Qwen3-4B is obtained from Qwen3-4B-Base by strong-to-weak distillation from a larger teacher, first offline and then on-policy (Yang et al., 2025a); the post-training pipeline consists of a long chain-of-thought cold start, reasoning RL, thinking-mode fusion, and general RL. These stages seem unlikely to expose knowledge of the stat.ML arXiv validation documents. 
+
+## D Likelihood-based RL against an untrained predictor 
+
+In this section, we ablate performing RL against a predictor that has not been warmstarted to use thoughts, as in prior work (Zelikman et al., 2024; Hatamizadeh et al., 2026). We consistently find that thoughts collapse in length and become uninformative, and do not help prediction. By contrast, we find that when warmstarting, thoughts are useful to prediction even before RL, and RL leads to thoughts growing (though not exploding) in length and retaining their coherency, and that how useful a thought is before warmstarting to prediction is almost entirely uncorrelated with how useful it is after warmstarting to prediction. 
+
+D.1 Prepending versus interjecting thoughts 
+
+Throughout the paper, we prepend each thought to the prefix (§A.7). Here we instead interject the thought between the prefix and the target, as c<j ⊕[thought] , and predict cj after it, in the setting of our case study (stat.ML arXiv, 40M tokens, Qwen3-4B) and otherwise following the same pipeline. We found that interjecting the thought in this way severely interferes with the model’s ability to predict the next tokens: even after training, it performs much worse than standard training (Figure 33). Before training, the interjected thoughts raise the validation NLL to 2.50 nats per token, compared with 1.33 for prepended thoughts (both on the stride32 subset; Figure 33b), and after two epochs of CPT the predictor still reaches only 1.2662, far worse than both CPT without thoughts (1.2388) and CPT with thoughts with prepended thoughts (1.2383). RL against this predictor improves its validation NLL only slightly, from 1.2662 to 1.2620 nats per token, while the thoughts shrink from about 200 tokens to about 50, unlike the thoughts of RL against a prepended predictor (§B.2). We hypothesize that this is because the thought separates the prediction target from its local context, leading to a large jump in position ids. We believe that, with enough training, the model could learn to adapt to interjected thoughts and perform similarly to prepending; prior work on pause tokens (Goyal et al., 2024) shows that training a model enough with relocated targets lets it match and, with the benefit of additional computation, outperform standard prediction. 52 1.240 1.250 1.260 1.270 
+
+> Validation NLL (nats/token), lower is better CPT without thoughts CPT with interjected thoughts RL on interjected thoughts CPT with prepended thoughts
+> 1.2388 1.2662 1.2620 1.2383
+
+(a) Final validation NLL 0 1 2 
+
+> Epoch 1.220 1.240 1.260 1.328 2.504 Validation NLL (nats/token)
+> CPT, interjected RL, Round 1 Without thoughts CPT, prepended
+
+(b) NLL versus CPT epochs 0 200 400 600 800 1024      
+
+> RL step −1.2500 −1.2490 −1.2480 −1.2470 −1.2460 Validation LL (nats/token)  selected
+> 0200 400 600 800 1024
+> RL step 0100 200 Thought length (tokens)
+
+(c) RL against the predictor trained with interjected thoughts 
+
+Figure 33: Interjecting the thought between the prefix and the target makes prediction far worse than prepending it, even after training. (a) Validation NLL after two epochs of CPT without thoughts, CPT with thoughts with interjected thoughts, RL on interjected thoughts, and CPT with thoughts with prepended thoughts (faded). (b) The same runs over CPT epochs, with the result of RL marked at the final epoch. (c) Validation log-likelihood (left) and mean thought length (right) during RL against the predictor trained with interjected thoughts. Bars use the full validation set (stride1 ), and curves use the stride32 subset (§A.3). 
+
+D.2 RL against an untrained predictor fails 
+
+To demonstrate the importance of training the thoughtful predictor before likelihood-based RL, we ablate by attempting RL on thoughts against a thoughtful predictor that has not been trained to use thoughts. Specifically, we take Qwen3-4B-Base without any additional training and condition it on the thought by prepending it as before (§A.7), with the only difference being that <|note|> and <|/note|> are simply written out as ordinary text, rather than represented via new tokens with entirely untrained token embeddings. Other methods of conditioning the base model on the thought in addition to the prefix led to equally poor or even worse log-likelihoods. We then train Qwen3-4B with RL against this untrained thoughtful predictor, using an otherwise identical setup (§A.8), and compare against Qwen3-4B-Base’s prediction of the text with no thoughts and no additional training. Without a KL penalty, the thoughts collapse within 128 steps, and every sampled thought becomes the same 16-token sequence, “The text stops there. Write your note about the next 8 tokens”, echoing the prompt chat template (Figure 13). Moreover, the log-likelihood is dramatically worse than even the base model’s prediction (Figure 34). We find that injecting any thought into the base model’s context leads to worse prediction than predicting with no thought at all. We attribute this to the 53 0 64 128 192 256       
+
+> RL step −1.32 −1.30 −1.28 −1.26 −1.24 −1.22 Qwen3-4B-Base (no further training)
+> 064 128 192 256
+> RL step 050 100 150 200 Mean thought length (tokens)
+> Validation LL (nats/token)
+> RL against untrained predictor, KL 0 RL against untrained predictor, KL 1e-2
+
+Figure 34: RL against an untrained thoughtful predictor never recovers the base model’s own prediction. Left : validation log-likelihood of the chunk under Qwen3-4B-Base conditioned on the thinker’s thoughts, over RL steps, without a KL penalty and with a KL penalty of coefficient 10 −2.The dashed line is Qwen3-4B-Base predicting with no thought. Right : mean length, in tokens, of the thoughts sampled for the validation chunks. Without a KL penalty, the thoughts collapse to a single fixed sequence within 128 steps. Validation losses are reported on a fixed subset of chunks for efficiency (§A.3). disruption of the context: the base model has never been trained to predict a continuation from a context into which a thought has been inserted. The short sequence that the thoughts collapse to is not helpful so much as it appears to be less disruptive than other thoughts. By contrast, we find repeatedly (§5) that a predictor trained to use thoughts readily beats prediction without thoughts, even when the latter has itself been trained by CPT without thoughts. In warmstart CPT, these thoughts are sampled from the same distribution (sampled from Qwen3-4B) as they are when we begin this ablation. The only difference is in the predictor’s ability to take advantage of the thoughts. The failure of RL and the poor log-likelihoods yielded by the untrained thoughtful predictor suggest that its rewards are dominated by the disruption of the base model’s prediction, which drowns out the real signal carried by the thoughts. This reflects similar findings by Kwiatkowski et al. (2026), where RL against log-likelihood rewards was found to sometimes collapse the thoughts and fail to improve log-likelihood. With a KL penalty toward the initial thinker (coefficient 10 −2), the thoughts expectedly remain closer to their initial distribution. While they improve slightly from step 0, they plateau quickly and perform dramatically worse than even the trivially useless collapsed thoughts. We take this as evidence that the log-likelihood rewards yielded by a thoughtful predictor that has not been trained on thoughts are not useful for compression, and are not particularly useful targets for RL. 
+
+D.3 Do rewards from an untrained predictor reflect a thought’s usefulness? 
+
+§D.2 demonstrates that RL against an untrained thoughtful predictor fails. Here we examine the likelihood rewards themselves, and examine whether the log-likelihood that an untrained thoughtful 54 predictor assigns under a thought reflects the utility of that thought to prediction once the predictor has been trained to use it. For each chunk of the validation set, we measure the gain of a thought to a predictor: the NLL of the chunk without the thought, minus its NLL when the predictor conditions on the thought, in nats per token, so that a positive gain means that the thought helps. For the untrained thoughtful predictor of §D.2, the NLL without the thought is that of Qwen3-4B-Base itself; for a trained thoughtful predictor, it is that of the thoughtless predictor trained by CPT without thoughts on the same 40M tokens. Figure 35 plots, for each chunk, the gain of one thought under two different predictors; within each panel, both predictors condition on the same thought. −1.0 −0.8 −0.6 −0.4 −0.2 0.0 0.2 Gain under the untrained thoughtful predictor (nats/token) −0.15 −0.10 −0.05 0.00 0.05 0.10 0.15 Gain under the warmstarted thoughtful predictor (nats/token) 
+
+> Pearson r = 0.154 Spearman ρ = 0.130
+> Thoughts from the initial thinker
+
+(a) Thoughts from the initial thinker: gain under the untrained thoughtful predictor against gain under the warmstarted thoughtful predictor. −0.20 −0.15 −0.10 −0.05 0.00 0.05 0.10 0.15 0.20 Gain under the warmstarted thoughtful predictor (nats/token) −0.20 −0.15 −0.10 −0.05 0.00 0.05 0.10 0.15 0.20 Gain under the Round-1 thoughtful predictor (nats/token) 
+
+> Pearson r = 0.817 Spearman ρ = 0.727
+> Thoughts from the thinker after Round-1 RL
+
+(b) Thoughts from the thinker after Round-1 RL on thoughts: gain under the warmstarted thoughtful pre-dictor against gain under the thoughtful predictor after Round-1 CPT with thoughts. 
+
+Figure 35: The gain of a thought under an untrained thoughtful predictor is almost uncorrelated with its gain under a trained one, whereas its gains under two trained thoughtful predictors often agree. Each point is one validation chunk, and both axes of a panel use the same thought for that chunk. The gain is the NLL of the chunk without the thought minus its NLL with the thought, so that positive values mean that the thought helps. Validation losses are reported on a fixed subset of chunks for efficiency (§A.3). In Figure 35a, the thoughts are sampled from the initial thinker, and we compare their gain under the untrained thoughtful predictor with their gain under the warmstarted thoughtful predictor, which is trained on thoughts from this same thinker. The two are almost uncorrelated (Pearson 
+
+r = 0 .154 , Spearman ρ = 0 .130 ). The rewards yielded by the untrained thoughtful predictor are not only far worse on average, but also carry almost no information about which thoughts a trained predictor finds useful. This further suggests that likelihood rewards from a predictor that has not been trained to leverage thoughts do not reflect the true utility of a thought to prediction, and are therefore of little use as a signal for improving the thinker. In Figure 35b, the thoughts are sampled from the thinker after Round-1 RL on thoughts, and we compare their gain under the warmstarted thoughtful predictor, against which these thoughts were 55 rewarded, with their gain under the thoughtful predictor after Round-1 CPT with thoughts, which is trained on them. The gains are clearly correlated (Pearson r = 0 .817 , Spearman ρ = 0 .727 ). The points lie higher under the Round-1 predictor, as it is substantially stronger overall, but a thought that helps one predictor often helps the other. We do not expect or need the two to be perfectly correlated, since each predictor leverages some thoughts better and others worse. Nevertheless, this continuity suggests that the rewards of a trained thoughtful predictor better reflect the true utility of a thought to prediction. 
+
+D.4 RL with a thinker and predictor that share parameters 
+
+In §D.2, the thinker and the thoughtful predictor are separate models, and the thoughtful predictor is held fixed throughout RL. RLP (Hatamizadeh et al., 2026) instead uses a single network in both roles: the same parameters generate a thought and then score the next token of the document conditioned on it. In this section, we try to port RLP as closely as possible to our setting. Across all variants we test, RL increases the reward, but not because the thoughts become more useful: the thoughts collapse in length and content until they carry little information, and qualitatively they degrade into text that does not help predict the next token. At no point in any run does conditioning on a thought predict the next token as well as Qwen3-4B-Base does with no thought at all. 
+
+Objective. RLP rewards a thought by the log-likelihood of the next token under the current parameters conditioned on that thought, relative to the log-likelihood of the same token under an exponential moving average (EMA) of the parameters with no thought. For a document prefix x<t ,its true next token xt, and the i-th of G thoughts z(i) sampled for that prefix, we render the reward in our notation as 
+
+ri = log pθ(xt | x<t , z (i)) − log pθEMA (xt | x<t ),
+
+where θEMA is initialized to θ and updated after every optimizer step as θEMA ← τ θ EMA + (1 − τ )θ,with τ = 0 .999 . RLP calculates its advantages with RLOO as 
+
+Ai = GG − 1 ri − 1
+
+G
+
+> G
+
+X
+
+> i′=1
+
+ri′
+
+!
+
+.
+
+However, because of the RLOO baseline, the EMA teacher’s contribution to the reward, which is constant across the group, cancels, so that the EMA teacher can be removed from the reward computation without affecting the advantage: 
+
+Ai = GG − 1
+
+
+
+log pθ(xt | x<t , z (i)) − (((((((( (hhhhhhhh hlog pθEMA (xt | x<t )
+
+
+
+− 1
+
+G
+
+> G
+
+X
+
+> i′=1
+
+
+
+log pθ(xt | x<t , z (i′)) − (((((((( (hhhhhhhh hlog pθEMA (xt | x<t )
+
+!
+
+= GG − 1 log pθ(xt | x<t , z (i)) − 1
+
+G
+
+> G
+
+X
+
+> i′=1
+
+log pθ(xt | x<t , z (i′))
+
+!
+
+.
+
+This is exactly the advantage obtained if the rewards were instead calculated without the EMA teacher, as 
+
+ˆri = log pθ(xt | x<t , z (i)).
+
+No gradients are taken through the advantages, so identical advantages yield an identical gradient. We therefore omit the EMA teacher from our experiments, as it does not change the objective. A 56 notable feature of the objective is that because no gradient is taken through the reward, the shared parameters are trained only to produce high-reward thoughts. The rewards themselves depend on the model retaining its next-token prediction capabilities, though the objective provides no explicit incentive for preserving them. 
+
+Training. Table 2 compares our setup with RLP’s. As in RLP, Qwen3-4B-Base both generates the thoughts and scores them, and is trained without a KL penalty or format penalty. We sample with temperature 0.7 up to a maximum of 2,048 tokens, using RLP’s prompt, except that we prefill the assistant turn with <think>\n (Figure 36), as we found otherwise that the rate of instruction compliance was low.  
+
+> <|im_start|>system You are a continuation-and-reasoning assistant. You receive the prefix of a context, problem, solution, or derivation. First, briefly think between <think> and </think> about what should come next. Then, after </think>, continue the text in the SAME style as the prefix (notation, LaTeX, tone), focusing on the next few steps rather than jumping to a final boxed answer. Do not restate the question or add meta commentary; simply continue the content.<|im_end|>
+> ,→
+> ,→
+> ,→
+> ,→
+> <|im_start|>user
+> (the text prefix inserted verbatim here) <|im_end|> <|im_start|>assistant <think>
+
+Figure 36: RLP prompt, with a prefilled <think> to improve compliance. 
+
+We find that Qwen3-4B-Base yields long but largely relevant thoughts from this prompt. Like RLP, we use a single target token per document, drawn uniformly at random. To provide as many fresh documents as possible, we let RL draw on our largest stat.ML arXiv training set, the full 160M tokens, four times the 40M tokens of our case study (§5.1). Each batch contains 64 distinct documents, and each epoch reshuffles the documents and draws fresh target tokens. We compute advantages with RLOO without standard-deviation normalization, as RLP does, and take one fully on-policy optimizer step per batch. RLP normalizes the loss of each thought by its length |z(i)| in tokens; we run with this normalization, and also ablate turning it off, as in our main RL experiments (§A.8). For computational feasibility, we use 64 prompts per step with 8 rollouts each, as in our main RL experiments, and we sweep the learning rate over {3 × 10 −7, 7 × 10 −7}. Learning rates lower than 
+
+3 × 10 −7 followed the same trend of collapse, only more slowly, and achieved worse reward. 57 Table 2: Comparison of RLP hyperparameters and our replication setup. RLP does not specify how the thought is placed into the context to score the next token, so we compare two layouts. Our reward differs from RLP’s only by a term that cancels in the advantage, so it yields identical advantages.                                             
+
+> RLP Ours Model (generates and scores thoughts) Qwen3-1.7B-Base (main experiments) Qwen3-4B-Base Data Mathematical, scientific, and web cor-pora stat.ML arXiv, 160M tokens Reward Log-likelihood given the thought mi-nus EMA model baseline Log-likelihood given the thought (equivalent) Advantage RLOO, no std. normalization RLOO, no std. normalization Policy update Clipped surrogate One on-policy step per batch Length normalization Per thought Per thought, or none KL penalty None None Targets One random token per document One random token per document Prompts ×rollouts per step 512 ×16 64 ×8
+> Learning rate 10 −6, constant 3×10 −7or 7×10 −7, constant Sampling temperature 0.7 0.7 Maximum completion length 2,048 tokens 2,048 tokens Prompt RLP’s RLP’s, with <think>\n prefilled Thought layout Not specified Chat; prepended
+
+Conditioning on the thought. RLP states that the network, “conditioned on the concatenated prefix (x<t , c t), scores the next token xt”, where ct is the thought, without specifying how the model conditions on the thought, or which part of the completion is kept as the thought. We compare two layouts. • Chat. This layout assumes that the model as the predictor scores the next token with the same format that was used for the model as the thinker. The input for the predictor is therefore the RLP prompt, followed by the generated <think> block, followed by the true next token. Under this reading, we assume that the prompt’s instruction to continue the text is addressed to the predictor rather than the thinker. The policy therefore samples until </think> or the length cap. Like in §D.1, the thought separates the target from its local context. • Prepended. This layout assumes that the model conditions on the thought differently as predictor than as thinker in an unspecified way. We use the least disruptive method we know, the layout of §D.2. The thought is placed in a note, delimited by <|note|> and <|/note|> 
+
+written out as ordinary text, before the raw document, and the model predicts the document’s next token. Under this reading, we assume that the prompt’s instruction to continue the text is meant for the thinker, so the written continuation is treated as part of the thought. The policy therefore samples until its end-of-text token or the length cap, and the note contains the whole completion, including any continuation drafted after </think> .
+
+Evaluation. We evaluate on the full stat.ML arXiv validation set of 4,864 documents, each with one target token drawn uniformly at random and held fixed across runs and checkpoints, sampling one thought per document at temperature 0.7. We report the log-likelihood of the target token conditioned on the thought, in nats, and compare it with that of Qwen3-4B-Base with no thought (−1.304 nats) on this validation set. To measure whether a thought is relevant to its document, instead of just boilerplate, we call a term specific to its document if it is an alphabetic word of at least 58 five letters that occurs in that document’s prefix, does not occur in the system prompt, and occurs in at most 2% of the 4,864 validation prefixes. 
+
+RL raises the reward, but thoughts never help prediction. Figure 37 and Table 3 summarize each run. In every run, RL increases the reward, but at no point in any run does conditioning on a thought predict the next token as well as Qwen3-4B-Base does with no thought at all ( −1.304 nats; Figure 37, left). The best run with coherent thoughts reaches only −1.488 nats. Over the same training, the model’s own log-likelihood with no thought barely changes (Figure 38). The one exception is the unnormalized run at 7 × 10 −7, whose prediction without thoughts begins to degrade. 0 256 512 768 1024     
+
+> RL step −10 −5
+> −1.8 −1.6 −1.4
+> Qwen3-4B-Base, no thought
+> 0256 512 768 1024
+> RL step 050 250 500 750 1,000 Mean thought length (tokens)
+> up to thought length cap (2048)
+> Val LL of the next token (nats)
+> lower learning rate (3e-7) higher learning rate (7e-7) length normalization no length normalization Prepend rewarder Chat-template rewarder
+
+Figure 37: RL with shared parameters raises the reward, but never to the base model’s prediction without thoughts, while the thoughts collapse or degenerate. Left: validation log-likelihood of the target token conditioned on the thought, over RL steps; the vertical axis is broken to show both the prepend layout (top) and the chat layout (bottom), whose runs score 4 to 12 nats lower. The dashed line is Qwen3-4B-Base predicting with no thought ( −1.304 nats). Right: mean length of the thoughts, in tokens. Lines that leave the top of the panel continue up to the 2,048-token cap. The prepend layout starts with longer thoughts than the chat layout because it includes the model’s written continuation after the emitted </think> . Each evaluation samples one thought per document for all 4,864 validation documents. 
+
+RL with shared parameters does not improve prediction without thoughts. In RLP, the only gradient on the shared parameters is the policy gradient on the thought tokens, and no term in the objective trains, or even preserves, the model’s prediction of text without thoughts. There is therefore no particular reason to expect RL to compress text without thoughts better than the model it starts from, and in our setting it does not (Figure 38). Although we let RL draw on the 160M-token training set, the model’s own log-likelihood of the target with no thought stays within evaluation noise of the Qwen3-4B-Base’s log-likelihood in every run, and far below standard CPT on just the 40M-token training set. The one exception is in the unnormalized run at a learning rate of 7 × 10 −7,59 0 256 512 768 1024 
+
+> RL step −1.310 −1.305 −1.300 −1.295 Val LL, no thought (nats)
+> Thoughtless CPT (40M tokens) Qwen3-4B-Base (no further training) lr 3e-7 lr 7e-7 length norm. no length norm. Prepend Chat template
+
+Figure 38: RL with shared parameters does not improve standard prediction, and can begin to degrade it. Validation log-likelihood of the target token with no thought under the current parameters of each run, over RL steps. The dashed line is Qwen3-4B-Base with no further training, and the solid gray line is CPT without thoughts on 40M tokens of stat.ML arXiv. Every run stays close to Qwen3-4B-Base and far below CPT without thoughts, except for the unnormalized run at 
+
+7 × 10 −7, which begins to degrade. whose thoughts degenerate into streams of fragments, for which the log-likelihood without thoughts drifts downward over training and then falls sharply. 
+
+In the chat layout, the reward is dominated by the disruption of the layout itself. In the chat layout, at initialization, the true next token scores −13 .97 nats on average, which is worse than a uniform guess over Qwen3’s vocabulary of 151,936 tokens ( ln 151 ,936 ≈ 11 .93 nats), and more than 12 nats below the same model’s prediction with no thought ( −1.304 nats). RL recovers part of the cost of the layout (Figure 37, left). However, the thoughts collapse rapidly (Figure 37, right). At a learning rate of 3 × 10 −7, only 1.7% of the 4,864 validation thoughts are distinct by step 128, and 99.8% are near-identical variants of the system prompt. By step 1,024, 99.1% of thoughts are the same paraphrase of it: 
+
+I’ll continue the text in the SAME style as the prefix (notation, LaTeX, tone), focusing on the text. Do not restate the text or add meta commentary; just continue the text. 
+
+The run at 7×10 −7 collapses in the same way. The two chat-layout runs without length normalization collapse as well: by step 1,024, at most 0.1% of their thoughts are distinct (Table 3). We therefore doubt that rewards in this layout in our experiments are indicative of the quality of the thought. 
+
+In the prepended layout, the thoughts collapse as well, and degenerate thoughts score as well as coherent ones. We instead score thoughts with the prepended layout of §D.2, which differs from that experiment mainly in that the same parameters both generate the thoughts and score them. Thoughts collapse here as well. With length normalization at a learning rate of 3 × 10 −7, the mean thought shrinks from 933 tokens to 19 by step 1,024 (Figure 37, right), and the share of thoughts that mention a term specific to their document falls from 93.3% to 0.7%. Only 15.9% of thoughts 60 Table 3: No run’s thoughts let the model predict the next token as well as it does with no thought at all. Validation log-likelihood of the target token conditioned on the thought, in nats, at step 0 and at step 1,024 of each run, with statistics of the thoughts. “Distinct” is the number of different thoughts as a share of the 4,864 validation documents; “Specific” is the share of thoughts that mention a term specific to their document.                                                                                                  
+
+> Layout Length norm. LR Step Log-lik. Mean length Distinct (%) Specific (%) Qwen3-4B-Base, no thought −1.304 ———Chat ——0−13 .97 264 99.8 83.8 Prepended ——0−1.803 933 100 93.3 Chat Yes 3×10 −71,024 −8.26 43 0.1 0.0 Chat Yes 7×10 −71,024 −8.98 32 0.1 0.0 Chat No 3×10 −71,024 −7.00 52 0.1 0.0 Chat No 7×10 −71,024 −5.91 44 <0.1 2.2 Prepended Yes 3×10 −71,024 −1.488 19 15.9 0.7 Prepended Yes 7×10 −71,024 −1.474 2,044 7.4 0.0 Prepended No 3×10 −71,024 −1.490 134 100 53.7 Prepended No 7×10 −71,024 −1.454 2,018 100 9.0
+
+are distinct, and 38.6% of thoughts are exactly “ Continue with the next few steps of the derivation. ”, followed by </think> and a stray </prefix> tag; a further 16.4% are the same string with “in” in place of “of”, as in Table 4. At 7 × 10 −7, collapse turns into degeneration: by step 256, 86% of thoughts are the short string </think>\n</prefixsystem> , and from step 384 onward, 99.5% of thoughts repeat it up to the 2,048-token cap. Yet the degenerate run at 7 × 10 −7 scores higher than the somewhat more coherent run at 3 × 10 −7 (−1.474 vs. −1.488 nats). It does not seem like the reward distinguishes meaningful thoughts from meaningless ones. 
+
+Without length normalization, collapse slows, but the thoughts become less informative and do not score any better. Turning off length normalization slows collapse but does not prevent it. At learning rate 3 × 10 −7, the mean thought length falls from 933 tokens to about 134 tokens at step 1,024 (Figure 37, right). In this run, the thoughts remain qualitatively sensible, though significantly shorter and less informative than before training. Of particular concern is that these thoughts do no better in log-likelihood than the collapsed thoughts of the normalized run ( −1.490 vs. −1.488 nats). At 7 × 10 −7, the unnormalized run degenerates into long streams of fragments up to the thought cap (“ Consider. . . think about. . . think. . . ”), while its prediction without thoughts degrades rapidly (Figure 38). Yet it scores higher than either coherent run at 3 × 10 −7 (−1.454 vs. −1.490 unnormalized and −1.488 normalized), though still far below prediction without thoughts. Table 4 shows the thoughts of each run for one validation document. By contrast, after warmstart, TRIP yields qualitatively useful thoughts that grow while staying coherent throughout RL, and that improve beyond merely shortening (Figure 15; §C.1). Altogether, §D.2 and §D.4 suggest that likelihoods from a predictor without warmstart are not a suitable target for developing reasoning on general text. 61 Table 4: Once RL removes the harm of a thought, what the thought says makes little difference. 
+
+Thoughts for one validation document at step 0 and at step 1,024 of each run, with their gain in nats, i.e., the log-likelihood of the target with the thought minus the same model’s log-likelihood without it. The prefix ends with “ ...So we compare the KDA with class centers to that with random landmark points in Fig.~\ref{fig ”, and the target token is “ :”, to which Qwen3-4B-Base assigns a log-likelihood of −0.229 with no thought. In the prepended layout, a generic instruction, a plan, repeated tags, and a stream of fragments all have gains within 0.02 nats of zero, whereas the thought at step 0 costs 2.4 nats; in the chat layout, the fixed thoughts still cost about 10 to 11 nats. For the unnormalized prepended run at 7 × 10 −7, the model’s own log-likelihood without a thought has itself degraded to −0.250 on this document (Figure 38). Newlines are shown as \n , and [. . . ] marks a truncation. 
+
+Run Gain Thought Step 0, prepended −2.412 For the ablation study, we need to compare the performance of KDA with different landmark point generation strategies. [. . . ] </think>\n}\n} \n{below=1mm of \textbf{KDA with Class Centers}} [. . . ] Step 0, chat −11 .709 To continue the text in the same style as the prefix, we should discuss the effect of using class centers versus random landmark points for generating landmark points in the KDA method. [. . . ] Prepended, normalized, 
+
+3 × 10 −7
+
+−0.007 Continue with the next few steps in the derivation. \n</think>\n</prefix> 
+
+Prepended, normalized, 
+
+7 × 10 −7
+
++0 .006 </think>\n</prefixsystem>\n</prefixsystem>\n [. . . ] (</prefixsystem> repeated up to the 2,048-token cap) Prepended, unnormalized, 3 × 10 −7
+
+−0.018 The next step could involve discussing the implications of the derived upper bound on the overall error or exploring potential refinements to the model that might reduce the gap between the theoretical bound and the actual performance observed during training. [. . . ] \n</think>\n Following this line of thought, it would be interesting to examine the impact of varying the function class F on the approximation error [. . . ] Prepended, unnormalized, 7 × 10 −7
+
++0 .019 Consider the smooth. . . what about the. . . yes, the. . . now, how do these. . . no, you’re right. . . there’s a. . . yes, the. . . the. . . [. . . ] (“the. . . ” repeated up to the 2,048-token cap) Chat, normalized, 
+
+3 × 10 −7
+
+−9.606 I’ll continue the text in the SAME style as the prefix (notation, LaTeX, tone), focusing on the text. Do not restate the text or add meta commentary; just continue the text. \n</think>\n 
+
+Chat, normalized, 
+
+7 × 10 −7
+
+−10 .232 I’ll continue the text in SAME style as the text. Do not restate the text or add meta-commentary; simply continue the text. \n</think>\n\n 
+
+Chat, unnormalized, 
+
+3 × 10 −7
+
+−10 .646 Continue the text in the SAME style as the prefix (notation, LaTeX, tone), focusing on the next few steps rather than jumping to a final boxed answer. Do not restate the question or add meta commentary; simply continue the text. \n</think>\n\n 
+
+Chat, unnormalized, 
+
+7 × 10 −7
+
+−10 .914 Continue the text in the SAME style as the prefix (notation, LaTeX, tone), focusing on the next few steps without restate the question or adding meta commentary. Do not segment the continued text into two. </think>\n 
+
+62

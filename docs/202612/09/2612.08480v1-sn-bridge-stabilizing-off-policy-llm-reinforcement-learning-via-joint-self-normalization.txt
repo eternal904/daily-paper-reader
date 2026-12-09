@@ -1,0 +1,1778 @@
+Title: SN-Bridge: Stabilizing Off-Policy LLM Reinforcement Learning via Joint Self-Normalization
+
+URL Source: https://arxiv.org/pdf/2612.08480v1
+
+Published Time: Tue, 08 Dec 2026 01:42:56 GMT
+
+Number of Pages: 18
+
+Markdown Content:
+# SN-Bridge: Stabilizing Off-Policy LLM Reinforcement Learning via Joint Self-Normalization 
+
+Zehua Liu 
+
+## Abstract 
+
+Decoupled asynchronous reinforcement learn-ing for large language models separates roll-out engines from distributed learners, introduc-ing policy staleness, training–inference mismatch from differing engines and low-bit quantiza-tion, and discrete expert routing divergence in Mixture-of-Experts (MoE) models. Existing off-policy stabilizers trade stability against tar-get alignment: importance sampling targets the learner policy but produces heavy-tailed ratios requiring proximal recomputation and clipping, whereas additive score centering preserves unit weights and baseline-shift invariance but an-chors updates to the stale rollout policy. Ana-lyzing weighted-and-centered logit updates, we show that exact baseline-shift invariance holds if and only if the multiplicative weight and ad-ditive baseline are locked by one nonnegative measure—explaining clipped-IS drift and why scale-normalized bounded weights require roll-out information beyond a single scalar probability. We introduce Self-Normalized Shadow Bridge (SN-Bridge ), which draws M i.i.d. shadow to-kens alongside each emitted token and jointly self-normalizes bridge weights and the empirical base-line over the resulting exchangeable set. For every finite M , SN-Bridge is the exact logit gradient of a sampled-selection objective, simultaneously yielding zero baseline-shift drift, bounded per-token logit updates, and loss-path log-partition cancellation without full-vocabulary softmax or loss-side backward TP collectives. 
+
+## 1. Introduction 
+
+Reinforcement learning with verifiable rewards (RLVR) has become a primary driver of long-horizon mathematical and algorithmic reasoning in large language models (OpenAI, 2024; Shao et al., 2024; DeepSeek-AI, 2025; Yu et al., 
+
+Correspondence to: Zehua Liu <liuzehua@connect.hku.hk >.
+
+Preprint. 
+
+2025; Khatri et al., 2026). To utilize modern GPU clus-ters efficiently on long chain-of-thought rollouts, practical RLVR systems decouple trajectory generation from gradi-ent computation across separate engines and node pools (Sheng et al., 2025; Fu et al., 2025; Pich´ e et al., 2025): high-throughput inference engines (Kwon et al., 2023; Zheng et al., 2024)—often combined with low-bit quantization— continuously sample trajectories under a behavior policy 
+
+q, while a separate distributed training engine (Shoeybi et al., 2019) updates the target policy pθ and periodically broadcasts weights back to the samplers. Consequently, the behavior distribution q(· | ht) that generated token yt given prefix ht systematically diverges from pθ (· | ht). Three effects compound this divergence: asynchronous policy stal-eness (tens of optimizer steps between weight broadcasts), training–inference mismatch (TIM; Yao et al., 2025; Qi et al., 2025; Marek & Ryabinin, 2026) from distinct kernels, reduction orders, and low-bit quantization, and—in sparse Mixture-of-Experts (MoE) models without Rollout Router Replay (Ma et al., 2026)—discrete top-k expert routing divergence. Why is policy-gradient training so fragile under this mis-match? Consider the standard single-token REINFORCE update −A ∇θ log pθ (y | h) for a sampled token y ∼ q(· | 
+
+h) with advantage A (Williams, 1992). On-policy ( q = pθ ), the score function has zero mean, Ey∼pθ [∇θ log pθ (y |
+
+h)] = 0, so any prefix-conditioned baseline shift b(h) inde-pendent of y contributes zero expected update. Off-policy (q̸ = pθ ), however, this cancellation breaks: 
+
+Ey∼q(·| h)
+
+ − b(h) ∇θ log pθ (y | h)̸ = 0. (1) In group-relative RL such as GRPO (Shao et al., 2024; Liu et al., 2025) with token-mean loss aggregation, incorrect rea-soning chains are typically longer than correct ones, making the token-weighted average advantage persistently negative (Deng et al., 2025; Zhu et al., 2025). Under persistent nega-tive advantage skew, this baseline-shift drift in Equation (1) coherently pushes probability mass away from the rollout distribution and can accumulate across updates, driving KL divergence spikes and policy collapse. Existing remedies fall into two seemingly opposing paradigms. The first is multiplicative importance sam-pling (IS) , which reweights each token by the density ratio 1arXiv:2612.08480v1 [cs.LG] 5 Dec 2026 SN-Bridge: Stabilizing Off-Policy LLM RL via Joint Self-Normalization 
+
+pθ (y)/q (y) to restore baseline-shift invariance while target-ing pθ . Because this ratio is unbounded and heavy-tailed un-der staleness and TIM, practical pipelines recompute a prox-imal learner policy πold and stack ratio-clipping or masking heuristics such as PPO clipping (Schulman et al., 2017), truncated IS (Ionides, 2008), CISPO (MiniMax, 2025), or ICEPOP (Ling Team, 2025). The second is additive score centering (SC) (Marek & Ryabinin, 2026), which replaces the learner’s softmax baseline with q: its multiplicative weight stays identically 1, eliminating baseline-shift drift for arbitrary divergence. However, score centering anchors its update measure to the stale sampler q rather than shifting toward pθ (Marek & Ryabinin, 2026); moreover, standard Top-K implementations incur heavy per-token metadata and full-vocabulary softmax reductions, while Monte Carlo centering (Bai et al., 2026) removes Top-K truncation yet remains anchored to q.Our central observation is that importance sampling and score centering are endpoints of a single weighted-and-centered logit update family. Analyzing baseline-shift in-variance directly in logit space (Section 2), we derive a 
+
+Bridge-Distribution Master Equation (Theorem 2.1): aweighted-and-centered update is shift-invariant if and only if its multiplicative weight and additive baseline are jointly locked by one nonnegative measure Φ( pθ , q ). Choosing the geometric bridge Φγ = pγθ q1−γ (γ ∈ [0 , 1] ) interpo-lates smoothly from score centering ( γ = 0 ) to unclipped IS ( γ = 1 ). Two structural corollaries follow immediately: (i) clipping or masking importance weights while leaving the baseline at pθ breaks the weight–baseline lock and reintro-duces baseline-shift drift (Theorem 2.2); and (ii) under unit expected-weight normalization, uniformly bounded shift-invariant updates must access q beyond the single scalar probability q(y) (Theorem 2.3). This theory directly motivates our algorithm, Self-Normalized Shadow Bridge (SN-Bridge ). Alongside each emitted token, the rollout engine draws M independent 
+
+shadow tokens from q and transmits only their token IDs and scalar relative log-probabilities. Because the emitted token and its M shadows are exchangeable under q, jointly self-normalizing the bridge weights and empirical baseline over this (M +1) -token set yields an exact sample-level selection objective whose logit gradient is antisymmetric across token pairs. This single construction simultaneously delivers four properties: (1) exact finite-M baseline-shift invariance with a clean pairwise advantage signal; (2) uniformly bounded per-token logit updates without clipping hyperparameters; (3) loss-path cancellation of the log-partition function, re-moving full-vocabulary softmax and loss-side backward TP collectives; and (4) a single temperature γ ∈ [0 , 1] trading stale anchoring ( γ=0 ) against ratio variance ( γ=1 ), with 
+
+γ=0 .5 as a balanced default. 
+
+Summary of Contributions. 
+
+• Unified Bridge Theory (Section 2). We character-ize shift-invariant logit updates via a Master Equa-tion (Theorem 2.1), explaining clipped-IS drift (The-orem 2.2) and the scale-normalized weight–baseline trade-off (Theorem 2.3). • Self-Normalized Shadow Bridge (Section 3). We propose SN-Bridge , proving it is the exact logit gra-dient of a sampled-selection objective (Theorem 3.1) with finite-M shift invariance (Theorem 3.2), bounded logit updates (Theorem 3.3), loss-path log-partition cancellation (Theorem 3.4), and asymptotic conver-gence (Theorem 3.5). • Design Analysis of γ, M , and Sampling (Section 3.3, Section D.1). We analyze the γ trade-off, the dual role of M in variance vs. logit-update ceiling, and why coupled stratification inflates variance over i.i.d. shadow draws. • Asynchronous Dense and MoE Validation (Sec-tion 4). Controlled 4B and 30B-A3B MoE runs show large gains over clipped IS and, on 30B-A3B with-out router replay, +8 .65 pp over Top-32 SC across all seven benchmarks at 4× less metadata (with M and γ
+
+ablations in Section D.1). 
+
+## 2. Preliminaries and Unified Bridge Theory 
+
+2.1. The Push-Up / Push-Down Balance of Policy Gradients 
+
+Consider autoregressive policy optimization over a finite vocabulary V of size V = |V| . Given prompt x and pre-fix ht = ( x, y <t ), the learner policy produces pre-softmax logits z = zθ (ht) ∈ RV and distribution pθ (v | ht) = exp( zv )/Z (z), where Z(z) = P 
+
+> u∈V
+
+exp( zu). In decou-pled asynchronous RL, trajectories are generated by a be-havior policy q(· | ht) ∈ ∆( V) on separate inference en-gines, so q̸ = pθ under staleness, engine/quantization mis-match, and MoE routing divergence. Given a prompt group 
+
+{y(i)}Gi=1 with verifiable rewards, GRPO assigns strictly prompt-local advantages A(i) 
+
+> t
+
+= A(x, y (i)) with zero cross-prompt coupling. Fixing a prefix h and factoring out the scalar −A, every policy-gradient update acts on the logits through a single-token vector g(y; pθ , q ) ∈ RV (contributing −A (∇θ z)⊤g
+
+to the parameter gradient). For standard REINFORCE, dif-ferentiating log pθ (y | h) with respect to z gives 
+
+gREINFORCE (y) = δy
+
+|{z}  
+
+> push up y
+
+− pθ
+
+|{z} 
+
+> push down baseline
+
+, (2) 2SN-Bridge: Stabilizing Off-Policy LLM RL via Joint Self-Normalization 
+
+where δy ∈ { 0, 1}V is the one-hot indicator vector at to-ken y ((δy )v = I[v = y]). Intuitively, Equation (2) is a 
+
+tug-of-war over the vocabulary: it pushes up the logit of the sampled token y by +1 and pulls down every token 
+
+v proportionally to the baseline pθ (v), keeping total logit mass conserved ( 1⊤g = 0 ). When training is on-policy ( y ∼ pθ), the expected push-up vector Ey∼pθ [δy ] = pθ exactly matches the push-down baseline pθ, so Epθ [gREINFORCE ] = 0. When training is off-policy ( y ∼ q̸ = pθ), however, tokens arrive at rate 
+
+q while the baseline still pulls down at rate pθ, leaving a systematic imbalance Ey∼q [δy −pθ ] = q−pθ̸ = 0. Existing stabilizers each restore balance from one extreme: • Importance sampling (IS) rescales the push-up by 
+
+w(y) = pθ (y)/q (y) so that the expected push-up 
+
+Ey∼q [w(y)δy ] = pθ again matches the learner baseline 
+
+pθ .• Score centering (SC) leaves the weight at w(y) = 1 
+
+(so the expected push-up remains q) and instead moves the push-down baseline to m = q.This immediately suggests a third option: meet in the middle . Suppose we weight each sampled token by any 
+
+w(y) ≥ 0 and pull down against any baseline distribution 
+
+m ∈ ∆( V), forming g(y) = w(y)( δy − m). Under y ∼ q,the expected push-up vector is the weighted rollout measure 
+
+Φ( v) ≜ q(v)w(v), while the expected push-down vector is 
+
+Eq [w] m = ZΦm, where ZΦ ≜ P 
+
+> v
+
+Φ( v). Therefore, the tug-of-war balances identically if and only if the push-down baseline m equals the normalized effective measure Φ/Z Φ.
+
+2.2. The Bridge-Distribution Master Equation 
+
+Formalizing this tug-of-war gives three elementary axioms on a single-token update direction g(y; pθ , q ) ∈ RV (so that −A g (y) contributes to the logit gradient): (1) Logit-shift invariance (1⊤g = 0 , matching softmax’s invari-ance to constant logit shifts); (2) Baseline-shift invari-ance (Ey∼q [g(y)] = 0 for all pθ , q ∈ ∆( V), ensuring any prefix-conditioned advantage shift A 7 → A + b(h) leaves 
+
+Ey∼q [−A g (y) | h] unchanged); and (3) On-policy consis-tency (when pθ = q = p, g(y; p, p ) = c (δy − p) for some 
+
+c > 0). 
+
+Theorem 2.1 (Bridge-Distribution Master Equation) . Let 
+
+g(y) = w(y)( δy − m) be any weighted-and-centered logit update with w(y) ≥ 0, Ey∼q [w(y)] > 0, and 1⊤m = 1 .Then g satisfies Axioms 1 and 2 for all pθ , q ∈ ∆( V) if and only if there exists a nonnegative measure Φ( pθ , q ) ∈ RV
+
+> ≥0
+
+with supp(Φ) ⊆ supp( q) and ZΦ ≜ P 
+
+> v∈V
+
+Φ( v) > 0 such 
+
+Table 1. Unification of weighted-and-centered single-token off-policy updates via Equation (3). Here ∆y = log( pθ (y)/q (y)) and 
+
+σ is the logistic sigmoid.                                      
+
+> Bridge Φ( pθ, q )Weight wΦ(y)Baseline mΦMethod / Geometry
+> pθpθ(y)/q (y)pθUnclipped IS
+> q1qScore Centering
+> min( pθ, Cq )min( pθ/q, C )∝min( pθ, Cq )Centered Clipped IS
+> 2pθqpθ+q2σ(∆ y)∝2pθqpθ+qHarmonic / Barker
+> pγθq1−γ(pθ(y)/q (y)) γ∝pγθq1−γγ-Geometric Bridge
+
+that 
+
+gΦ(y) = 
+
+Φ( pθ , q )
+
+> y
+
+q(y)
+
+| {z }
+
+> wΦ(y)
+
+δy − Φ( pθ , q )
+
+ZΦ
+
+| {z }
+
+> mΦ
+
+ . (3) 
+
+Furthermore, gΦ satisfies Axiom 3 if and only if Φ( p, p ) ∝ p.
+
+The proof follows immediately from the push-up / push-down identity Ey∼q [w(y)( δy − m)] = Φ − ZΦm = 0 (full proof in Section A). Table 1 illustrates how standard off-policy estimators cor-respond to different choices of the nonnegative measure 
+
+Φ( pθ , q ) (cf. centered weighted scores in Marek & Ryabinin, 2026, App. A.2). While Theorem 2.1 permits any mea-sure supported on supp( q), choosing an interpolating fam-ily such as the γ-geometric (R´ enyi) bridge Φγ = pγθ q1−γ
+
+(γ ∈ [0 , 1] ) spans smoothly from Score Centering ( γ = 0 ), through the Hellinger geometric mean Φ0.5 = √pθ q (γ =0.5), to exact on-policy IS ( γ = 1 ). 
+
+2.3. Two Structural Corollaries 
+
+The weight–baseline lock of Theorem 2.1 yields two imme-diate structural consequences. 
+
+Corollary 2.2 (Weight–Baseline Mismatch in Clipped IS) .
+
+Let w′(y) ≥ 0 be any clipped, truncated, or masked impor-tance weight paired with the learner baseline m = pθ , and define Φ′(y) ≜ q(y)w′(y) with ZΦ′ = P 
+
+> v
+
+Φ′(v). Then 
+
+Ey∼q [w′(y)( δy − pθ )] = Φ ′ − ZΦ′ pθ , which vanishes if and only if Φ′ ∝ pθ .
+
+In words, clipping or masking w(y) alters the effective push-up measure from pθ to Φ′, but leaving the push-down base-line at pθ breaks Equation (3) and reintroduces baseline-shift drift; under persistent negative-advantage skew, this residual drift accumulates across updates. 
+
+Corollary 2.3 (Scale-Normalized Weight–Baseline Trade-Off) . Suppose gΦ satisfies Theorem 2.1 with unit expected weight normalization Ey∼q [wΦ(y)] = ZΦ = 1 
+
+(so Φ = mΦ ∈ ∆( V)). (a) If mΦ = pθ (no depen-dence on q), then wΦ(y) = pθ (y)/q (y) is unbounded as inf v∈supp( pθ ) q(v)/p θ (v) → 0. (b) Conversely, if 
+
+3SN-Bridge: Stabilizing Off-Policy LLM RL via Joint Self-Normalization 
+
+sup y,p θ ,q wΦ(y) ≤ C, then mΦ(v) ≤ Cq (v) for all v ∈ V ,so mΦ necessarily depends on q across V.
+
+The unit-scale normalization ZΦ = 1 rules out trivial global downscaling (e.g., Φ = (min v q(v)  
+
+> pθ(v)
+
+) pθ, which keeps 
+
+mΦ = pθ and wΦ ≤ 1 only by collapsing Eq [wΦ] → 0;Section A). Thus, non-degenerate, bounded, shift-invariant updates necessarily require a q-dependent baseline mΦ—which we next realize without full distributions or Top-K
+
+tables using just M shadow draws from q.
+
+## 3. Self-Normalized Shadow Bridge (SN-Bridge )
+
+3.1. Algorithm Formulation 
+
+Evaluating the γ-geometric bridge Equation (3) ( Φγ =
+
+pγθ q1−γ ) directly requires summing pθ (v)γ q(v)1−γ over the entire vocabulary, and (pθ (y)/q (y)) γ remains unbounded for γ > 0. SN-Bridge avoids both issues by drawing M
+
+independent shadow tokens X1, . . . , X M ∼ q(· | ht) along-side the emitted token X0 = yt and jointly self-normalizing the bridge weights and empirical baseline locally across those M +1 exchangeable draws. Concretely, at each token position t with prefix ht, behavior distribution q(· | ht), learner logits z ∈ RV , and prompt-local advantage A(X0):
+
+Rollout Side. Alongside the emitted trajectory token 
+
+X0 = yt ∼ q(· | ht), the sampler draws M ≥ 1 inde-pendent shadow tokens from the exact same distribution: 
+
+X1, . . . , X M
+
+> i.i.d.
+
+∼ q(· | ht), (4) and transmits only the M token IDs (X1, . . . , X M ) plus scalar relative log-probabilities ∆qk = log q(Xk) −
+
+log q(X0) (512 bits/token at M =8 , 4× smaller than Top-32). 
+
+Learner Side. Form the exchangeable (M +1) -tuple S =(X0, X 1, . . . , X M ). Given bridge temperature γ ∈ [0 , 1] ,we compute local (M +1) -way self-normalized weights ex-clusively over {zXk }Mk=0 :
+
+α(γ) 
+
+> k
+
+= softmax Mk=0 
+
+
+
+γ zXk − log q(Xk)
+
+=
+
+ pθ (Xk)/q (Xk)γ
+
+PMj=0 
+
+ pθ (Xj )/q (Xj )γ ∈ (0 , 1) . (5) Setting cM ≜ (M +1) 2 
+
+> M
+
+to normalize on-policy step size to 
+
+1 and denoting stop-gradient by sg[ ·], the SN-Bridge (γ)
+
+Algorithm 1 SN-Bridge (γ) Rollout and Learner Update 
+
+1: Input: Shadow count M , bridge temperature γ ∈ [0 , 1] .
+
+2: Rollout ( q): At each step t, sample X0 = yt ∼ q(· | ht)
+
+and X1, . . . , X M
+
+> i.i.d.
+
+∼ q(· | ht); store (X1: M , ∆q 
+
+> 1: M
+
+)
+
+where ∆qk = log q(Xk) − log q(X0).
+
+3: Learner (TP-sharded z ∈ RN ×Vshard ): 
+
+4: Compute prompt-local GRPO advantages A.
+
+5: Gather {zXk }Mk=0 across TP shards ( no grad ). 
+
+6: α(γ) ← softmax Mk=0 (γ(zXk − ∆qk)) with ∆q 
+
+> 0
+
+= 0 .
+
+7: wk ← − cM α(γ)0 α(γ) 
+
+> k
+
+(k ≥ 1), w0 ← − PMk=1 wk,
+
+cM = (M +1) 2 
+
+> M
+
+.
+
+8: Forward: s ← PMk=0 wkzXk (local gather + 1 scalar TP all reduce ). 
+
+9: Loss: L ← token -mean( −A · s) (zero-masked where 
+
+A = 0 ). 
+
+10: Backward: local scatter add on zshard (0 TP col-lectives). surrogate loss is 
+
+ℓSNB (S) = −A(X0) sg cM α(γ)0
+
+
+
+×
+
+
+
+zX0 −
+
+> M
+
+X
+
+> k=0
+
+sg α(γ)
+
+> k
+
+zXk
+
+
+
+. (6) Differentiating Equation (6) with respect to z ∈ RV yields a sparse semi-gradient with an antisymmetric pairwise de-composition: 
+
+gSNB (S) = −A(X0) cM α(γ)0
+
+
+
+δX0 −
+
+> M
+
+X
+
+> k=0
+
+α(γ) 
+
+> k
+
+δXk
+
+
+
+= −A(X0) cMMX
+
+> k=1
+
+α(γ)0 α(γ)
+
+> k
+
+ δX0 − δXk
+
+. (7) Thus a single implementation spans Monte Carlo Score Cen-tering ( γ=0 ), the Hellinger geometric bridge SN-Bridge 
+
+(γ=0 .5), and clip-free SN-IS (γ=1 .0). Algorithm 1 details the complete rollout and tensor-parallel (TP) sparse learner update. 
+
+3.2. Core Theoretical Properties 
+
+For every γ > 0, coupling α(γ)0 with the empirical baseline 
+
+P 
+
+> k
+
+α(γ) 
+
+> k
+
+δXk yields not merely a semi-gradient, but the exact 
+
+logit gradient of a sample-level selection objective. 
+
+Proposition 3.1 (Exact Sampled-Selection Objective) . For fixed q, sample S = ( X0, . . . , X M ), stop-gradient advan-tage A(X0), and any γ ∈ (0 , 1] ,
+
+gSNB (S) = ∇z
+
+
+
+− cM
+
+γ A(X0) α(γ)0 (S; z)
+
+
+
+. (8) 4SN-Bridge: Stabilizing Off-Policy LLM RL via Joint Self-Normalization 0.05 0.1 0.5 1 4 8 20 64    
+
+> 00.511.522.533.5
+> (1 ,1)
+> r=Mr=M2
+
+Density ratio r0 = pθ (y)/q (y) (log scale) Effective weight  weff  (r0)    
+
+> Unclipped IS ( r0)Score Centering ( γ=0 )
+> SN-IS (M=8 , γ =1 )
+> SN-Bridge (M=8 , γ =0 .5)
+
+(a) Varying γ at M =8 (typical shadow r1: M =1 ). 0.1 1 16 64 256 
+
+> 012345
+
+Density ratio r0 = pθ (y)/q (y) (log scale) Effective weight  weff  (r0)             
+
+> M=1 (ceiling 1.00 ×)
+> M=4 (ceiling 1.56 ×)
+> M=8 (ceiling 2.53 ×)
+> M=16 (ceiling 4.52 ×)
+
+(b) Varying M at γ=0 .5 (ceiling (M +1) 2 
+
+> 4M
+
+). 
+
+Figure 1. Typical-shadow response weff (r0) = (M +1) 2rγ   
+
+> 0
+> (rγ
+> 0+M)2
+
+(Theorem 3.3) calibrated at weff (1)=1 . (a) At M =8 , local self-normalization damps both tiny ratios ( r0 ≪ 1) and extreme outliers ( r0 ≫ M 1/γ ), with γ=0 .5 widening the peak from r0=M to r0=M 2. (b) At γ=0 .5,increasing M relaxes the implicit logit-update ceiling linearly ( (M +1) 2 
+
+> 4M
+
+: 1 .00 × → 4.52 ×), trading off O(1 /M ) variance reduction against weaker outlier damping (Section D.1). 
+
+Shifting by the constant 1  
+
+> M+1
+
+and taking γ → 0+ recov-ers exact Monte Carlo Score Centering −A(X0) δX0 −
+
+> 1
+> M
+
+PMk=1 δXk
+
+.
+
+Locally at each prefix, SN-Bridge maximizes the advantage-weighted conditional probability α(γ)0 of select-ing X0 over M i.i.d. competitors X1: M ∼ q under (pθ /q )γ .
+
+Theorem 3.2 (Exact Finite-M Baseline-Shift Invariance and Pairwise Signal) . For every finite M ≥ 1, γ ∈ [0 , 1] , and ar-bitrary pθ , q ∈ ∆( V), let S = ( X0, . . . , X M ) be exchange-able with marginal q, and write gSNB (S) = −A(X0) G(S).(a) ES [G(S)] = 0, so any prefix-conditioned shift b(h) in-dependent of X0 satisfies ES [( A(X0) + b(h)) G(S) | h] = 
+
+ES [A(X0) G(S) | h], and G(S) is supported strictly inside 
+
+supp( q) a.s. (b) Treating A(v) as the prefix-conditioned token advantage, exchangeability gives the symmetric pair-wise representation 
+
+ES
+
+gSNB (S) = − cM
+
+2
+
+> M
+
+X
+
+> k=1
+
+ES
+
+h
+
+α(γ)0 α(γ)
+
+> k
+
+·  A(X0) − A(Xk)  δX0 − δXk
+
+i
+
+.
+
+(9) Equation (9) shows why SN-Bridge learns cleanly with-out rolling out shadow continuations: updates are driven by pairwise advantage differences A(X0) − A(Xk) weighted by α(γ)0 α(γ) 
+
+> k
+
+, vanishing for any constant shift A ≡ b(h).Theorem 3.2 establishes exact finite-M baseline-shift invari-ance, rather than unbiasedness for ∇θ J(θ) under off-policy sampling (where finite-M normalization and γ < 1 intro-duce target bias). 
+
+Proposition 3.3 (Bounded Per-Token Logit Update) . For all M ≥ 1, γ ∈ [0 , 1] , and pθ , q ∈ ∆( V),
+
+∥gSNB (S)∥1 ≤ 2|A| cM α(γ)0
+
+ 1 − α(γ)0
+
+ ≤ (M + 1) 2
+
+2M |A|.
+
+(10) 
+
+Under the typical-shadow approximation rk ≜
+
+pθ (Xk)/q (Xk) ≈ 1 (k ≥ 1), the effective logit weight on token X0 with ratio r0 is 
+
+weff (r0) ≜ cM α(γ)0
+
+ 1 − α(γ)0
+
+ ≈ (M + 1) 2 rγ
+
+> 0
+
+ rγ 
+
+> 0
+
++ M 2 . (11) Equation (10) uniformly bounds the per-token logit update independent of extreme density ratios. Under the typical-shadow approximation (Figure 1), weff (1)=1 (with weff ≡ 1
+
+at γ=0 ), and for γ > 0 it vanishes as O(rγ 
+
+> 0
+
+) for r0 → 0 and 
+
+O(r−γ 
+
+> 0
+
+) for r0 → ∞ , peaking at r∗ 
+
+> 0
+
+= M 1/γ with ceiling   
+
+> (M+1) 2
+> 4M
+
+.
+
+Proposition 3.4 (Loss-Path log Z(z) Cancellation and Cal-ibration) . (a) The log-partition function log Z(z) cancels identically in both Equation (5) and Equation (6) , elimi-nating full-vocabulary exp / logsumexp and backward TP collectives in the loss path. (b) Under Theorem 3.2, for all 
+
+M ≥ 1, γ ∈ [0 , 1] , and arbitrary pθ , q ,
+
+ES
+
+h
+
+(M + 1) α(γ)0
+
+i
+
+≡ 1. (12) 
+
+Theorem 3.5 (Asymptotic Convergence to the γ-Bridge) . If 
+
+supp( pθ ) ⊆ supp( q) and ZΦγ = Eq [( pθ /q )γ ] < ∞, then for i.i.d. shadow draws X1, . . . , X M ∼ q independent of 
+
+X0, as M → ∞ ,
+
+gSNB (S) a.s.
+
+−−→ − A(X0)
+
+ZΦγ
+
+gΦγ (X0). (13) Proofs of all results in Section 3 appear in Section A. 5SN-Bridge: Stabilizing Off-Policy LLM RL via Joint Self-Normalization 
+
+3.3. Bias–Variance Trade-Off and Shadow Sampling Role of γ and M . Qualitatively, γ ∈ [0 , 1] trades stale anchoring ( γ=0 , weff ≡ 1, minimum ratio variance) against heavy-tailed ratio noise and a narrower typical-shadow peak 
+
+r∗ 
+
+> 0
+
+= M 1/γ as γ → 1. Thus γ=0 .5 provides a balanced default under large mismatch, while M trades O(1 /M )
+
+baseline variance against the logit-update ceiling (M +1) 2
+
+> 4M
+
+(Figure 1b, Section D.1). 
+
+Why Coupled Stratification Backfires. For the nor-malized γ=0 direction G = δX0 − ¯δX1: M (¯δX1: M ≜
+
+> 1
+> M
+
+PMk=1 δXk ), circularly coupling X0 with X1: M
+
+(cond strat ) forbids collisions on rare tokens q(v) ≤  
+
+> 1
+> M+1
+
+, making Cov( δX0 , ¯δX1: M ) negative and strictly inflat-ing variance over i.i.d. draws: 
+
+Var circular (Gv ) =  1 + 1
+
+> M
+
+q(v)
+
+>  1 + 1
+
+> M
+
+q(v) 1 − q(v) = Var iid (Gv )
+
+(14) (Section A). Empirically (Section 4.3), this degradation per-sists for γ > 0, making plain i.i.d. sampling (Equation (4)) both simpler and better-behaved. 
+
+## 4. Experiments 
+
+We evaluate SN-Bridge to answer three questions: 
+
+(Q1) Does SN-Bridge (γ=0 .5) improve stability and rea-soning accuracy over clipped IS and Top-32 Score Center-ing under identical high-staleness asynchronous settings on dense 4B and sparse 30B MoE models? (Q2) How sensi-tive is SN-Bridge to the bridge temperature γ, shadow count M , and shadow-sampling coupling (Equation (14))? 
+
+(Q3) Does SN-Bridge preserve exact self-calibration (Equation (12)) while reducing rollout metadata and loss-path learner overhead? 
+
+4.1. Experimental Setup 
+
+All experiments run on decoupled asynchronous clusters (separate async in verl ; Sheng et al., 2025) pairing 
+
+BF16 Megatron-LM learners (Shoeybi et al., 2019) with low-bit quantized SGLang rollout engines (Zheng et al., 2024) ( FP8 weights/activations and NVFP4 KV cache), leaving upstream verl unmodified. All runs use prompt-local GRPO advantages ( n=8 rollouts/prompt), token-mean aggregation, no KL or entropy penalty, AdamW (weight de-cay 0.1), and 768 mini-batch updates (full hyperparameters in Section C). 
+
+Unified Dense 4B and MoE 30B Protocol. We eval-uate Dense 4B ( Qwen3-4B-Base ; Yang et al., 2025, 
+
+16 ×RTX 5090) and MoE 30B ( Qwen3-30B-A3B-Base ,
+
+30 .5B/3.3B active, 128 experts top-8, Rollout Router Re-play Ma et al., 2026 disabled , 32 ×RTX 5090) under the exact same protocol: DAPO-12288/Val-128 (Yu et al., 2025), 8192 response budget, 16 prompts/update (512 /sync), sync=32 with warmup=1 (lag 32–63 ), 768 
+
+updates, and SN-Bridge (M =8 , γ =0 .5), with constant LR scaled by model size ( 1×10 −6 on 4B, 2×10 −6 on 30B). Both scales compare GRPO+ICEPOP (Ling Team, 2025), 
+
+Score Centering (Top-32) (Marek & Ryabinin, 2026), and 
+
+SN-Bridge (M =8 , γ =0 .5). 
+
+Downstream Evaluation. We evaluate base and step-768 checkpoints identically on both scales via BF16 SGLang and EvalScope (temperature=0.6 ,
+
+top p=0.95 , max tokens=8192 ) on MATH-500 
+
+(avg@4 ; Hendrycks et al., 2021; Lightman et al., 2024), 
+
+AMC 22--24 (avg@8 ), and AIME 24/25/26 , HMMT 25/26 (avg@16 ), with pass@k in Section D. 
+
+4.2. Main Results: High-Staleness Dense 4B and MoE 30B (Q1) 
+
+Table 2 reports held-out downstream accuracy ( avg@k )across all seven benchmarks, paired with training 
+
+Val-128 , reward, and ppo kl curves in Figures 2 and 3 (full training summaries and pass@k appear in Tables 7 and 8). 
+
+Training Dynamics (Figures 2 and 3). On Dense 4B, 
+
+GRPO+ICEPOP stalls early ( 30 .78% Last-5 ), whereas both shift-invariant methods learn steadily at low KL ( ≈
+
+0.024 ), with SN-Bridge peaking at 50 .00% (44 .53% 
+
+Last-5 , 0.466 reward) versus Top-32 SC ( 46 .09% peak, 
+
+41 .41% Last-5 , 0.428 reward). On MoE 30B without R3, off-policy divergence intensifies: GRPO+ICEPOP col-lapses ( 50 .00% → 23 .44% ); Top-32 SC plateaus ( 45 .00% 
+
+Last-5 , KL 0.158 mean / 0.617 max); SN-Bridge cuts KL by 4.9× (0.032 mean, 0.078 max) and climbs to 60 .16% 
+
+peak ( 55 .47% Last-5 , 0.585 reward). 
+
+Downstream Benchmarks (Table 2). On Dense 4B (KL ≈ 0.024 ), SN-Bridge (32 .69% avg@k ,
+
+51 .61% pass@k ) outperforms GRPO+ICEPOP (26 .49% ,
+
++6 .20 pp) and edges out Top-32 SC ( 31 .75% , +0 .95 pp) at 
+
+4× less metadata. On MoE 30B without R3, SN-Bridge 
+
+reaches 39 .31% avg@k (58 .62% pass@k , Table 8), outperforming Top-32 SC ( 30 .66% , +8 .65 pp avg@k 
+
+/ +13 .62 pp pass@k ) and GRPO+ICEPOP (27 .23% ,
+
++12 .08 pp avg@k / +13 .36 pp pass@k ) on all seven benchmarks. Full ablations over shadow count M and bridge temperature γ (including γ=0 MC Score Centering on both 4B and 30B) appear in Section D.1. 
+
+4.3. Ablations and Mechanism Validation (Q2) 
+
+Table 3 probes high-divergence stress ( DAPO-12288 ,
+
+sync=32 , 4K, lr =2 ×10 −6, where Plain GRPO collapses 6SN-Bridge: Stabilizing Off-Policy LLM RL via Joint Self-Normalization 0 256 512 768 015 30 45 
+
+Optimizer step Val-128 (%) 
+
+(a) Val-128 accuracy (%). 0 256 512 768 00.15 0.30.45 
+
+Optimizer step Reward (32-MA) (b) Training reward. 0 256 512 768 00.02 0.04 0.06 
+
+Optimizer step  
+
+> ppo kl  (16-MA)
+
+(c) Off-policy actor /ppo kl .SN-Bridge (M =8 , γ =0 .5) Score Centering (Top-32) GRPO + ICEPOP 
+
+Figure 2. Dense 4B high-staleness benchmark ( Qwen3-4B-Base , 8K CoT, sync=32 , lag 32–63, lr =1 ×10 −6). GRPO+ICEPOP stalls early ( 30 .78% Last-5 ); both shift-invariant methods learn stably at low KL ( ≈ 0.024 ), with SN-Bridge (M =8 , γ =0 .5) peaking at 50 .00% (44 .53% Last-5 , 0.466 reward) versus Top-32 SC ( 46 .09% peak, 41 .41% Last-5 ). In (c), ppo kl is against πold for ICEPOP and against q for SC/ SN-Bridge .
+
+Table 2. Downstream accuracy ( avg@k , %, BF16 SGLang, max tokens=8192 ; MATH-500 @4, AMC @8, AIME /HMMT @16) at step 768 ( sync=32 , lag 32–63, no R3 on 30B; pass@k in Table 8). 
+
+Method MATH-500 AMC 22--24 AIME24 AIME25 AIME26 HMMT25 HMMT26 Avg. 
+
+Dense 4B: Qwen3-4B-Base (max response 8192 , lr =1 × 10 −6, 16 ×RTX 5090) 
+
+Base 67 .45 33 .96 8.54 6.88 7.50 1.88 3.79 18 .57 
+
+GRPO + ICEPOP (3-policy) 80 .30 45 .80 16 .25 14 .79 14 .38 5.21 8.71 26 .49 
+
+Score Centering (Top-32) 84 .55 55 .32 23 .96 18 .12 14 .58 9.79 15 .91 31 .75 
+
+SN-Bridge (M =8 , γ =0 .5, ours) 85 .70 56 .72 20 .62 21 .88 20 .83 8.33 14 .77 32 .69 
+
+MoE 30B: Qwen3-30B-A3B-Base (no R3 replay , max response 8192 , lr =2 × 10 −6, 32 ×RTX 5090) 
+
+Base 75 .50 45 .34 16 .25 8.12 8.96 1.67 5.87 23 .10 
+
+GRPO + ICEPOP (3-policy) 79 .05 46 .92 19 .58 16 .46 15 .21 5.83 7.58 27 .23 
+
+Score Centering (Top-32) 84 .30 58 .96 26 .25 17 .08 13 .54 3.33 11 .17 30 .66 
+
+SN-Bridge (M =8 , γ =0 .5, ours) 88 .35 71 .27 32 .29 24 .79 28 .33 12 .71 17 .42 39 .31 
+
+Table 3. Controlled 4B mechanism checks under high-divergence stress and shadow-sampling coupling (full M and γ ablations in Section D.1).                                 
+
+> Variant Regime Window Final ppo kl
+> (a) High-divergence stress ( sync=32 , 4K, lr =2 ×10 −6)
+> Score Centering (Top-32) Stress 22 .56 24 .22 0.587
+> SN-Bridge (γ=0 .5, M =8 )Stress 31 .35 26 .56 0.140
+> SN-IS (γ=1 .0, M =8 )Stress 30 .01 4.69 0.192
+> (b) Shadow-sampling coupling ( sync=8 ,s80--96 )
+> SN-IS (iid →cond strat )Mild 75 .35 →74 .31 79 .69 →71 .09 +23%
+
+to 2.34% ) and shadow-sampling coupling (Equation (14)); full M and γ ablations across 4B and 30B appear in Section D.1. Under high-divergence stress, SN-Bridge 
+
+(γ=0 .5) outperforms both Score Centering (Top-32, which spikes to KL 6.38 ) and SN-IS (γ=1 .0, which degrades to 4.69% late in training). Coupled circular stratifica-tion ( cond strat , Equation (14)) inflates grad norm 
+
++18% and KL +23% while lowering accuracy ( 75 .35% →
+
+74 .31% , final 79 .69% → 71 .09% ). 
+
+4.4. Calibration and Systems Overhead (Q3) 
+
+Across 4B and 30B runs, the per-step mean of (M +1) α(γ)0
+
+matches Theorem 3.4(b) over 768 steps: 0.99999 (range 
+
+[0 .9993 , 1.0007] ) on 4B and 1.00001 ([0 .9992 , 1.0010] ) on 30B. On 30B-A3B (Table 4), SN-Bridge cuts metadata 
+
+Table 4. Measured 30B-A3B metadata and learner timing (V =151 ,936 , 32 ×RTX 5090; LM-head forward unfused; Step is cumulative training step time).                              
+
+> Method Bits/tok Loss Softmax Loss Bwd TP πold Upd (ms/tok) Step (h) GRPO + ICEPOP 32 Yes Yes 7.44 s0.0680 5.24
+> Score Centering (Top-32) 2048 Yes Yes 0.06 s0.0681 4.32
+> SN-Bridge (M=8 )512 No 00.06 s0.0617 5.19
+
+4× below Top-32 SC ( 512 vs. 2048 bits/tok), skips πold 
+
+recomputation ( 0.06 s vs. 7.44 s), and removes loss-path softmax and backward TP collectives; over 768 steps, it observes 9.4% lower per-token update time ( 0.0617 vs. 
+
+0.0681 ms/tok, reflecting both sparse loss and longer roll-outs), finishing in 5.19 h step time with 32% more tokens than SC ( 4.32 h). 
+
+## 5. Related Work 
+
+Asynchronous RLVR and Training–Inference Mismatch. 
+
+Large-scale RLVR (OpenAI, 2024; Shao et al., 2024; DeepSeek-AI, 2025; Yu et al., 2025; Yang et al., 2025; Khatri et al., 2026) pairs vLLM/SGLang (Kwon et al., 2023; Zheng et al., 2024) with Megatron-LM/FSDP (Shoeybi et al., 2019; Zhao et al., 2023) via HybridFlow/verl, AReaL, PipelineRL, and single-rollout trainers (Sheng et al., 2025; Fu et al., 2025; Pich´ e et al., 2025; Hou et al., 2026). En-7SN-Bridge: Stabilizing Off-Policy LLM RL via Joint Self-Normalization 0 256 512 768 015 30 45 60 
+
+> Optimizer step Val-128 (%)
+
+(a) Val-128 accuracy (%). 0 256 512 768 00.15 0.30.45 0.6 
+
+> Optimizer step Reward (32-MA)
+
+(b) Training reward. 0 256 512 768 00.10.20.3 
+
+> Optimizer step
+> ppo kl  (16-MA)
+
+(c) Off-policy actor /ppo kl .SN-Bridge (M =8 , γ =0 .5) Score Centering (Top-32) GRPO + ICEPOP 
+
+Figure 3. MoE 30B-A3B without R3 (8K CoT, sync=32 , lag 32–63, 32 ×RTX 5090). GRPO+ICEPOP collapses ( 50 .00% →23 .44% ); Top-32 SC plateaus ( 45 .00% Last-5 , KL 0.158 ); SN-Bridge (M =8 , γ =0 .5) cuts KL 4.9× to 0.032 and reaches 60 .16% peak (55 .47% Last-5 , 0.585 reward). In (c), ppo kl is vs. πold (ICEPOP) or q (SC/ SN-Bridge ). 
+
+gine differences, quantization, and staleness induce training– inference mismatch (TIM) (Yao et al., 2025; Zhong et al., 2026; Yu et al., 2026; Li et al., 2026; Dong et al., 2026), addressed on the systems side by FP16 (Qi et al., 2025), quantized stacks (Qiu et al., 2026; Xi et al., 2026; Gu et al., 2026), or R3 (Ma et al., 2026); SN-Bridge is purely algo-rithmic and complementary. 
+
+Importance Sampling and Negative-Advantage Dynam-ics. Standard off-policy stabilizers constrain ratios via trust regions (Schulman et al., 2015) or clipped/truncated IS (Schulman et al., 2017; Ionides, 2008; Shao et al., 2024). Because negative-advantage tokens dominate GRPO col-lapse (Liu et al., 2025; Deng et al., 2025; Zhu et al., 2025), recent work explores decoupled/masked clipping (DAPO, CISPO, ICEPOP; Yu et al., 2025; MiniMax, 2025; Ling Team, 2025), sequence-level or soft-adaptive ratios (GSPO, SAPO, VESPO; Zheng et al., 2025; Gao et al., 2025; Shen et al., 2026), tapered REINFORCE (Le Roux et al., 2025), and refined trust regions (Qi et al., 2026; Ritter et al., 2026). Theorem 2.2 explains this failure: modifying w(y) with 
+
+m = pθ breaks shift invariance. 
+
+Score Centering, Transport, and Monte Carlo Estima-tors. Score Centering (Marek & Ryabinin, 2026) cancels shift drift additively (noting weighted scores in App. A.2) while staying anchored to q; Regularized Score Centering (Bai et al., 2026) adds reverse-KL regularization and inde-pendent auxiliary sampling (§5.2) for MC centering. Con-currently, EPRO (Wang et al., 2026) (also Ye et al., 2026) uses a three-policy predictor ˆμθ ∝ μ0πθ /π 0 with Top-32 normalization and soft clipping. By contrast, SN-Bridge 
+
+jointly self-normalizes bridge weights and center over 
+
+(M +1) exchangeable draws, yielding a clip-free two-policy update with an exact selection objective and loss-path 
+
+log Z(z) cancellation. Unlike classical baselines (Williams, 1992; Greensmith et al., 2004; Ranganath et al., 2014), SNIS (Agapiou et al., 2017), sampled softmax (Jean et al., 2015), or MTM (Liu et al., 2000), coupling weight and center re-moves finite-M drift identically. 
+
+## 6. Conclusion and Limitations 
+
+We analyzed weighted-and-centered off-policy logit up-dates, showing that exact baseline-shift invariance locks weights and baselines via one measure Φ( pθ , q ). Instanti-ating Φγ = pγθ q1−γ over M i.i.d. shadow tokens yields 
+
+SN-Bridge (γ), the exact logit gradient of a sampled-selection objective with finite-M shift invariance, bounded logit updates, and loss-path log Z(z) cancellation. On 4B and 30B-A3B MoE (no R3), SN-Bridge strongly beats clipped IS; on 30B-A3B, it surpasses Top-32 SC by 
+
++8 .65 pp across all seven benchmarks at 4× less metadata. 
+
+Limitations and Future Work. (1) Fusing the LM-head projection zXk = h⊤ 
+
+> t
+
+WXk for full O(N dV ) →
+
+O(N dM ) forward savings remains systems follow-up. (2) SN-Bridge corrects token conditionals rather than prefix visitation mismatch. (3) Main runs use a single train-ing seed; multi-seed verification, comparing Regularized SC, and toggling R3 at 30B remain important next steps. 
+
+## References 
+
+Agapiou, S., Papaspiliopoulos, O., Sanz-Alonso, D., and Stuart, A. M. Importance sampling: Intrinsic dimension and computational cost. Statistical Science , 32(3):405– 431, 2017. doi: 10.1214/17-STS611. URL https: //doi.org/10.1214/17-STS611 .Bai, H., Ye, C., Zhang, X., Kumar, A., and Zhang, T. Regu-larized score centering. arXiv preprint arXiv:2611.21791 ,2026. URL https://arxiv.org/abs/2611.2 1791 .DeepSeek-AI. DeepSeek-R1: Incentivizing reasoning capa-bility in LLMs via reinforcement learning. arXiv preprint arXiv:2501.12948 , 2025. URL https://arxiv.or g/abs/2501.12948 .Deng, W., Ren, Y., Li, M., Sutherland, D. J., Li, X., and Thrampoulidis, C. On the effect of negative gra-dient in group relative deep reinforcement optimization. 8SN-Bridge: Stabilizing Off-Policy LLM RL via Joint Self-Normalization 
+
+In Advances in Neural Information Processing Systems (NeurIPS) , 2025. URL https://papers.neurips .cc/paper_files/paper/2025/hash/6ada f0cbeba11705d4ea67a62044f63d-Abstrac t-Conference.html .Dong, Y., Fu, K., Li, H., Zhu, X., Liu, Y., Shao, L., Ye, J., and Wang, Z. Probing RLVR training instability through the lens of objective-level hacking. In Proceedings of the 43rd International Conference on Machine Learning (ICML) , pp. 25788–25809, 2026. URL https://pr oceedings.mlr.press/v306/dong26b.html .Fu, W., Gao, J., Shen, X., Zhu, C., Mei, Z., He, C., Xu, S., Wei, G., Mei, J., Wang, J., Yang, T., Yuan, B., and Wu, Y. AReaL: A large-scale asynchronous reinforcement learning system for language reasoning. arXiv preprint arXiv:2505.24298 , 2025. URL https://arxiv.or g/abs/2505.24298 .Gao, C., Zheng, C., Chen, X.-H., Dang, K., Liu, S., Yu, B., Yang, A., Bai, S., Zhou, J., and Lin, J. Soft adaptive policy optimization. arXiv preprint arXiv:2511.20347 , 2025. URL https://arxiv.org/abs/2511.20347 .Greensmith, E., Bartlett, P. L., and Baxter, J. Variance reduc-tion techniques for gradient estimates in reinforcement learning. Journal of Machine Learning Research , 5:1471– 1530, 2004. URL https://www.jmlr.org/pap ers/v5/greensmith04a.html .Gu, H., Wang, H., Liu, J., Li, L., Zhu, Q., Liu, B., Xu, B., Wang, L., Yang, X., Lin, S., Han, S., and Guo, Y. QaRL: Rollout-aligned quantization-aware RL for fast and stable training under training–inference mismatch. In Findings of the Association for Computational Linguistics: ACL 2026 , pp. 17051–17064, 2026. doi: 10.18653/v1/2026.f indings-acl.841. URL https://aclanthology.o rg/2026.findings-acl.841/ .Hendrycks, D., Burns, C., Kadavath, S., Arora, A., Basart, S., Tang, E., Song, D., and Steinhardt, J. Measuring mathematical problem solving with the MATH dataset. In Proceedings of the Neural Information Processing Systems Track on Datasets and Benchmarks , 2021. URL 
+
+https://datasets-benchmarks-proceedin gs.neurips.cc/paper_files/paper/2021 /hash/be83ab3ecd0db773eb2dc1b0a17836 a1-Abstract-round2.html .Hou, Z., Li, Y., Tang, J., and Dong, Y. Single-rollout asyn-chronous optimization for agentic reinforcement learn-ing. arXiv preprint arXiv:2607.07508 , 2026. URL 
+
+https://arxiv.org/abs/2607.07508 .Ionides, E. L. Truncated importance sampling. Journal of Computational and Graphical Statistics , 17(2):295–311, 2008. URL https://doi.org/10.1198/1061 86008X320456 .Jean, S., Cho, K., Memisevic, R., and Bengio, Y. On using very large target vocabulary for neural machine transla-tion. In Proceedings of the 53rd Annual Meeting of the Association for Computational Linguistics and the 7th International Joint Conference on Natural Language Pro-cessing (Volume 1: Long Papers) , pp. 1–10, 2015. URL 
+
+https://aclanthology.org/P15-1001/ .Khatri, D., Madaan, L., Tiwari, R., Bansal, R., Duvvuri, V. S. S. S., Zaheer, M., Dhillon, I., Brandfonbrener, D., and Agarwal, R. The art of scaling reinforcement learn-ing compute for LLMs. In International Conference on Learning Representations (ICLR) , 2026. URL https: //proceedings.iclr.cc/paper_files/pa per/2026/hash/75ea88aca02640cca54c12 31db8cacdd-Abstract-Conference.html .Kwon, W., Li, Z., Zhuang, S., Sheng, Y., Zheng, L., Yu, C. H., Gonzalez, J. E., Zhang, H., and Stoica, I. Ef-ficient memory management for large language model serving with PagedAttention. In Symposium on Oper-ating Systems Principles (SOSP) , 2023. URL https: //arxiv.org/abs/2309.06180 .Le Roux, N., Bellemare, M. G., Lebensold, J., Bergeron, A., Greaves, J., Fr´ echette, A., Pelletier, C., Thibodeau-Laufer, E., Toth, S., and Work, S. Tapered off-policy REINFORCE: Stable and efficient reinforcement learning for LLMs. arXiv preprint arXiv:2503.14286 , 2025. URL 
+
+https://arxiv.org/abs/2503.14286 .Li, Y., Zhou, Y., and Lan, T. On the origin and evolution of training-inference mismatch in LLM reinforcement learning. arXiv preprint arXiv:2610.40945 , 2026. URL 
+
+https://arxiv.org/abs/2610.40945 .Lightman, H., Kosaraju, V., Burda, Y., Edwards, H., Baker, B., Lee, T., Leike, J., Schulman, J., Sutskever, I., and Cobbe, K. Let’s verify step by step. In International Conference on Learning Representations (ICLR) , 2024. URL https://proceedings.iclr.cc/pape r_files/paper/2024/file/aca97732e30b cf1303bc22ac3924fd16-Paper-Conference. pdf .Ling Team. Every step evolves: Scaling reinforcement learning for trillion-scale thinking model. arXiv preprint arXiv:2510.18855 , 2025. URL https://arxiv.or g/abs/2510.18855 .Liu, J. S., Liang, F., and Wong, W. H. The multiple-try method and local optimization in Metropolis sampling. 
+
+Journal of the American Statistical Association , 95(449): 121–134, 2000. doi: 10.1080/01621459.2000.10473908. 9SN-Bridge: Stabilizing Off-Policy LLM RL via Joint Self-Normalization 
+
+URL https://doi.org/10.1080/01621459 .2000.10473908 .Liu, Z., Chen, C., Li, W., Qi, P., Pang, T., Du, C., Lee, W. S., and Lin, M. Understanding R1-Zero-like training: A critical perspective. arXiv preprint arXiv:2503.20783 ,2025. URL https://arxiv.org/abs/2503.2 0783 .Ma, W., Zhang, H., Zhao, L., Song, Y., Wang, Y., Sui, Z., and Luo, F. Stabilizing MoE reinforcement learning by aligning training and inference routers. In Proceedings of the 43rd International Conference on Machine Learning (ICML) , 2026. URL https://arxiv.org/abs/25 10.11370 . arXiv:2510.11370. Marek, M. and Ryabinin, M. Score centering stabi-lizes off-policy reinforcement learning. arXiv preprint arXiv:2609.20807 , 2026. URL https://arxiv.or g/abs/2609.20807 .MiniMax. MiniMax-M1: Scaling test-time compute efficiently with lightning attention. arXiv preprint arXiv:2506.13585 , 2025. URL https://arxiv.or g/abs/2506.13585 .OpenAI. OpenAI o1 system card. arXiv preprint arXiv:2412.16720 , 2024. URL https://arxiv.or g/abs/2412.16720 .Pich´ e, A., Kamalloo, E., Pardinas, R., Chen, X., and Bah-danau, D. PipelineRL: Faster on-policy reinforcement learning for long sequence generation. arXiv preprint arXiv:2509.19128 , 2025. URL https://arxiv.or g/abs/2509.19128 .Qi, P., Liu, Z., Zhou, X., Pang, T., Du, C., Lee, W. S., and Lin, M. Defeating the training-inference mismatch via FP16. arXiv preprint arXiv:2510.26788 , 2025. URL 
+
+https://arxiv.org/abs/2510.26788 .Qi, P., Zhou, X., Liu, Z., Pang, T., Du, C., Lin, M., and Lee, W. S. Rethinking the trust region in LLM reinforcement learning. arXiv preprint arXiv:2602.04879 , 2026. URL 
+
+https://arxiv.org/abs/2602.04879 .Qiu, Z., Yu, S., Zhang, J., Zhang, S., Huang, X., Yang, J., and Lai, J. FP8-RL: A practical and stable low-precision stack for LLM reinforcement learning. arXiv preprint arXiv:2601.18150 , 2026. URL https://arxiv.or g/abs/2601.18150 .Ranganath, R., Gerrish, S., and Blei, D. Black box varia-tional inference. In Proceedings of the 17th International Conference on Artificial Intelligence and Statistics (AIS-TATS) , pp. 814–822, 2014. URL https://procee dings.mlr.press/v33/ranganath14.html .Ritter, D., Oertell, O., Guo, B., Chang, J., Brantley, K., and Sun, W. LLMs can learn to reason via off-policy RL. 
+
+arXiv preprint arXiv:2602.19362 , 2026. URL https: //arxiv.org/abs/2602.19362 .Schulman, J., Levine, S., Abbeel, P., Jordan, M., and Moritz, P. Trust region policy optimization. In Proceedings of the 32nd International Conference on Machine Learning (ICML) , pp. 1889–1897, 2015. URL https://proc eedings.mlr.press/v37/schulman15.html .Schulman, J., Wolski, F., Dhariwal, P., Radford, A., and Klimov, O. Proximal policy optimization algorithms. 
+
+arXiv preprint arXiv:1707.06347 , 2017. URL https: //arxiv.org/abs/1707.06347 .Shao, Z., Wang, P., Zhu, Q., Xu, R., Song, J., Bi, X., Zhang, H., Zhang, M., Li, Y. K., Wu, Y., and Guo, D. DeepSeek-Math: Pushing the limits of mathematical reasoning in open language models. arXiv preprint arXiv:2402.03300 ,2024. URL https://arxiv.org/abs/2402.0 3300 .Shen, G., Zhao, C., Cheng, X., Huang, L., and Yu, X. VESPO: Variational sequence-level soft policy optimiza-tion for stable off-policy LLM training. arXiv preprint arXiv:2602.10693 , 2026. URL https://arxiv.or g/abs/2602.10693 .Sheng, G., Zhang, C., Ye, Z., Wu, X., Zhang, W., Zhang, R., Peng, Y., Lin, H., and Wu, C. HybridFlow: A flexible and efficient RLHF framework. In Proceedings of the European Conference on Computer Systems (EuroSys) ,2025. URL https://doi.org/10.1145/3689 031.3696075 .Shoeybi, M., Patwary, M., Puri, R., LeGresley, P., Casper, J., and Catanzaro, B. Megatron-LM: Training multi-billion parameter language models using model paral-lelism. arXiv preprint arXiv:1909.08053 , 2019. URL 
+
+https://arxiv.org/abs/1909.08053 .Wang, Y., Yang, C., Liu, Y., and Wang, Z. EPRO: Ro-bust policy optimization through an imperfect execution-policy predictor. arXiv preprint arXiv:2611.32810 , 2026. URL https://arxiv.org/abs/2611.32810 .Williams, R. J. Simple statistical gradient-following al-gorithms for connectionist reinforcement learning. Ma-chine Learning , 8(3–4):229–256, 1992. URL https: //doi.org/10.1007/BF00992696 .Xi, H., Ruan, C., Liao, P., Lin, Y., Cai, H., Zhao, Y., Yang, S., Keutzer, K., Han, S., and Zhu, L. Jet-RL: Enabling on-policy FP8 reinforcement learning with uni-fied training and rollout precision flow. arXiv preprint arXiv:2601.14243 , 2026. URL https://arxiv.or g/abs/2601.14243 .10 SN-Bridge: Stabilizing Off-Policy LLM RL via Joint Self-Normalization 
+
+Yang, A., Li, A., Yang, B., Zhang, B., Hui, B., Zheng, B., Yu, B., Gao, C., Huang, C., Lv, C., et al. Qwen3 technical report. arXiv preprint arXiv:2505.09388 , 2025. URL 
+
+https://arxiv.org/abs/2505.09388 .Yao, F., Liu, L., Zhang, D., Dong, C., Shang, J., and Gao, J. On the rollout-training mismatch in modern RL sys-tems. In NeurIPS Workshop on Optimization for Machine Learning (OPT) , 2025. URL https://www.opt-m l.org/papers/2025/paper116.pdf .Ye, C., Zhang, X., Hao, Y., Yu, Z., Zhang, Z., Gullapalli, A., Chen, H., Huang, J., and Zhang, T. Adaptive layerwise perturbation: Unifying off-policy corrections for LLM RL. arXiv preprint arXiv:2603.19470 , 2026. URL http s://arxiv.org/abs/2603.19470 .Yu, Q., Zhang, Z., Zhu, R., Yuan, Y., Zuo, X., Yue, Y., Dai, W., Fan, T., Liu, G., Liu, L., et al. DAPO: An open-source LLM reinforcement learning system at scale. 
+
+arXiv preprint arXiv:2503.14476 , 2025. URL https: //arxiv.org/abs/2503.14476 .Yu, T., Zhao, K., Li, S., Yang, Y., Jenkins, P., Zhang, W., and Killian, T. W. Rethinking training-inference mismatch in LLM reinforcement learning: Where it arises and how to correct it. arXiv preprint arXiv:2609.32444 , 2026. URL 
+
+https://arxiv.org/abs/2609.32444 .Zhao, Y., Gu, A., Varma, R., Luo, L., Huang, C.-C., Xu, M., Wright, L., Shojanazeri, H., Ott, M., Shleifer, S., et al. PyTorch FSDP: Experiences on scaling fully sharded data parallel. Proceedings of the VLDB Endowment , 16(12): 3848–3860, 2023. URL https://www.vldb.org /pvldb/vol16/p3848-huang.pdf .Zheng, C., Liu, S., Li, M., Chen, X.-H., Yu, B., Gao, C., Dang, K., Liu, Y., Men, R., Yang, A., Zhou, J., and Lin, J. Group sequence policy optimization. arXiv preprint arXiv:2507.18071 , 2025. URL https://arxiv.or g/abs/2507.18071 .Zheng, L., Yin, L., Xie, Z., Sun, C., Huang, J., Yu, C. H., Cao, S., Kozyrakis, C., Stoica, I., Gonzalez, J. E., Barrett, C., and Sheng, Y. SGLang: Efficient execution of struc-tured language model programs. In Advances in Neural Information Processing Systems (NeurIPS) , 2024. URL 
+
+https://proceedings.neurips.cc/paper _files/paper/2024/hash/724be4472168f 31ba1c9ac630f15dec8-Abstract-Confere nce.html .Zhong, T., Ling, N., Pi, Y., Wei, Z., Yu, T., Fox, G., Wu, P., and Yu, X. Diagnosing training inference mismatch in LLM reinforcement learning via a zero-mismatch ref-erence. arXiv preprint arXiv:2605.14220 , 2026. URL 
+
+https://arxiv.org/abs/2605.14220 .Zhu, X., Xia, M., Wei, Z., Chen, W.-L., Chen, D., and Meng, Y. The surprising effectiveness of negative reinforcement in LLM reasoning. arXiv preprint arXiv:2506.01347 ,2025. URL https://arxiv.org/abs/2506.0 1347 .11 SN-Bridge: Stabilizing Off-Policy LLM RL via Joint Self-Normalization 
+
+## A. Additional Proofs and Theoretical Derivations 
+
+A.1. Proof of Theorem 2.1 and Theorem 2.3 
+
+Proof of Theorem 2.1. Shift invariance follows from 1⊤(δy − m) = 1 − 1⊤m = 0 . For sufficiency of Equation (3), taking the expectation under y ∼ q over supp( q) ⊇ supp(Φ) gives 
+
+Ey∼q
+
+gΦ(y) = X
+
+> y∈supp( q)
+
+Φ( y)
+
+
+
+δy − Φ
+
+ZΦ
+
+
+
+= Φ − ZΦ
+
+Φ
+
+ZΦ
+
+= 0. (15) Conversely, if Ey∼q [w(y)( δy − m)] = 0, defining Φ( y) ≜ q(y)w(y) ≥ 0 gives supp(Φ) ⊆ supp( q), ZΦ = Eq [w] > 0,and Φ = ZΦm, which uniquely locks m = Φ /Z Φ. At pθ = q = p, wΦ(y) is constant in y iff Φ( p, p ) ∝ p, yielding 
+
+mΦ = p.
+
+Proof of Theorem 2.3. Under ZΦ = Ey∼q [wΦ(y)] = 1 , Theorem 2.1 gives Φ = mΦ ∈ ∆( V) and wΦ(y) = mΦ(y)/q (y)
+
+on supp( q). Part (a): setting mΦ = pθ yields wΦ(y) = pθ (y)/q (y), which diverges as inf v∈supp( pθ ) q(v)/p θ (v) → 0.Part (b): if wΦ(v) ≤ C for all v ∈ supp( q), then mΦ(v) = q(v)wΦ(v) ≤ Cq (v) for every v ∈ V , so mΦ cannot be independent of q. Note that the unit-scale condition ZΦ = 1 is essential: without it, the globally downscaled measure 
+
+Φ( v) = a(pθ , q ) pθ (v) with a(pθ , q ) = min u q(u)  
+
+> pθ(u)
+
+yields mΦ = pθ (independent of q) and wΦ(v) ≤ 1, at the cost of collapsing the expected update scale Eq [wΦ] = a(pθ , q ) → 0 whenever any single token has q(u) ≪ pθ (u).
+
+A.2. Proof of Theorem 3.1 and Theorem 3.2 
+
+Proof of Theorem 3.1. Write sk(z) ≜ γ(zXk − log q(Xk)) so that α(γ) 
+
+> k
+
+= exp( sk)/ PMj=0 exp( sj ). By the chain rule,  
+
+> ∂α (γ)0
+> ∂s j
+
+= α(γ)0 (I[j = 0] − α(γ) 
+
+> j
+
+) and ∇z sj = γ δ Xj , hence 
+
+∇z α(γ)0 = γ α (γ)0 δX0 −
+
+> M
+
+X
+
+> k=0
+
+α(γ) 
+
+> k
+
+δXk
+
+!
+
+. (16) Multiplying by − cM 
+
+> γ
+
+A(X0) (for fixed A(X0)) yields ∇z
+
+− cM 
+
+> γ
+
+A(X0)α(γ)0
+
+ = gSNB (S) identically. For γ → 0+, expanding 
+
+α(γ)0 = 1  
+
+> M+1
+
++ γM +1 
+
+ u0 − 1 
+
+> M+1
+
+PMk=0 uk
+
+ + O(γ2) where uk ≜ zXk − log q(Xk) and multiplying by − cM 
+
+> γ
+
+A(X0) = 
+
+− (M +1) 2 
+
+> M γ
+
+A(X0) gives the limit −A(X0) u0 − 1
+
+> M
+
+PMk=1 uk
+
+, whose logit gradient is −A(X0) δX0 − 1
+
+> M
+
+PMk=1 δXk
+
+.
+
+Proof of Theorem 3.2. For part (a), by exchangeability of S = ( X0, . . . , X M ) and permutation equivariance of α(γ) 
+
+> j
+
+, every 
+
+vj ≜ α(γ) 
+
+> j
+
+(δXj − PMk=0 α(γ) 
+
+> k
+
+δXk ) is identically distributed. Averaging over j = 0 , . . . , M and using PMj=0 α(γ) 
+
+> j
+
+= 1 gives 
+
+E[v0] = 1
+
+M + 1 E
+
+
+
+> M
+
+X
+
+> j=0
+
+α(γ) 
+
+> j
+
+δXj −
+
+> M
+
+X
+
+> k=0
+
+α(γ) 
+
+> k
+
+δXk
+
+ = 0, (17) so ES [G(S)] = cM E[v0] = 0 and hence ES [( A(X0) + b(h)) G(S) | h] = ES [A(X0)G(S) | h]. Support invariance follows from Xk ∈ supp( q) a.s. For part (b), starting from Equation (7), gSNB (S) = −cM
+
+PMk=1 A(X0)α(γ)0 α(γ) 
+
+> k
+
+(δX0 − δXk ).For each k ∈ { 1, . . . , M }, swapping indices 0 ↔ k leaves the joint distribution of S and the symmetric product α(γ)0 α(γ)
+
+> k
+
+invariant while negating δX0 − δXk , so 
+
+ES
+
+h
+
+A(X0)α(γ)0 α(γ) 
+
+> k
+
+(δX0 − δXk )
+
+i
+
+= −ES
+
+h
+
+A(Xk)α(γ)0 α(γ) 
+
+> k
+
+(δX0 − δXk )
+
+i
+
+. (18) Averaging the two equal expectations yields Equation (9). 
+
+A.3. Proof of Theorem 3.3 and Theorem 3.4 
+
+Proof of Theorem 3.4. Part (a) holds by shift invariance of softmax (subtracting γ log Z(z) from every argument leaves α(γ)
+
+> k
+
+unchanged) and PMk=0 α(γ) 
+
+> k
+
+= 1 (canceling log Z(z) in zX0 −P 
+
+> k
+
+α(γ) 
+
+> k
+
+zXk ). For (b), exchangeability of S = ( X0, . . . , X M )
+
+implies identical marginals for α(γ) 
+
+> k
+
+, so (M + 1) E[α(γ)0 ] = E[PMk=0 α(γ) 
+
+> k
+
+] = 1 .12 SN-Bridge: Stabilizing Off-Policy LLM RL via Joint Self-Normalization 
+
+Proof of Theorem 3.3. Using δX0 − PMk=0 α(γ) 
+
+> k
+
+δXk = (1 − α(γ)0 )δX0 − PMk=1 α(γ) 
+
+> k
+
+δXk and PMk=1 α(γ) 
+
+> k
+
+= 1 − α(γ)0 ≥ 0,the triangle inequality gives 
+
+δX0 −
+
+> M
+
+X
+
+> k=0
+
+α(γ) 
+
+> k
+
+δXk
+
+> 1
+
+≤ (1 − α(γ)0 ) + 
+
+> M
+
+X
+
+> k=1
+
+α(γ) 
+
+> k
+
+= 2(1 − α(γ)0 ). (19) Multiplying by |A| cM α(γ)0 yields ∥gSNB (S)∥1 ≤ 2|A| cM α(γ)0 (1 −α(γ)0 ). Since α(γ)0 ∈ (0 , 1) , maximizing u(1 −u) ≤ 14 at 
+
+u = 12 yields the uniform upper bound cM 
+
+> 2
+
+|A| = (M +1) 2 
+
+> 2M
+
+|A|. For the effective response weff (r0), write rk ≜ pθ (Xk)/q (Xk)
+
+so that α(γ)0 = rγ  
+
+> 0
+> rγ
+> 0+PMk=1 rγk
+
+. Substituting the typical value rk ≈ 1 for k = 1 , . . . , M yields α(γ)0 ≈ rγ  
+
+> 0
+> rγ
+> 0+M
+
+and 1 − α(γ)0 ≈  
+
+> Mrγ
+> 0+M
+
+, hence 
+
+weff (r0) = (M + 1) 2
+
+M α(γ)0 (1 − α(γ)0 ) ≈ (M + 1) 2 rγ
+
+> 0
+
+(rγ 
+
+> 0
+
++ M )2 . (20) Differentiating with respect to r0 gives w′ 
+
+> eff
+
+(r0) = ( M + 1) 2γr γ−10    
+
+> M−rγ
+> 0
+> (rγ
+> 0+M)3
+
+, which (for γ > 0) vanishes uniquely at 
+
+r0 = M 1/γ with maximum value (M +1) 2 
+
+> 4M
+
+and evaluates to weff (1) = 1 , w′ 
+
+> eff
+
+(1) = γ M −1  
+
+> M+1
+
+.
+
+A.4. Proof of Theorem 3.5 
+
+Proof. Fix X0 ∈ supp( q) and let r(v) ≜ pθ (v)/q (v). For i.i.d. shadow samples X1, . . . , X M ∼ q independent of X0,define the empirical averages 
+
+bZM ≜ 1
+
+M + 1 
+
+> M
+
+X
+
+> j=0
+
+r(Xj )γ , bNM ≜ 1
+
+M + 1 
+
+> M
+
+X
+
+> k=0
+
+r(Xk)γ δXk . (21) By the Strong Law of Large Numbers and the assumption ZΦγ = Eq [r(X)γ ] < ∞, as M → ∞ we have bZM
+
+> a.s.
+
+−−→ ZΦγ > 0
+
+and bNM
+
+> a.s.
+
+−−→ P 
+
+> v∈V
+
+q(v)r(v)γ δv = Φ γ coordinatewise in RV . Therefore, 
+
+(M + 1) α(γ)0 = r(X0)γ
+
+bZM
+
+> a.s.
+
+−−→ r(X0)γ
+
+ZΦγ
+
+,
+
+> M
+
+X
+
+> k=0
+
+α(γ) 
+
+> k
+
+δXk = bNM
+
+bZM
+
+> a.s.
+
+−−→ Φγ
+
+ZΦγ
+
+= mΦγ . (22) Since M +1  
+
+> M
+
+→ 1, multiplying (M + 1) α(γ)0 · M +1  
+
+> M
+
+= cM α(γ)0 by −A(X0)( δX0 − PMk=0 α(γ) 
+
+> k
+
+δXk ) yields gSNB (S) a.s.
+
+−−→− A(X0)
+
+> ZΦγ
+
+r(X0)γ (δX0 − mΦγ ) = − A(X0)
+
+> ZΦγ
+
+gΦγ (X0).
+
+A.5. Variance Analysis of Coupled Circular Stratification ( cond strat )
+
+Consider the normalized γ = 0 update direction Gv ≜ I[X0 = v] − ¯δX1: M (v), where ¯δX1: M (v) ≜ 1
+
+> M
+
+PMk=1 I[Xk = v]
+
+averages over the M shadow draws only (so E[Gv ] = 0 ). Under plain i.i.d. sampling ( X0, . . . , X M
+
+> i.i.d.
+
+∼ q), I[X0 = v] and 
+
+¯δX1: M (v) are independent, yielding 
+
+Var iid (Gv ) = Var( I[X0 = v]) + Var( ¯δX1: M (v)) = 
+
+
+
+1 + 1
+
+M
+
+
+
+q(v) 1 − q(v). (23) Now consider the cyclically invariant circular stratified coupling Uk = ( U0 + kM +1 ) mod 1 with U0 ∼ Unif[0 , 1) and 
+
+Xk = F −1 
+
+> q
+
+(Uk) for k = 0 , . . . , M . For any rare token v ∈ V with q(v) ≤ 1  
+
+> M+1
+
+, the CDF interval of v has width 
+
+q(v) ≤ 1  
+
+> M+1
+
+, so at most one point of the equispaced grid {U0, . . . , U M } can fall into the interval of v. Consequently, the events {X0 = v}, . . . , {XM = v} are mutually exclusive (each with probability q(v)), giving Cov( I[X0 = v], I[Xk =
+
+v]) = −q(v)2 < 0 for k ≥ 1 and Gv ∈ { +1 , − 1 
+
+> M
+
+, 0} with probabilities q(v), M q (v), and 1 − (M + 1) q(v), respectively. Therefore, 
+
+Var circular (Gv ) = E[G2 
+
+> v
+
+] = 1 2 · q(v) + 
+
+ 1
+
+M
+
+2
+
+· M q (v) = 
+
+
+
+1 + 1
+
+M
+
+
+
+q(v) > Var iid (Gv ). (24) 13 SN-Bridge: Stabilizing Off-Policy LLM RL via Joint Self-Normalization 
+
+Thus circular coupling strictly increases coordinatewise variance on every token with q(v) ≤ 1  
+
+> M+1
+
+for γ = 0 . (Note that if one instead wrote the (M + 1) -token average ˆpS = 1 
+
+> M+1
+
+PMj=0 δXj including X0, the self-term gives Cov( I[X0 =
+
+v], ˆpS (v)) = q(v)  
+
+> M+1
+
+− q(v)2 ≥ 0, while the scaled difference M +1  
+
+> M
+
+(δX0 − ˆpS ) ≡ G has the exact same inflated variance above.) For general γ > 0 with random α(γ) 
+
+> k
+
+and stochastic advantages, Table 3(b) empirically confirms that cond strat 
+
+increases gradient norm and KL while lowering accuracy relative to plain i.i.d. shadow sampling. 
+
+## B. Relation to Explicit KL Regularization 
+
+Practical off-policy RL methods often add an explicit unweighted KL penalty +βD KL (β > 0) to REINFORCE or Score Centering (e.g., StableReinforce -style objectives and Regularized Score Centering; Bai et al., 2026). Here we show step by step (i) why explicit +βD KL lies outside the zero-drift family of Theorem 2.1, and (ii) what exact stationary target policy p∗ 
+
+> θ
+
+each regularized loss optimizes. 
+
+Logit-Space KL Gradients. Since ∇z log pθ (y) = δy − pθ and ∇z pθ (v) = pθ (v)( δv − pθ ), the logit gradients of the Forward KL DKL (q∥pθ ) = P 
+
+> v
+
+q(v) log q(v)  
+
+> pθ(v)
+
+and Reverse KL DKL (pθ ∥πref ) = P 
+
+> v
+
+pθ (v) log pθ (v)  
+
+> πref (v)
+
+are 
+
+∇z DKL (q ∥ pθ ) = − X
+
+> v∈V
+
+q(v)( δv − pθ ) = pθ − q, (25) 
+
+∇z DKL (pθ ∥ πref ) = X
+
+> v∈V
+
+pθ (v)
+
+
+
+log pθ (v)
+
+πref (v) + 1 
+
+
+
+(δv − pθ ) = Cov pθ
+
+
+
+log pθ
+
+πref 
+
+, δ y
+
+
+
+. (26) From Equation (25), Score Centering is equivalent to an advantage-weighted Forward-KL surrogate LSC (y) =
+
+−A(y)[log pθ (y) + DKL (q∥pθ )] , whose gradient is 
+
+∇z LSC (y) = −A(y)(δy − pθ ) + ( pθ − q) = −A(y)( δy − q). (27) Because this Forward-KL term is multiplied by −A(y), it is linear in A(y) and eliminates baseline-shift drift (Ey∼q [−b(h)( δy − q)] = 0 for any constant shift b(h)), placing it inside Theorem 2.1 with Φ = q. By contrast, adding an 
+
+unweighted penalty +βD KL injects an A-independent restoring gradient that does not vanish at A ≡ 0; although adding an 
+
+A-independent term to an already shift-invariant estimator preserves invariance to constant advantage shifts, the combined update lies outside the homogeneous form of Theorem 2.1 and instead defines a regularized stationary target p∗ 
+
+> θ
+
+where 
+
+Ey∼q [g(y)] = 0.Let ¯A ≜ Ey∼q [A(y)] . Solving Ey∼q [g(y)] = 0 coordinatewise yields three candidate stationary policies (when feasible on the interior of ∆( V)): 
+
+1. Plain Off-Policy REINFORCE +βD KL (q∥pθ ). Using Equation (25) and adding/subtracting ¯Aq ,
+
+Ey∼q
+
+ − A(y)( δy − pθ ) + β(pθ − q) = − X
+
+> v
+
+q(v)A(v)δv + ¯A p θ + β(pθ − q)= − X
+
+> v
+
+q(v) A(v) − ¯Aδv + ( ¯A + β)( pθ − q) = 0. (28) When β + ¯A̸ = 0 , setting coordinate v to zero gives −q(v)( A(v) − ¯A) + ( ¯A + β)( p∗ 
+
+> θ
+
+(v) − q(v)) = 0 , so 
+
+p∗ 
+
+> θ
+
+(v) = q(v)
+
+
+
+1 + A(v) − ¯Aβ + ¯A
+
+
+
+, (29) which defines a valid interior stationary policy only when p∗ 
+
+> θ
+
+(v) > 0 for all v ∈ supp( q). Because plain REINFORCE is not drift-free, its effective regularization weight βeff = β + ¯A is corrupted by the advantage mean ¯A: under persistent negative-advantage skew ( ¯A < −β), βeff flips sign into repulsive anti-KL divergence and can destabilize training. 14 SN-Bridge: Stabilizing Off-Policy LLM RL via Joint Self-Normalization 
+
+2. Score Centering +βD KL (q∥pθ ). Replacing (δy − pθ ) by (δy − q) cancels the ¯A(pθ − q) drift identically: 
+
+Ey∼q
+
+ − A(y)( δy − q) + β(pθ − q) = − X
+
+> v
+
+q(v)A(v)δv + ¯A q + β(pθ − q)= − X
+
+> v
+
+q(v) A(v) − ¯Aδv + β(pθ − q) = 0. (30) Setting coordinate v to zero yields 
+
+p∗ 
+
+> θ
+
+(v) = q(v)
+
+
+
+1 + A(v) − ¯Aβ
+
+
+
+, (31) which lies on the probability simplex whenever β ≥ max v ( ¯A − A(v)) . This restores exact invariance to constant advantage shifts ( A 7 → A + c) and is the exact unbiased gradient of the first-order linearized trust-region objective 
+
+max θ Eq [( A(y) − ¯A) log pθ (y)] − βD KL (q∥pθ ) anchored around q.
+
+3. Bridge Estimators with Reverse-KL-Shaped Advantage. Adding an external Reverse-KL gradient Equation (26) to exact IS ( γ = 1 ) gives − Cov pθ (A − β log pθ 
+
+> πref
+
+, δ y ) = 0, whose stationary point is the Gibbs target p∗ 
+
+> θ
+
+(v) ∝
+
+πref (v) exp( A(v)/β ); adding it outside a bridge with γ < 1 (e.g., Bai et al., 2026) mixes mΦγ - and pθ -weighted gradients. If Reverse KL is instead folded into the advantage as ˜A(y) ≜ A(y) − β log pθ (y)  
+
+> πref (y)
+
+, then for any bridge Φγ = pγθ q1−γ
+
+(γ ∈ [0 , 1] ) with normalized measure mΦγ = Φ γ /Z Φγ ,
+
+Ey∼q
+
+ − ˜A(y) gΦγ (y) = − X
+
+> v∈V
+
+Φγ (v) ˜A(v)( δv − mΦγ ) = −ZΦγ Cov mΦγ
+
+  ˜A(y), δ y
+
+ = 0. (32) The covariance vanishes if and only if ˜A(v) = A(v) − β log p∗   
+
+> θ(v)
+> πref (v)
+
+is constant on supp( mΦγ ), giving 
+
+p∗ 
+
+> θ
+
+(v) ∝ πref (v) exp 
+
+ A(v)
+
+β
+
+
+
+(33) for every γ ∈ [0 , 1] . Moreover, at this Gibbs policy ˜A(v) is constant across v, so by Theorem 3.2 ( ES [G(S)] = 0), the expected finite-M SN-Bridge update also vanishes identically: p∗ 
+
+> θ
+
+remains a stationary point for every γ ∈ [0 , 1] and every finite M ≥ 1. Table 5 summarizes all three cases. 
+
+Table 5. Summary of stationary policies p∗ 
+
+> θ
+
+induced by explicit KL regularization ( ¯A ≜ Eq [A(y)] ).                                                               
+
+> Objective Expected logit gradient Ey∼q[g(y)] Stationary target p∗
+> θ(v)Key property REINFORCE +βD KL (q∥pθ)−Cov q(A, δ y) + ( ¯A+β)( pθ−q)q(v)
+> 
+> 1 + A(v)−¯Aβ+ ¯A
+> 
+> Drift-corrupted: βeff =β+ ¯Aflips sign if ¯A < −β
+> Score Centering +βD KL (q∥pθ)−Cov q(A, δ y) + β(pθ−q)q(v)
+> 
+> 1 + A(v)−¯Aβ
+> 
+> Shift-invariant; linear trust region anchored at q
+> Bridge Φγwith ˜A=A−βlog pθ
+> πref −ZΦγCov mΦγ( ˜A, δ y)∝πref (v) exp  A(v)
+> β
+> Exact Gibbs target; invariant for all γ∈[0 ,1]
+
+## C. Training Hyperparameters and Hardware Configuration 
+
+Table 6 lists the exact training, rollout, and cluster parameters for our unified Dense 4B and MoE 30B asynchronous benchmarks. 
+
+Memory Configuration and Checkpoint Verification. To fit 30B-A3B 8K-context training within 32 GiB GPU memory on RTX 5090 nodes, we enable Megatron-LM’s native HybridDeviceOptimizer CPU offload (keeping FP32 master weights and Adam states in host RAM, reducing peak trainer VRAM to 15 .58 GB). For the 30B Score Centering run, all 
+
+768 optimizer updates and distributed checkpoint shards completed prior to a finalization OOM before step-768 validation; the step-768 BF16 weights were reconstructed from the saved distributed checkpoint (verified bit-exact, max |∆W |=0 .0,on the finished 30B SN-Bridge checkpoint) and evaluated on Val-128 under SGLang BF16 ( 60 /128 = 46 .88% ). 15 SN-Bridge: Stabilizing Off-Policy LLM RL via Joint Self-Normalization 
+
+Table 6. Complete configuration for our unified Dense 4B and MoE 30B asynchronous benchmarks. 
+
+Parameter Dense 4B MoE 30B Base model Qwen3-4B-Base Qwen3-30B-A3B-Base 
+
+Architecture Dense 4B MoE 30.5B / 3.3B active (128E top-8) Train / Val datasets DAPO-12288 / Val-128 (seed-42 holdout) DAPO-12288 / Val-128 (seed-42 holdout) Max prompt / response len 2048 / 8192 2048 / 8192 
+
+Rollout sampling ( q) temp=1.0 , top p=1.0 , top k=-1 temp=1.0 , top p=1.0 , top k=-1 
+
+GRPO advantage Prompt-local, std-norm ( ϵ=10 −6) Prompt-local, std-norm ( ϵ=10 −6)GRPO + ICEPOP params PPO clip ϵ=0 .2, ICEPOP [0 .5, 5.0] PPO clip ϵ=0 .2, ICEPOP [0 .5, 5.0] 
+
+Top-32 SC tail handling Exact top-32 + collapsed residual qtail Exact top-32 + collapsed residual qtail 
+
+Optimizer / LR AdamW, 1 × 10 −6 const AdamW, 2 × 10 −6 const Weight decay / Grad clip 0.1 / 1.0 0.1 / 1.0
+
+Mini-batch / n rollouts 16 / 8 (128 seqs) 16 / 8 (128 seqs) Sync cadence / Warmup sync=32 , warmup=1 sync=32 , warmup=1 
+
+Steady-state lag 32 –63 Adam updates 32 –63 Adam updates Total optimizer updates 768 (24 syncs) 768 (24 syncs) Learner engine Megatron BF16 Megatron BF16 (TP =4 , PP =2 , EP =8 )Rollout engine SGLang FP8 + NVFP4 KV SGLang FP8 + NVFP4 KV (TP =4 , EP =4 )Rollout Router Replay (R3) N/A (dense) Disabled 
+
+Cluster hardware 2 nodes ( 16 ×RTX 5090) 4 nodes ( 32 ×RTX 5090) 
+
+## D. Additional Experimental Results 
+
+Table 7 summarizes training-time Val-128 accuracy, late-stage training reward, and off-policy ppo kl corresponding to Figures 2 and 3. Table 8 reports downstream pass@k scores corresponding to Table 2. Across all downstream tables, Avg. is the equal-weighted macro average over the seven benchmarks on identical full problem sets. Section D.1 presents controlled ablations over shadow count M ∈ { 1, 4, 8, 16 } and bridge temperature γ ∈ { 0.0, 0.5, 1.0} (including same-implementation 
+
+γ=0 Monte Carlo Score Centering) on both Dense 4B and MoE 30B. 
+
+Table 7. Training-time summary statistics on DAPO-12288/Val-128 (8K CoT, sync=32 , lag 32–63 updates, 768 updates). Train Reward is the final 32-step mean ( s737--768 ). ∗GRPO+ICEPOP logs KL against recomputed BF16 πold rather than q. †Bit-exactly recovered step-768 BF16 checkpoint (Section C).                                                           
+
+> Method Avg (s32--768 )Last-5 (s640--768 )Peak Final (s768 )Train Reward ppo kl (mean / max)
+> Dense 4B: Qwen3-4B-Base (lr =1 ×10 −6, 16 ×RTX 5090)
+> GRPO + ICEPOP (3-policy) 27 .93 30 .78 35 .94 31 .25 0.338 0.0005 /0.0018 ∗
+> Score Centering (Top-32) 37 .96 41 .41 46 .09 45 .31 0.428 0.0247 /0.0483
+> SN-Bridge (M=8 , γ =0 .5, ours) 37 .73 44 .53 50 .00 47 .66 0.466 0.0239 /0.0566
+> MoE 30B: Qwen3-30B-A3B-Base (no R3 replay , lr =2 ×10 −6, 32 ×RTX 5090)
+> GRPO + ICEPOP (3-policy) 35 .12 28 .75 50 .00 23 .44 0.262 0.016 /0.452 ∗
+> Score Centering (Top-32) 43 .49 45 .00 53 .12 46 .88 †0.476 0.158 /0.617
+> SN-Bridge (M=8 , γ =0 .5, ours) 50 .00 55 .47 60 .16 53 .91 0.585 0.032 /0.078
+
+D.1. Ablations on Shadow Count M and Bridge Temperature γ
+
+To isolate the effects of shadow count M and bridge temperature γ (including the γ=0 Monte Carlo Score Centering limit) under the exact main-experiment protocol, we sweep M ∈ { 1, 4, 8, 16 } (at fixed γ = 0 .5) and γ ∈ { 0.0, 0.5, 1.0} (at fixed 
+
+M = 8 ) on Dense 4B-8K, and ablate γ ∈ { 0.0, 0.5} (at fixed M = 8 ) on MoE 30B-8K without R3 (Tables 9 and 10). 
+
+1. Shadow Count M : Variance Reduction vs. Logit-Update Ceiling. In Table 9(a), performance improves monotonically across M ∈ { 1, 4, 8} (avg@k : 28 .62% → 31 .21% → 32 .69% ; pass@k : 45 .45% → 47 .00% → 51 .61% ), whereas 
+
+M =16 collapses late in training (reaching 47 .66% at step 544 before spiking from KL 0.038 to 0.430 across steps 589–591). Even in the extreme single-shadow limit ( M =1 , 64 bits/tok— 32 × less than Top-32 SC—with symmetric typical-shadow response weff (r0) = sech 2( γ 
+
+> 2
+
+∆0) ≤ 1.00 ), training remains stable ( 49 .22% peak, 28 .62% avg@k , +2 .13 pp above 
+
+GRPO+ICEPOP ). Consistent with Theorem 3.3 and Theorem 3.5, increasing M relaxes the per-token logit-update ceiling 16 SN-Bridge: Stabilizing Off-Policy LLM RL via Joint Self-Normalization 
+
+Table 8. Downstream pass@k (%) corresponding to Table 2 ( max tokens=8192 ; MATH-500 pass@4 ; AMC 22--24 pass@8 ;
+
+AIME 24/25/26 and HMMT 25/26 pass@16 ). 
+
+Method MATH-500 AMC 22--24 AIME24 AIME25 AIME26 HMMT25 HMMT26 Avg. 
+
+Dense 4B: Qwen3-4B-Base (max response 8192 , lr =1 × 10 −6)
+
+Base 87 .00 64 .93 23 .33 36 .67 20 .00 10 .00 15 .15 36 .73 
+
+GRPO + ICEPOP (3-policy) 90 .20 73 .88 46 .67 40 .00 36 .67 20 .00 27 .27 47 .81 
+
+Score Centering (Top-32) 93 .20 81 .34 43 .33 43 .33 36 .67 33 .33 33 .33 52 .08 
+
+SN-Bridge (M =8 , γ =0 .5, ours) 92 .20 79 .10 46 .67 40 .00 43 .33 26 .67 33 .33 51 .61 
+
+MoE 30B: Qwen3-30B-A3B-Base (no R3 replay , max response 8192 , lr =2 × 10 −6)
+
+Base 88 .00 70 .90 46 .67 26 .67 30 .00 20 .00 18 .18 42 .92 
+
+GRPO + ICEPOP (3-policy) 89 .20 66 .42 43 .33 43 .33 36 .67 16 .67 21 .21 45 .26 
+
+Score Centering (Top-32) 91 .00 76 .12 50 .00 30 .00 33 .33 13 .33 21 .21 45 .00 
+
+SN-Bridge (M =8 , γ =0 .5, ours) 95 .20 88 .81 60 .00 43 .33 56 .67 30 .00 36 .36 58 .62 
+
+Table 9. Ablations over shadow count M and bridge temperature γ under the unified 8K protocol ( DAPO-12288 , sync=32 , lag 32–63, 768 updates). Ceiling reports the typical-shadow maximum weight max r0 weff (r0) = (M +1) 2 
+
+> 4M
+
+and peak location r∗ 
+
+> 0
+
+= M 1/γ from Theorem 3.3. ‡Cancelled at step 696 after collapsing at step 591. †Bit-exactly recovered step-768 BF16 checkpoint.                                                                                                                                               
+
+> Variant Bits/tok Ceiling ( r∗
+> 0)Val-128 Peak / Final Reward (last-32) ppo kl (mean / max) Downstream avg@k Downstream pass@k
+> (a) Dense 4B-8K: Shadow count M∈ { 1,4,8,16 }at fixed γ= 0 .5
+> SN-Bridge (M=1 , γ =0 .5)64 1.00 ×(1)49 .22 /39 .84 0.411 0.0287 /0.0674 28 .62 45 .45
+> SN-Bridge (M=4 , γ =0 .5)256 1.56 ×(16 )45 .31 /40 .62 0.394 0.0234 /0.0478 31 .21 47 .00
+> SN-Bridge (M=8 , γ =0 .5)512 2.53 ×(64 )50 .00 /47 .66 0.466 0.0239 /0.0566 32 .69 51 .61
+> SN-Bridge (M=16 , γ =0 .5)‡1024 4.52 ×(256 )47 .66 /0.00 0.000 0.0461 /0.4301 — (collapsed) —
+> (b) Dense 4B-8K: Bridge temperature γ∈ { 0.0,0.5,1.0}at fixed M= 8 (with Top-32 SC reference)
+> Score Centering (Top-32, full vocab) 2048 1.00 ×(—) 46 .09 /45 .31 0.428 0.0247 /0.0483 31 .75 52 .08
+> SN-Bridge (M=8 , γ =0 .0, MC SC) 256 1.00 ×(—) 49 .22 /49 .22 0.441 0.0230 /0.0396 33 .10 49 .28
+> SN-Bridge (M=8 , γ =0 .5, default) 512 2.53 ×(64 )50 .00 /47 .66 0.466 0.0239 /0.0566 32 .69 51 .61
+> SN-Bridge (M=8 , γ =1 .0,SN-IS )512 2.53 ×(8)46 .09 /39 .84 0.407 0.0215 /0.0344 31 .93 49 .44
+> (c) MoE 30B-8K (no R3): Bridge temperature γ∈ { 0.0,0.5}at fixed M= 8 (with Top-32 SC reference)
+> Score Centering (Top-32, full vocab) 2048 1.00 ×(—) 53 .12 /46 .88 †0.476 0.158 /0.617 30 .66 45 .00
+> SN-Bridge (M=8 , γ =0 .0, MC SC) 256 1.00 ×(—) 50 .78 /49 .22 0.482 0.082 /0.272 33 .26 53 .96
+> SN-Bridge (M=8 , γ =0 .5, default) 512 2.53 ×(64 )60 .16 /53 .91 0.585 0.032 /0.078 39 .31 58 .62
+
+Table 10. Per-benchmark downstream avg@k (%) for all unified 4B-8K and 30B-8K ablation checkpoints ( max tokens=8192 , BF16 SGLang). 
+
+Variant MATH-500 AMC 22--24 AIME24 AIME25 AIME26 HMMT25 HMMT26 Avg. 
+
+Dense 4B-8K ablations 
+
+SN-Bridge (M =1 , γ =0 .5) 83 .15 51 .21 18 .96 19 .17 12 .71 3.96 11 .17 28 .62 
+
+SN-Bridge (M =4 , γ =0 .5) 81 .35 52 .24 23 .75 22 .08 19 .38 7.92 11 .74 31 .21 
+
+SN-Bridge (M =8 , γ =0 .5) 85 .70 56 .72 20 .62 21 .88 20 .83 8.33 14 .77 32 .69 
+
+SN-Bridge (M =8 , γ =0 .0, MC SC) 84 .05 59 .61 23 .96 20 .00 20 .42 7.92 15 .72 33 .10 
+
+SN-Bridge (M =8 , γ =1 .0, SN-IS ) 85 .25 55 .69 23 .96 19 .58 17 .29 9.58 12 .12 31 .93 
+
+MoE 30B-8K (no R3) γ-ablation 
+
+SN-Bridge (M =8 , γ =0 .0, MC SC) 86 .60 63 .25 28 .54 21 .25 11 .67 7.29 14 .20 33 .26 
+
+SN-Bridge (M =8 , γ =0 .5, default) 88 .35 71 .27 32 .29 24 .79 28 .33 12 .71 17 .42 39 .31 
+
+17 SN-Bridge: Stabilizing Off-Policy LLM RL via Joint Self-Normalization 
+
+linearly ( (M +1) 2 
+
+> 4M
+
+: 1 .00 × → 1.56 × → 2.53 × → 4.52 ×, shifting the typical-shadow peak from r∗ 
+
+> 0
+
+= 1 to 256 ) while approaching the unbounded population weight (pθ /q )γ /Z Φγ . This points to an M –γ trade-off in which larger M lowers 
+
+O(1 /M ) baseline variance at the cost of weaker outlier damping unless γ is reduced toward q, whereas moderate M =8 
+
+balances variance reduction against implicit outlier damping. 
+
+2. Bridge Temperature γ and MC Score Centering ( γ = 0 ) on 4B and 30B. Under the moderate-KL 4B-8K regime ( ppo kl ≈ 0.023 ), Table 9(b) shows that all three M =8 shadow estimators ( γ ∈ { 0.0, 0.5, 1.0}) exceed Top-32 full-vocabulary Score Centering ( 31 .75% ) without full-vocabulary softmax in the loss path: γ=0 .0 (exact unbiased MC Score Centering, cf. Bai et al., 2026 §5.2, requiring only 256 bits/tok of token IDs) reaches 33 .10% (+1 .35 pp over Top-32 SC), γ=0 .5 achieves 32 .69% with the highest Val-128 peak ( 50 .00% ), reward ( 0.466 ), and shadow 
+
+pass@k (51 .61% ), and γ=1 .0 reaches 31 .93% (39 .84% final Val-128 ). We observe the same trend under mild lag (DAPO-4096 , sync=8 , M =4 , s80--96 window / final / KL): γ=0 (ST-SC ) achieves 77 .60% /76 .56% /0.023 , γ=0 .5
+
+achieves 76 .30% /78 .12% /0.019 , and γ=1 .0 (SN-IS ) achieves 75 .35% /79 .69% /0.020 . By contrast, on MoE 30B-A3B without R3 (Table 9(c), Table 10), where off-policy routing divergence is severe, the +8 .65 pp gain of SN-Bridge over Top-32 SC decomposes cleanly: removing Top-32 truncation via same-implementation MC Score Centering ( γ=0 .0) cuts KL from 0.158 → 0.082 and raises avg@k by +2 .59 pp ( 30 .66% → 33 .26% ; pass@k : 45 .00% → 53 .96% ), and enabling 
+
+γ=0 .5 cuts KL another 2.6× (0.082 → 0.032 ) and adds a further +6 .05 pp in avg@k (33 .26% → 39 .31% ; pass@k :
+
+53 .96% → 58 .62% ), outperforming γ=0 .0 on all seven benchmarks. 18
