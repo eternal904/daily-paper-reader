@@ -1,0 +1,1084 @@
+Title: Credit Where Credit Is Due: Milestone-Guided Reinforcement Learning for Vision-Language-Action Models
+
+URL Source: https://arxiv.org/pdf/2612.09598v1
+
+Published Time: Tue, 08 Dec 2026 03:38:05 GMT
+
+Number of Pages: 22
+
+Markdown Content:
+# Credit Where Credit Is Due: Milestone-Guided Reinforcement Learning for Vision-Language-Action Models 
+
+## Changhua Xu, En Yu, Junyu Xuan, Guangquan Zhang, Jie Lu Australian Artificial Intelligence Institute (AAII), University of Technology Sydney (UTS) 
+
+## Abstract 
+
+Reinforcement learning (RL) has emerged as an effective approach to post-training vision-language-action (VLA) models. However, coarse-grained task-outcome rewards leave intermediate achievements unrewarded in failed roll-outs and provide delayed feedback in successful ones, lim-iting sample efficiency and complicating credit assign-ment. Therefore, we propose Every Step Counts (ESC), a milestone-guided framework for VLA post-training that re-wards verified intermediate achievements at their comple-tion times to enable learning from partial successes and reduce feedback delays. Specifically, ESC defines mile-stones as verifiable intermediate achievements and adapts a milestone verifier to identify completed milestones and their completion times from multimodal rollout evidence. ESC assigns rewards at these times and adaptively shifts the learning emphasis toward milestones the policy com-pletes less reliably. The resulting advantage estimates pro-vide timely reinforcement for intermediate progress even in failed rollouts, enabling more effective use of partial successes and alleviating delayed credit assignment. Ex-tensive experiments across three VLA policies on LIBERO and RoboTwin 2.0 show that ESC achieves consistently strong success rates, surpassing the strongest baseline on LIBERO-Long with π0.5 (+6.8%) and RoboTwin 2.0 (+6.0% on average). Learning-curve analysis further in-dicates improved sample efficiency and training stability. Project page: https://jyugo- 15.github.io/ Every-Step-Counts/ .
+
+## 1. Introduction 
+
+Vision-Language-Action (VLA) models map visual obser-vations and language instructions to robot actions, emerging as generalist policies for robotic manipulation [4, 5, 20, 48]. These models are typically adapted to downstream tasks through imitation learning, which requires costly expert demonstrations and is constrained by their quality and cov-
+
+> Correspondence to: En Yu and Jie Lu.
+
+erage [21, 24, 25]. Reinforcement learning (RL) enables further policy improvement through direct interaction with the environment [6, 21, 24, 25]. However, existing RL methods for VLA post-training often rely on sparse task-outcome rewards, which provide limited guidance for in-termediate decisions and hinder learning on long-horizon tasks [6, 35–37]. Sparse task-outcome rewards pose two key challenges for policy optimization. The first is sample inefficiency : as tasks become more challenging, successful rollouts may become rare, leaving limited reward signals for policy learning. Yet failed rollouts may make different progress, while outcome rewards fail to distinguish them from complete failures. For example, in the two-pot place-ment task shown in Figure 1, Case 1 makes no meaningful progress, whereas Case 2 successfully grasps the front pot and Case 3 further places the rear pot on the stove. Conse-quently, these intermediate achievements receive no explicit positive reinforcement, limiting the policy’s ability to learn from partial successes. The second is delayed credit assign-ment : even in successful rollouts, outcome rewards may ar-rive long after the actions that contribute to task success. This delay makes it difficult to attribute credit to the rele-vant actions and selectively reinforce useful behaviors. Our analysis of post-training π0.5 on LIBERO-Long highlights the prevalence of partial successes and reward delays (Fig-ure 2, Section 3.2). Partial successes account for 27–58% of sampled rollouts during training, while in successful roll-outs, the median delay between intermediate achievement and the outcome reward is 40–60% of the trajectory length. These challenges raise a central question: how can we promptly reinforce the actions that advance the task progress? A promising answer lies in the inherent structure of long-horizon manipulation tasks. These tasks can be nat-urally decomposed into subtasks, such as opening a drawer and then retrieving the object inside, each representing a concrete step toward fulfilling a high-level instruction. Prior VLA models use subtask reasoning to provide structured guidance for action generation [4, 32, 44, 46], demonstrat-ing how task structure can inform policy behavior. Inspired by these works, we shift the perspective from action gen-eration to credit assignment, as subtask completions mark 1arXiv:2612.09598v1 [cs.RO] 6 Dec 2026 Case 2         
+
+> Grasp pot Pot tips over Grasp fails
+> Case 1
+> Grasp fails
+> Case 3
+> Grasp pot Pot falls Grasp pot Place pot
+> Front-pot manipulation Rear-pot manipulation
+> Front-pot manipulation
+> Front-pot manipulation Rear-pot manipulation
+> Sparse terminal reward
+
+## 0
+
+## 0
+
+## 0 
+
+> ??
+> Policy update
+
+Online Rollout P hase  
+
+> VLA policy
+> Different progress…
+> All get 0?
+> Intermediate achievement
+> Failure event
+> Place both moka pots
+> on the stove
+> Instruction
+> Place Front-pot
+> Place Rear-pot
+
+Figure 1. Different intermediate achievements, identical terminal rewards. Three rollouts of the same task—placing both moka pots on the stove—make different progress but all receive zero terminal reward because the overall task fails. Sparse terminal feedback does not explicitly distinguish these partial achievements, motivating milestone-level rewards. 
+
+verifiable progress and offer a natural basis for crediting the actions that drive this progress. Therefore, we propose Every Step Counts ( ESC ), an RL post-training framework for VLA models that uses ver-ified subtask completions as milestones for intermediate re-ward assignment. Specifically, through theoretical analy-sis of advantages induced by outcome-based supervision, we show that difficulty in completing remaining milestones can weaken reinforcement of achieved ones, while delay-ing rewards attenuates their direct contribution to advantage estimates. Based on these findings, we design milestone rewards that provide feedback for intermediate achieve-ments independently of overall task success and at their completion times. ESC implements these rewards with a vision-language verifier that identifies milestone achieve-ments for each rollout. Furthermore, as the policy learns to complete some milestones more reliably than others, ESC adaptively reallocates a fixed reward budget toward those it completes less reliably, shifting the learning emphasis to-ward challenging subtasks. Together, milestone verifica-tion and adaptive reward allocation complement sparse out-come rewards with milestone-level feedback that dynami-cally adapts to the policy’s ability. Our main contributions are summarized as follows: • We conduct an empirical investigation into outcome-based supervision in VLA post-training, revealing that partial successes and feedback delays are prevalent throughout training. Our theoretical analysis further shows that difficulty in completing the remaining task limits the advantage signals available to reinforce inter-mediate achievements, while delaying rewards attenuates their direct contributions to advantage estimates. • We propose ESC, a milestone-guided framework that ex-tends credit assignment beyond outcome-based supervi-sion. By incorporating task structure, ESC enables poli-cies to learn from intermediate achievements through temporally aligned and adaptively allocated rewards. • Comprehensive experiments with different policies ( π0,
+
+π0.5, and OpenVLA-OFT) across two benchmarks (LIBERO and RoboTwin 2.0) show that ESC achieves the best performance in all settings, especially on LIBERO-Long with π0.5, where it reaches 73.1% success within 50 training steps and peaks at 88.0%, compared with 66.2% and 81.2% for the strongest baseline. 
+
+## 2. Related Work 
+
+2.1. Vision-Language-Action Models 
+
+Vision-Language-Action (VLA) models have advanced generalist robot learning [19, 40], with representative mod-els including RT-2 [48], OpenVLA [20], and the π se-ries [1, 4, 5]. To support long-horizon execution, several works further decompose tasks into intermediate steps that bridge high-level instructions and low-level control. Hi Robot [32] and π0.5 [4] predict the current subtask in lan-guage to condition action generation; ECoT [44] grounds task plans in visual observations through embodied reason-ing chains; and PrimitiveVLA [22] composes tasks from reusable motion primitives. These methods exploit task structure to guide action generation, whereas ESC incorpo-rates it into credit assignment during RL post-training. 
+
+2.2. RL Post-Training for VLA Models 
+
+Reinforcement learning (RL) enables pretrained VLA poli-cies to refine their behavior using feedback from envi-ronmental interaction, and has been increasingly adopted for VLA post-training [6, 21, 24, 25, 43]. VLA-RL ap-plies PPO to optimize pretrained VLA policies [25], while 20 120 250    
+
+> Training step
+> 025 50 75 100
+> Proportion (%)
+> 34% 58% 59% 33% 71% 27%
+> Success Partial Failure (a) Sample distribution Tasks
+> 025 50 75 100
+> Delay (% of trajectory) (b) Reward delay
+
+Figure 2. Limitations of terminal rewards in long-horizon tasks. (a) Partial successes receive no positive reward signal de-spite meaningful progress. (b) The terminal reward typically ar-rives half a trajectory later. 
+
+SimpleVLA-RL investigates scalable online training and its benefits for data efficiency and generalization [21]. RL4VLA systematically examines how RL post-training af-fects generalization [24]. Extending this line of research to flow-based policies, πRL develops online RL methods to post-train models such as π0 and π0.5 [6]. DeepThinkVLA uses task-outcome rewards to jointly optimize reasoning and action generation [41]. Many of these approaches rely on sparse outcome rewards [1, 21, 38, 41]. Building on these advances, our work focuses on intermediate reward design for VLA policy optimization. 
+
+2.3. Reward Design for Robotic Manipulation 
+
+Traditional reward design for robotic manipulation relies on hand-crafted reward functions or manually specified task events [15, 17]. To reduce the need for task-specific reward design, recent work uses vision-language models to evalu-ate task progress from visual observations and task instruc-tions [11, 26, 28]. Outcome-based methods [12, 14, 47], such as SuccessVQA, formulate success assessment as vi-sual question answering [11]. When applied at the tra-jectory level, these evaluations provide outcome feedback but limited supervision for intermediate actions. Progress-estimation methods [13, 34, 45] provide finer-grained feed-back by assessing how far execution has advanced [7, 8, 26]. GVL prompts a vision-language model to assign progress scores to shuffled trajectory frames without task-specific training [26], while TOPReward derives continuous sig-nals from the model’s probability of an affirmative response to a task-completion query [8]. Some approaches fur-ther incorporate subgoal or stage structure into interme-diate feedback: SARM predicts the current stage and the progress within it [7]; StARe-VLA provides stage-aligned rewards for preference optimization and PPO [39]. Unlike these progress-based signals, ESC rewards verified mile-stone completions at their completion times and adapts re-ward allocation according to the policy’s ability. 
+
+## 3. Methodology 
+
+3.1. Preliminaries 
+
+Problem formulation. We model robotic manipulation as an MDP M = ( S, A, L, P 0, P, r, γ ), where S, A, and L
+
+denote the state, action, and instruction spaces, respectively. 
+
+P0 specifies the initial state distribution, P describes the transition dynamics, r is the reward function, and γ ∈ [0 , 1) 
+
+is the discount factor. In this work, we use the robot’s visual and propriocep-tive observations as the policy state st. Given a task in-struction l ∼ pL, the VLA policy samples an action or ac-tion chunk at ∼ πθ (· | st, l ) at each decision step t. The state then transitions to st+1 ∼ P (· | st, a t), and the policy receives a reward rt. Starting from s0 ∼ P0, this inter-action produces a rollout τ = ( s0, a 0, . . . , s T ) of T deci-sion steps. We denote the interaction history up to step t by 
+
+ht = ( l, s 0, a 0, . . . , s t).In the outcome-based setting considered in this work, the environment provides only a terminal reward rT −1 = R(τ ),where R(τ ) = 1 if the task succeeds and 0 otherwise. The objective is to maximize the expected discounted return: 
+
+J(θ) = El∼pL, τ ∼πθ (·| l)
+
+"T −1X
+
+> t=0
+
+γtrt
+
+#
+
+. (1) 
+
+Advantage estimation. Policy-gradient methods weight each action by an advantage estimate ˆAt that measures how much better at is than expected. Two families of estima-tors are common. Critic-based methods such as PPO [30] learn a value function V π (ht) = Eπ  P  
+
+> t′≥t
+
+γt′−trt′ ht
+
+
+
+and compute advantages with generalized advantage esti-mation (GAE) [29]: 
+
+δt = rt + γV (ht+1 ) − V (ht), (2) 
+
+ˆAt = 
+
+> T−1−t
+
+X
+
+> j=0
+
+(γλ )j δt+j , (3) where λ ∈ [0 , 1] is the GAE trace-decay parameter, and V
+
+is the critic’s value estimate, with V (hT ) = 0 for terminal states. GAE estimates the advantage 
+
+Aπ (ht, a t) = Qπ (ht, a t) − V π (ht), (4) where Qπ (ht, a t) = Eπ  P  
+
+> t′≥t
+
+γt′−trt′ ht, a t
+
+.Group-based methods such as GRPO [31] sample G roll-outs {τ (g)}Gg=1 for the same task and assign the i-th rollout the advantage 
+
+ˆA(i) = R(i) − mean g R(g)
+
+std g R(g) , (5) where R(g) = R(τ (g)), and the mean and standard devia-tion are computed over the G rollouts in the group. 3Adaptive Reward Allocation    
+
+> VLA Policy
+> Rollout 𝑎 𝑡
+> Environment
+> observation 𝑜 𝑡
+> Milestone
+> Verifier
+> Milestone &
+> Task Reward
+> Collected
+> trajectory
+> 12
+
+Online VLA  Optimization Loop 
+
+Evidence Construction & Milestone Verification   
+
+> Output M1
+
+✓ Ƹ 𝑡  = 45  M2 ✗ not completed  M3 ✓ Ƹ 𝑡  = 426  M4 ✓ Ƹ 𝑡  = 464 
+
+Milestone Verifier  𝑓 𝜙                                                           
+
+> 1Keyframes
+> t=0
+> …
+> t=38
+> t=45
+> t=52
+> …
+> t=260
+> …
+> t=417
+> t=426
+> …
+> t=464
+> t=477
+> …
+> t=520
+> t
+> sparse sampling
+> 2Activity summary
+> Detected 11 gripper-closing segments.
+> Segment 1: closes at 34 ,
+> nearly closed 43 –136 , opens at 136
+> Segment 2: closes at 140 ,
+> nearly closed 145 –178 , opens at 178
+> ⋮
+> Segment 11: closes at 417 ,
+> nearly closed 426 –477 , opens at 477
+> gripper width 𝑢 𝑡 𝑔 𝑡 = close 𝑔 𝑡 = open activity events 𝒯 dense sampling
+> 3References
+> White mug
+> Yellow mug
+> M1 M2 M3 M4
+> rollout 1
+> ✓✗✓✓
+> rollout 2
+> ✓✓✓✗
+> ⋮⋮⋮⋮
+> rollout N
+> ✓✗✗✗
+> completion rate ҧ𝑝 𝑖
+> M1
+> M3
+> M2
+> M4
+> weight 𝑤 𝑖 ∝ҧ𝑝 𝑖 + 𝑐 −1
+> M1
+> M2
+> M3
+> M4
+
+B
+
+> training iterations
+> ෠𝑌
+
+Figure 3. Overview of ESC. Our framework comprises (i) an online optimization loop (top left) that alternates between (1) an interaction phase (red loop), where the VLA policy interacts with the environment to collect trajectories, and (2) an optimization phase (blue loop), where a milestone verifier checks each collected trajectory and the policy is optimized with milestone and task rewards; (ii) evidence construction and milestone verification (bottom), in which the verifier fϕ infers completed milestones and their completion times ˆt
+
+from keyframes, an activity summary, and target-object references; and (iii) adaptive reward allocation (top right), which reallocates the milestone reward budget B in inverse proportion to recent completion rates ¯pi.
+
+3.2. Empirical Observations 
+
+In this section, we quantify the partial progress made in failed rollouts and the feedback delay in successful rollouts. Our analysis is based on rollouts sampled at different stages of GRPO post-training of π0.5 on LIBERO-Long. 
+
+Sample inefficiency. Figure 2(a) shows the distribution of sampled rollouts during training. We categorize them into full successes that complete the task, partial successes that attain at least one intermediate achievement but fail the task, and complete failures with none [36]. Although the task success rate rises from 34% to 71% during training, partial successes still account for a substantial fraction of rollouts, ranging from 27% to 58%. Under outcome-based supervi-sion, partial successes receive the same feedback as com-plete failures, limiting the policy’s ability to learn from in-termediate achievements and reducing sample efficiency. 
+
+Delayed credit assignment. Even in successful rollouts, feedback for intermediate achievements remains temporally distant from the actions that produced them. Figure 2(b) shows that the median delay from intermediate achievement to the outcome reward ranges from 40% to 60% of trajec-tory length across different tasks. The feedback arrives after a long sequence of subsequent actions, weakening its tem-poral alignment with the actions responsible for intermedi-ate achievements and complicating credit assignment. Both phenomena arise from the coarse granularity of ter-minal feedback. We next formalize intermediate achieve-ments as the completion of semantic milestones and analyze these limitations in Section 3.3. 
+
+3.3. Semantic Milestones and Analysis 
+
+Milestone definition. For each task, we define a set of se-mantic milestones Ml = {mi}Kl
+
+> i=1
+
+, each corresponding to a concrete manipulation achievement with an explicit com-pletion criterion. For each rollout, ci ∈ { 0, 1} indicates whether mi is completed, and ti denotes its completion time, with ti = ∅ if ci = 0 . We call mj a necessary mile-stone if task success implies its completion. 
+
+Reinforcing intermediate achievements. Under outcome-based supervision, feedback for actions that complete in-dividual milestones depends on overall task success. We analyze how a low probability of completing the rest of the task limits reinforcement of the actions that produce inter-mediate achievements. 
+
+Proposition 1. Let mj be a necessary milestone. Suppose that rewards are given only by the binary terminal outcome and that, at a history ht, Pr π (cj = 1 | ht, a t) ≤ ε for almost every action at ∼ π(· | ht). Then both Qπ (ht, a t)
+
+and V π (ht) lie in [0 , ε ], and consequently 
+
+|Aπ (ht, a t)| = |Qπ (ht, a t) − V π (ht)| ≤ ε
+
+4for almost every such action. 
+
+Under the condition of Proposition 1, an action that com-pletes another milestone mk still has a terminal-reward ad-vantage bounded in magnitude by ε. Milestone rewards de-couple feedback for intermediate achievements from overall task success. 
+
+Lemma 1 (Advantage decomposition) . For a fixed policy π,let Aπ 
+
+> term
+
+denote the advantage under the terminal reward, and let Aπ 
+
+> aug
+
+denote the advantage after adding a fixed re-ward wk > 0 when mk is completed. Then 
+
+Aπ
+
+> aug
+
+(ht, a t) = Aπ
+
+> term
+
+(ht, a t) + wk∆k(ht, a t), (6) 
+
+where ∆k is the advantage under a unit reward for complet-ing milestone mk.
+
+Lemma 1 shows that, even when the terminal-reward term is bounded in magnitude by ε (Proposition 1), the mile-stone term wk∆k provides an additional positive signal for actions that promote the completion of mk (∆k > 0). This leads to our first requirement: Identify the milestones com-pleted in every rollout, including rollouts that fail the task. 
+
+Timing milestone rewards. Beyond identifying completed milestones, we analyze how reward timing affects credit as-signment through its direct influence on GAE advantage es-timates. 
+
+Proposition 2. For a fixed value estimate V , the GAE ad-vantage in Eq. (3) satisfies 
+
+∂ ˆAt
+
+∂r t′
+
+=
+
+(
+
+(γλ )t′−t, t ≤ t′ ≤ T − 1,
+
+0, t′ < t. (7) Delaying the reward of a milestone completed at step ti
+
+to a later step t′ attenuates its direct contribution to the GAE advantages of actions responsible for completion by a factor of (γλ )t′−ti . Outcome rewards represent an extreme case, arriving after a median delay of about half the trajectory (Figure 2(b)). Conversely, a reward assigned prematurely at t′ < t i makes no direct contribution to the advantages of subsequent actions that may be necessary for completion. This leads to our second requirement: Identify when each milestone is completed and issue its reward accordingly to support timely credit assignment. 
+
+For GRPO, failed rollouts within a group receive iden-tical advantages regardless of intermediate progress, while all actions within each rollout share the same advantage. All proofs are given in Appendix A. To meet these requirements, ESC uses a vision-language verifier to identify milestone completions and localize their completion times (Section 3.4), enabling temporally aligned rewards for intermediate achievements (Section 3.5). 
+
+3.4. Milestone Verification 
+
+We formulate milestone verification as a trajectory-conditioned visual question answering (VQA) [2] problem: given a task instruction and milestone definitions, the veri-fier determines which milestones were completed during a rollout and when. To support accurate milestone verifica-tion and temporal localization, we construct a unified mul-timodal context comprising multiple sources of evidence: timestamped keyframes, a temporal summary of robot ac-tivity, and target-object references, as illustrated in Figure 3. 
+
+Milestone construction. We use Gemini [10] to generate candidate milestones from the task instruction and initial scene, then filter and refine them to ensure explicit, visually verifiable completion criteria. Milestones cover grasping, placement, and device state changes such as a stove switch-ing from off to on. We exclude milestones such as R EACH ,for which a clear completion criterion is difficult to define. The complete milestone lists are given in Appendix B.1. 
+
+Evidence construction. A rollout contains hundreds of observations, and the evidence for milestone verification concentrates around robot–object interactions rather than spreading evenly over time. Following activity-based keyframe extraction in robotic manipulation [18, 33], we locate potential interactions from robot signals. Let gt, ut,and pt denote the gripper command, gripper width, and end-effector position. We define the set of activity events as 
+
+T = {t | gt̸ = gt−1} ∪ { t | | ut+1 − ut| > δ u} ∪ ∂D, (8) where δu is a threshold on width change, D denotes dwell intervals in which the end-effector displacement ∥pt+1 −
+
+pt∥2 stays below a threshold, and ∂D contains their start and end times. We sample time steps K densely around these events and sparsely elsewhere, always retaining the first and last frames (Appendix B.1). Each selected step provides an image pair ot = ( oext  
+
+> t
+
+, o ego  
+
+> t
+
+) of third-person and egocentric views, in which the third-person view shows the spatial re-lations between objects and the egocentric view, such as the wrist view, provides contact details near the gripper. The keyframes F = {(t, o t)}t∈K are arranged chronologically with their original time steps. Subtle changes in gripper width and arm motion may fall between keyframes or be difficult to discern in them. We therefore organize the same signals gt, ut, and pt into a timestamped textual summary Z linked to the keyframes, highlighting candidate intervals of grasping, releasing, or object transport. For example, a width that settles partly closed rather than nearly closed suggests an object between the fingers. These cues direct the verifier to the relevant frames, where it judges completion from object states and target relations. To improve the verifier’s ability to identify target ob-jects, we optionally include reference images Rl =
+
+5Table 1. Main results. Highest task success rates (%) reached by each method within the same training budget. Bold and underlined numbers denote the best and second-best results, and ∆ gives the improvement of each method over the SFT policy. LIBERO RoboTwin 
+
+π0 π0.5 OpenVLA-OFT Method Spatial Object Goal Long Avg. ∆ Long ∆ Pick Dual Bottles Handover Block Stack Bowls Two Avg. ∆
+
+SFT 64.8 73.6 52.0 52.8 60.8 – 43.6 – 29.0 33.0 30.0 30.7 –GRPO 96.0 98.0 79.0 72.6 86.4 +25.6 79.0 +35.4 47.0 45.0 58.0 50.0 +19.3 PPO 96.2 97.8 87.2 82.4 90.9 +30.1 81.2 +37.6 64.0 43.0 67.0 58.0 +27.3 ESC (ours) 96.6 99.2 87.2 83.4 91.6 +30.8 88.0 +44.4 65.0 55.0 72.0 64.0 +33.3 0 50 100              
+
+> π0/ LIBERO-Spatial
+> 70 80 90
+> Success rate (%)
+> ESC PPO GRPO
+> 050 100
+> π0/ LIBERO-Object
+> 80 90 100
+> ESC PPO GRPO
+> 050 100
+> π0/ LIBERO-Goal
+> 60 70 80
+> ESC PPO GRPO
+> 050 100
+> π0/ LIBERO-Long
+> 60 70 80
+> ESC PPO GRPO
+> 0125 250
+> π0.5 / LIBERO-Long
+> 60 80
+> ESC PPO GRPO
+
+Figure 4. Evaluation curves on LIBERO. Success rates over training for π0 on the four suites and for π0.5 on LIBERO-Long, with step 0 showing the SFT policy. 
+
+{(no, I o)}o∈O l , where no is the name of target object o
+
+and Io depicts it in isolation. These references link the ob-ject names in milestone criteria to their visual appearances, guiding identification in the keyframes. 
+
+Prompt and output. We combine the task instruction l,the milestone definitions Ml, the keyframes F, the activity summary Z, and the reference images Rl into a multimodal prompt, from which the verifier fϕ outputs 
+
+ˆY = {(ˆ ci, ˆti)}Kl 
+
+> i=1
+
+= fϕ
+
+ l, Ml, F, Z, Rl
+
+, (9) where ˆci indicates whether milestone mi is completed, and 
+
+ˆti ∈ K is the earliest keyframe showing its completion. The full prompt is provided in Appendix B.1. 
+
+3.5. Reward Design and Policy Optimization 
+
+Milestone rewards. Beyond the task-outcome reward, ESC assigns reward wi to each verified milestone mi at its esti-mated completion time ˆti:
+
+r(e) 
+
+> t
+
+=
+
+
+
+1, e is task success at t = T − 1,wi, e is completed milestone mi at t = ˆ ti,
+
+0, otherwise ,
+
+(10) where e denotes a reward event and wi ≥ 0 is the reward weight of milestone mi. The combined reward rt is the sum of all event rewards at step t.We normalize the milestone rewards of each task to a fixed budget, PKl 
+
+> i=1
+
+wi = B, keeping the maximum total milestone reward independent of the number of milestones. 
+
+Adaptive reward allocation. As the policy evolves, it achieves some milestones reliably while continuing to struggle with others. To adapt reward incentives to the pol-icy’s performance on different milestones, ESC allocates re-wards in inverse proportion to their recent completion rates: 
+
+wi = B (¯ pi + c)−1
+
+PKl
+
+> i′=1
+
+(¯ pi′ + c)−1 , (11) where ¯pi is the completion rate of mi over recent rollouts of the task, and c > 0 keeps the weights well-defined when 
+
+¯pi = 0 and limits how much of the budget goes to rarely completed milestones. 
+
+Policy optimization. We optimize the policy with PPO [30], computing GAE advantages in Eq. (3) from the combined reward rt. For flow-based policies such as π0 and 
+
+π0.5, we adopt the Flow-SDE formulation of πRL [6], which introduces stochastic denoising transitions with tractable likelihoods for PPO. For our OpenVLA-OFT implementa-tion, the likelihoods required by PPO are computed from action-token probabilities. See Appendix B.2 for details. 
+
+## 4. Experiments 
+
+4.1. Experimental Setup 
+
+Benchmarks and evaluation. We evaluate overall task per-formance and reinforcement learning sample efficiency on 6Table 2. Verifier performance on held-out trajectories when each evidence source is removed.                                   
+
+> False completion (%) ↓Timing error ↓Exact match (%) ↑
+> Input All Grasp Success Failed Full 2.9 5.7 0.23 0.60 69.4
+> w/o references 5.8 11.4 0.24 0.83 69.1 w/o wrist view 8.3 15.7 0.25 1.07 65.8 w/o summary 2.1 4.3 0.23 1.46 64.6 w/o keyframes 3.3 5.7 0.43 1.08 38.1
+
+the Spatial, Object, Goal, and Long suites of LIBERO [23] and on three dual-arm tasks of RoboTwin 2.0 [9, 27], namely Pick Dual Bottles, Handover Block, and Stack Bowls Two, which cover lifting, handover, and pick-and-place. All methods are evaluated on 500 episodes for LIBERO and on 100 held-out scenes for RoboTwin. See Appendix B.3 for details. 
+
+Baselines. We compare ESC with the SFT policy and rep-resentative VLA reinforcement learning methods: πRL [6] on LIBERO and SimpleVLA-RL [21] on RoboTwin. On LIBERO, we fine-tune π0 [5] on all four suites and π0.5 [4] on LIBERO-Long, applying the same Flow-SDE formula-tion of πRL to PPO, GRPO, and ESC for a controlled com-parison. On RoboTwin, we use OpenVLA-OFT [19] as the policy backbone, and we additionally include a PPO base-line alongside SimpleVLA-RL’s GRPO. The RL baselines use only task-outcome rewards, while ESC augments the PPO baseline with milestone rewards and retains its policy optimization settings. 
+
+Implementation details. We initialize policies for RL post-training from publicly released SFT checkpoints: the few-shot checkpoints of πRL [6] for LIBERO and the task-specific checkpoints of SimpleVLA-RL [21] for RoboTwin. On LIBERO, PPO and GRPO use the official imple-mentation of πRL . On RoboTwin, we adopt the RLinf framework [42], which integrates SimpleVLA-RL’s GRPO implementation and provides a PPO implementation for OpenVLA-OFT. For a fair comparison, RL methods within each setting use the same number of training steps and roll-outs. For ESC, milestones are constructed once per task before RL post-training and reused across its rollouts. Our milestone verifier is based on Qwen3-VL-4B-Instruct [3], trained through supervised fine-tuning with LoRA [16], and kept frozen during online RL post-training. Milestone veri-fier datasets comprise rollouts collected from policies at dif-ferent stages of training to cover diverse failure cases, with milestone completions and completion times automatically annotated from simulator states (Appendix B.1). More im-plementation details are provided in Appendix B. 0 125 250     
+
+> (a) Training
+> 40 60 80
+> Success rate (%)
+> w/o alignment w/o adaptive ESC
+> 50 150 250
+> (b) Test
+> 60 70 80 90 w/o alignment w/o adaptive ESC
+> 68.6 66.8 73.1 80.1 79.5 82.1 82.8 85.6 88.0
+
+Figure 5. Reward ablations on LIBERO-Long with π0.5. (a) Success rate during training. (b) Test success rate. 
+
+4.2. Main Results 
+
+Table 1 compares ESC with the baselines. ESC achieves the highest success rates across all evaluated settings, demonstrating its effectiveness across policy backbones and benchmarks. The gains are particularly pronounced on LIBERO-Long with π0.5, where ESC exceeds PPO by 6.8 percentage points. This suggests that milestone rewards enable learning from intermediate achievements in failed rollouts, making more effective use of the collected expe-rience. These gains extend to dual-arm manipulation tasks on RoboTwin, where ESC improves the average success rate over the strongest baseline by 6.0 percentage points. Figure 4 further shows that ESC generally learns faster and exhibits smoother learning curves than baselines. On LIBERO-Object and LIBERO-Goal, ESC reaches higher success rates earlier in training. On LIBERO-Long, ESC shows fewer sharp performance drops and, with π0.5, main-tains a clear advantage through most of training. These re-sults indicate improved sample efficiency and stability. 
+
+4.3. Ablation Studies 
+
+Milestone verifier evidence sources. We evaluate the con-tribution of each evidence source to milestone verification on LIBERO. Table 2 compares the full verifier with four variants: (1) w/o references, which removes target-object reference images; (2) w/o wrist view, which retains only third-person images; (3) w/o summary, which removes the activity summary; and (4) w/o keyframes, which replaces keyframes with the same number of uniformly sampled frames. False completion measures the proportion of in-complete milestones predicted as completed, which would lead to incorrectly issued rewards. Timing error is the mean absolute difference between predicted and annotated com-pletion times, in decision steps, over milestones correctly predicted as completed. Exact match measures the frac-tion of trajectories in which all milestones are correctly predicted without timing error. The full verifier achieves the lowest timing error and the highest exact-match accu-racy. Removing keyframes causes the largest drop in ex-act match, from 69.4% to 38.1%, highlighting the impor-tance of keyframe selection for jointly identifying mile-70 125 250   
+
+> LIBERO-Long task 8
+> 025 50 75
+> Success rate (%)
+> +38%
+> ESC PPO
+> 0125 250
+> LIBERO-Long task 9
+> 025 50 75
+> 1.5× faster
+> ESC PPO
+
+Figure 6. Per-task learning curves comparing ESC with PPO on the two most challenging LIBERO-Long tasks .
+
+stone completions and their times. Removing wrist views or target-object references increases false completions, partic-ularly for grasping, supporting their role in verifying contact and object identity. The activity summary contributes most clearly to temporal localization: removing it increases tim-ing error on failed rollouts from 0.60 to 1.46 decision steps, despite slightly reducing false completions. These results support combining visual evidence with activity cues to de-termine both whether and when milestones are completed. 
+
+Reward allocation. We assess the importance of adap-tive reward allocation and temporal alignment on LIBERO-Long with π0.5. The w/o adaptive variant splits the reward budget equally across milestones, while w/o alignment as-signs milestone rewards at the final step. Figure 5(a) plots the success rates of online rollouts during training, with both ablations exhibiting larger temporary drops than ESC. Turning to Figure 5(b), which reports test success rates at different training stages, we observe that ESC consistently outperforms both ablations. For example, at step 250, ESC reaches 88.0%, compared with 85.6% for w/o adaptive and 82.8% for w/o alignment. Without adaptive weighting, the policy can still learn from completed milestones regard-less of the final outcome. However, the reward allocation does not adapt as the policy’s capabilities evolve, which may limit sample efficiency. Without temporal alignment, milestone rewards still distinguish rollouts by intermediate progress. However, assigning these rewards at the final step delays credit assignment to the actions that complete the milestones, which may explain the slower learning. 
+
+4.4. Learning Dynamics and Credit Assignment 
+
+Per-task learning dynamics. Figure 6 examines two rep-resentative challenging tasks in LIBERO-Long with π0.5,namely task 8 ( “put both moka pots on the stove” ) and task 9 ( “put the yellow and white mug in the microwave and close it” ). On task 8, PPO achieves almost no suc-cesses during much of early training, whereas ESC, with milestone rewards for intermediate achievements, succeeds more often and ultimately outperforms PPO by 38 percent-age points. On task 9, PPO initially improves but then col-✓ LEFT GRASP 
+
+> GRPO PPO ESC (ours)
+> -0.35 -0.05 +0.70 -0.35 -1.37 -1.87
+> ✓ LEFT GRASP
+> GRPO PPO ESC (ours)
+> +2.47 +0.10 +0.86
+> ✓ RIGHT GRASP
+> +2.47 +1.49 +2.58
+> ✓ PLACE
+> +2.47 +1.88 +1.57
+> (a) Failed trajectory
+> ✗ block slips during handover
+> (b) Successful trajectory
+
+Figure 7. Normalized advantages at key events on Handover Block. (a) Failed trajectory in which the block slips during the handover. (b) Successful trajectory from the same scene. 
+
+lapses before gradually recovering, which we hypothesize arises from interference across tasks during multitask train-ing. ESC avoids this prolonged degradation, suggesting that milestone rewards help preserve intermediate behaviors by reinforcing them even in failed rollouts. It also reaches PPO’s final success rate with approximately two-thirds of the training steps. These results suggest that reinforcing intermediate achievements can improve both learning effi-ciency and training stability on challenging tasks. 
+
+Action-level credit assignment. Figure 7 compares credit assignment on two rollouts of Handover Block. In the failed rollout, the left arm successfully grasps the block, which then slips during the handover to the right arm. Un-der GRPO, both events share the same negative advantage (−0.35 ), and PPO assigns the grasp a near-zero advantage (−0.05 ). ESC credits the left grasp ( +0 .70 ) while assign-ing the most negative advantage in the rollout to the slip (−1.87 ). In the successful rollout, GRPO assigns a uni-form advantage ( +2 .47 ) to all actions, whereas ESC assigns larger advantages than PPO to the intermediate achieve-ments, most notably the left grasp ( +0 .86 versus +0 .10 
+
+for PPO). These examples illustrate how milestone rewards lead to more precise credit assignment for actions that ad-vance the task. 
+
+## 5. Conclusion 
+
+We propose ESC, which augments sparse task-outcome re-wards in VLA post-training with milestone rewards as-signed at verified completion times. Two components jointly address sample inefficiency and delayed credit as-signment: a vision-language verifier grounds multimodal 8rollout evidence into timestamped milestone completions, and adaptive reward allocation shifts a fixed reward bud-get toward milestones the policy completes less reliably. On LIBERO and RoboTwin, ESC consistently outperforms SFT and outcome-reward RL baselines across three VLA policies. Despite these improvements, two practical limi-tations remain. First, milestone construction requires post-processing of VLM-generated candidates. Second, extend-ing ESC to real-world platforms remains an important di-rection for future work. 
+
+## Acknowledgments 
+
+The work was supported by the Australian Research Coun-cil (ARC) under Laureate project FL190100149 and Dis-covery Project DP220102635. 
+
+## References 
+
+[1] Ali Amin, Raichelle Aniceto, Ashwin Balakrishna, Kevin Black, Ken Conley, Grace B. Connors, James Darpinian, Karan Dhabalia, Jared Di Carlo, Danny Driess, Michael Robert Equi, Adnan Esmail, Yunhao Fang, Chelsea Finn, Catherine Glossop, Thomas Godden, Ivan Goryachev, Lachy Groom, Hunter Hancock, Karol Hausman, Gashon Hussein, Brian Ichter, Szymon Jakubczak, Rowan Jen, Tim Jones, Benjamin Katz, Liyiming Ke, Chandra Kuchi, Marinda Lamb, Devin Leblanc, Sergey Levine, Adrian Li-Bell, Yao Lu, Vishnu Mano, Mohith Mothukuri, Suraj Nair, Karl Pertsch, Allen Z. Ren, Charvi Sharma, Lucy Xi-aoyang Shi, Laura Smith, Jost Tobias Springenberg, Kyle Stachowicz, Will Stoeckle, Alexander Swerdlow, James Tanner, Marcel Torne, Quan Vuong, Anna Walling, Haohuan Wang, Blake Williams, Sukwon Yoo, Lili Yu, Ury Zhilinsky, and Zhiyuan Zhou. π∗
+
+> 0.6
+
+: a VLA that learns from experience. In Proceedings of Robotics: Science and Systems , Sydney, Australia, 2026. 2, 3 [2] Stanislaw Antol, Aishwarya Agrawal, Jiasen Lu, Margaret Mitchell, Dhruv Batra, C Lawrence Zitnick, and Devi Parikh. VQA: Visual question answering. In Proceedings of the IEEE international conference on computer vision , pages 2425–2433, 2015. 5 [3] Shuai Bai, Yuxuan Cai, Ruizhe Chen, Keqin Chen, Xionghui Chen, Zesen Cheng, Lianghao Deng, Wei Ding, Chang Gao, Chunjiang Ge, et al. Qwen3-VL technical report. arXiv preprint arXiv:2511.21631 , 2025. 7 [4] Kevin Black, Noah Brown, James Darpinian, Karan Dha-balia, Danny Driess, Adnan Esmail, Michael Robert Equi, Chelsea Finn, Niccolo Fusai, Manuel Y. Galliker, Dibya Ghosh, Lachy Groom, Karol Hausman, Brian Ichter, Szy-mon Jakubczak, Tim Jones, Liyiming Ke, Devin LeBlanc, Sergey Levine, Adrian Li-Bell, Mohith Mothukuri, Suraj Nair, Karl Pertsch, Allen Z. Ren, Lucy Xiaoyang Shi, Laura Smith, Jost Tobias Springenberg, Kyle Stachowicz, James Tanner, Quan Vuong, Homer Walke, Anna Walling, Haohuan Wang, Lili Yu, and Ury Zhilinsky. π0.5: a vision-language-action model with open-world generalization. In Proceed-ings of The 9th Conference on Robot Learning , pages 17–40, 2025. 1, 2, 7 [5] Kevin Black, Noah Brown, Danny Driess, Adnan Esmail, Michael Robert Equi, Chelsea Finn, Niccolo Fusai, Lachy Groom, Karol Hausman, Brian Ichter, Szymon Jakubczak, Tim Jones, Liyiming Ke, Sergey Levine, Adrian Li-Bell, Mohith Mothukuri, Suraj Nair, Karl Pertsch, Lucy Xi-aoyang Shi, Laura Smith, James Tanner, Quan Vuong, Anna Walling, Haohuan Wang, and Ury Zhilinsky. π0: A vision-language-action flow model for general robot control. In Pro-ceedings of Robotics: Science and Systems , 2025. 1, 2, 7 [6] Kang Chen, Zhihao Liu, Tonghe Zhang, Zhen Guo, Si Xu, Hao Lin, Hongzhi Zang, Xiang Li, Quanlu Zhang, Zhaofei Yu, Guoliang Fan, Tiejun Huang, Yu Wang, and Chao Yu. 
+
+πRL : Online RL fine-tuning for flow-based vision-language-action models. arXiv preprint arXiv:2510.25889 , 2025. 1, 2, 3, 6, 7, 17 [7] Qianzhong Chen, Justin Yu, Mac Schwager, Pieter Abbeel, Fred Shentu, and Philipp Wu. SARM: Stage-aware reward modeling for long horizon robot manipulation. In The Four-teenth International Conference on Learning Representa-tions , 2026. 3 [8] Shirui Chen, Cole Harrison, Ying-Chun Lee, Angela Jin Yang, Zhongzheng Ren, Lillian J Ratliff, Jiafei Duan, Di-eter Fox, and Ranjay Krishna. TOPReward: Token probabil-ities as hidden zero-shot rewards for robotics. arXiv preprint arXiv:2602.19313 , 2026. 3 [9] Tianxing Chen, Zanxin Chen, Baijun Chen, Zijian Cai, Yibin Liu, Zixuan Li, Qiwei Liang, Xianliang Lin, Yiheng Ge, Zhenyu Gu, Weiliang Deng, Yubin Guo, Tian Nian, Xuan-bing Xie, Qiangyu Chen, Kailun Su, Tianling Xu, Guodong Liu, Mengkang Hu, Huan-Ang Gao, Kaixuan Wang, Zhix-uan Liang, Yusen Qin, Xiaokang Yang, Ping Luo, and Yao Mu. RoboTwin 2.0: A scalable data generator and bench-mark with strong domain randomization for robust biman-ual robotic manipulation. In Proceedings of the 43rd In-ternational Conference on Machine Learning , pages 13673– 13699, 2026. 7 [10] Gheorghe Comanici, Eric Bieber, Mike Schaekermann, Ice Pasupat, Noveen Sachdeva, Inderjit Dhillon, Marcel Blis-tein, Ori Ram, Dan Zhang, Evan Rosen, et al. Gemini 2.5: Pushing the frontier with advanced reasoning, multimodality, long context, and next generation agentic capabilities. arXiv preprint arXiv:2507.06261 , 2025. 5 [11] Yuqing Du, Ksenia Konyushkova, Misha Denil, Akhil Raju, Jessica Landon, Felix Hill, Nando de Freitas, and Serkan Cabi. Vision-language models as success detectors. In 
+
+Proceedings of The 2nd Conference on Lifelong Learning Agents , pages 120–136, 2023. 3 [12] Jiafei Duan, Wilbert Pumacay, Nishanth Kumar, Yi Ru Wang, Shulin Tian, Wentao Yuan, Ranjay Krishna, Dieter Fox, Ajay Mandlekar, and Yijie Guo. AHA: A vision-language-model for detecting and reasoning over failures in robotic manipulation. In The Thirteenth International Con-ference on Learning Representations , 2025. 3 [13] Yu Fang, Wanxi Dong, Jiaqi Liu, Yue Yang, Mingxiao Huo, Yao Mu, Huaxiu Yao, Li Erran Li, Daniel Szafir, and Mingyu Ding. DenseReward: Dense reward learning via 
+
+9failure synthesis for robotic manipulation. arXiv preprint arXiv:2607.13033 , 2026. 3 [14] Senyu Fei, Siyin Wang, Li Ji, Ao Li, Shiduo Zhang, Lim-ing Liu, Jinlong Hou, Jingjing Gong, Xianzhong Zhao, and Xipeng Qiu. SRPO: Self-referential policy optimiza-tion for vision-language-action models. In Proceedings of the IEEE/CVF Conference on Computer Vision and Pattern Recognition (CVPR) , pages 6718–6728, 2026. 3 [15] Daniel Furelos-Blanco, Mark Law, Anders Jonsson, Krysia Broda, and Alessandra Russo. Hierarchies of reward ma-chines. In Proceedings of the 40th International Conference on Machine Learning , pages 10494–10541, 2023. 3 [16] Edward J Hu, Yelong Shen, Phillip Wallis, Zeyuan Allen-Zhu, Yuanzhi Li, Shean Wang, Lu Wang, and Weizhu Chen. LoRA: Low-rank adaptation of large language models. In In-ternational Conference on Learning Representations , 2022. 7[17] Rodrigo Toro Icarte, Toryn Klassen, Richard Valenzano, and Sheila McIlraith. Using reward machines for high-level task specification and decomposition in reinforcement learning. In Proceedings of the 35th International Conference on Ma-chine Learning , pages 2107–2116, 2018. 3 [18] Stephen James and Andrew J. Davison. Q-Attention: En-abling efficient learning for vision-based robotic manipula-tion. IEEE Robotics and Automation Letters , 7(2):1612– 1619, 2022. 5 [19] Moo Jin Kim, Chelsea Finn, and Percy Liang. Fine-Tuning Vision-Language-Action Models: Optimizing Speed and Success. In Proceedings of Robotics: Science and Systems ,2025. 2, 7 [20] Moo Jin Kim, Karl Pertsch, Siddharth Karamcheti, Ted Xiao, Ashwin Balakrishna, Suraj Nair, Rafael Rafailov, Ethan P Foster, Pannag R Sanketi, Quan Vuong, Thomas Kollar, Benjamin Burchfiel, Russ Tedrake, Dorsa Sadigh, Sergey Levine, Percy Liang, and Chelsea Finn. OpenVLA: An open-source vision-language-action model. In Proceedings of The 8th Conference on Robot Learning , pages 2679–2713, 2025. 1, 2 [21] Haozhan Li, Yuxin Zuo, Jiale Yu, Yuhao Zhang, Yang Zhao-hui, Kaiyan Zhang, Xuekai Zhu, Yuchen Zhang, Tianxing Chen, Ganqu Cui, Dehui Wang, Dingxiang Luo, Yuchen Fan, Youbang Sun, Jia Zeng, Jiangmiao Pang, Shanghang Zhang, Yu Wang, Yao Mu, Bowen Zhou, and Ning Ding. SimpleVLA-RL: Scaling VLA training via reinforcement learning. In The Fourteenth International Conference on Learning Representations , 2026. 1, 2, 3, 7, 18 [22] Yutai Li, Shaohui Peng, Jiaming Guo, Di Huang, Zihao Zhang, Yuxuan Guo, Yunkai Gao, Siming Lan, Ling Li, Xing Hu, et al. PrimitiveVLA: Learning reusable motion prim-itives for efficient and generalizable robotic manipulation. 
+
+arXiv preprint arXiv:2605.28634 , 2026. 2 [23] Bo Liu, Yifeng Zhu, Chongkai Gao, Yihao Feng, Qiang Liu, Yuke Zhu, and Peter Stone. LIBERO: Benchmarking knowl-edge transfer for lifelong robot learning. Advances in Neural Information Processing Systems , 36:44776–44791, 2023. 7 [24] Jijia Liu, Feng Gao, Bingwen Wei, Xinlei Chen, Qingmin Liao, Yi Wu, Chao Yu, and Yu Wang. What can RL bring to VLA generalization? An empirical study. Advances in Neu-ral Information Processing Systems , 38:97121–97151, 2025. 1, 2, 3 [25] Guanxing Lu, Wenkai Guo, Chubin Zhang, Yuheng Zhou, Haonan Jiang, Zifeng Gao, Yansong Tang, and Ziwei Wang. VLA-RL: Towards masterful and general robotic manipu-lation with scalable reinforcement learning. arXiv preprint arXiv:2505.18719 , 2025. 1, 2 [26] Yecheng Jason Ma, Joey Hejna, Chuyuan Fu, Dhruv Shah, Jacky Liang, Zhuo Xu, Sean Kirmani, Peng Xu, Danny Driess, Ted Xiao, Osbert Bastani, Dinesh Jayaraman, Wen-hao Yu, Tingnan Zhang, Dorsa Sadigh, and Fei Xia. Vi-sion language models are in-context value learners. In The Thirteenth International Conference on Learning Represen-tations , 2025. 3 [27] Yao Mu, Tianxing Chen, Zanxin Chen, Shijia Peng, Zhiqian Lan, Zeyu Gao, Zhixuan Liang, Qiaojun Yu, Yude Zou, Mingkun Xu, Lunkai Lin, Zhiqiang Xie, Mingyu Ding, and Ping Luo. RoboTwin: Dual-arm robot benchmark with generative digital twins. In Proceedings of the IEEE/CVF Conference on Computer Vision and Pattern Recognition (CVPR) , pages 27649–27660, 2025. 7 [28] Juan Rocamonde, Victoriano Montesinos, Elvis Nava, Ethan Perez, and David Lindner. Vision-language models are zero-shot reward models for reinforcement learning. In The Twelfth International Conference on Learning Representa-tions , 2024. 3 [29] John Schulman, Philipp Moritz, Sergey Levine, Michael Jor-dan, and Pieter Abbeel. High-dimensional continuous con-trol using generalized advantage estimation. arXiv preprint arXiv:1506.02438 , 2015. 3 [30] John Schulman, Filip Wolski, Prafulla Dhariwal, Alec Rad-ford, and Oleg Klimov. Proximal policy optimization algo-rithms. arXiv preprint arXiv:1707.06347 , 2017. 3, 6 [31] Zhihong Shao, Peiyi Wang, Qihao Zhu, Runxin Xu, Junxiao Song, Xiao Bi, Haowei Zhang, Mingchuan Zhang, YK Li, Yang Wu, et al. DeepSeekMath: Pushing the limits of math-ematical reasoning in open language models. arXiv preprint arXiv:2402.03300 , 2024. 3 [32] Lucy Xiaoyang Shi, Brian Ichter, Michael Robert Equi, Liy-iming Ke, Karl Pertsch, Quan Vuong, James Tanner, Anna Walling, Haohuan Wang, Niccolo Fusai, Adrian Li-Bell, Danny Driess, Lachy Groom, Sergey Levine, and Chelsea Finn. Hi Robot: Open-ended instruction following with hi-erarchical vision-language-action models. In Proceedings of the 42nd International Conference on Machine Learning ,pages 54919–54933, 2025. 1, 2 [33] Mohit Shridhar, Lucas Manuelli, and Dieter Fox. Perceiver-Actor: A multi-task transformer for robotic manipulation. In Proceedings of The 6th Conference on Robot Learning ,pages 785–799, 2023. 5 [34] Huajie Tan, Sixiang Chen, Yijie Xu, Zixiao Wang, Cheng Chi, Yuheng Ji, Yaoxu Lyu, Zhongxia Zhao, Xiansheng Chen, Peterson Co, Shaoxuan Xie, Guocai Yao, Pengwei Wang, Zhongyuan Wang, and Shanghang Zhang. General process reward modeling for robotic reinforcement learn-ing. In Proceedings of the IEEE/CVF Conference on Com-
+
+10 puter Vision and Pattern Recognition (CVPR) , pages 22412– 22422, 2026. 3 [35] Shuhan Tan, Kairan Dou, Yue Zhao, and Philipp Kraehen-buehl. Interactive post-training for vision-language-action models. In Workshop on Foundation Models Meet Embodied Agents at CVPR 2025 , 2025. 1 [36] Zixuan Wang, Yuchen Yan, Hongxing Li, Teng Pan, Ding-ming Li, Ruiqing Zhang, Weiming Lu, Jun Xiao, Yuet-ing Zhuang, and Yongliang Shen. Milestone-guided policy learning for long-horizon language agents. In Forty-third In-ternational Conference on Machine Learning , 2026. 4 [37] Junjin Xiao, Yandan Yang, Xinyuan Chang, Ronghan Chen, Feng Xiong, Mu Xu, Wei-Shi Zheng, and Qing Zhang. World-Env: Leveraging world model as a vir-tual environment for VLA post-training. arXiv preprint arXiv:2509.24948 , 2025. 1 [38] Changhua Xu, En Yu, Junyu Xuan, and Jie Lu. VGAS: Value-guided action-chunk selection for few-shot vision-language-action adaptation. In Proceedings of the Thirty-Fifth International Joint Conference on Artificial Intelli-gence, IJCAI-26 , pages 5110–5118, 2026. 3 [39] Feng Xu, Guangyao Zhai, Xin Kong, Tingzhong Fu, Daniel FN Gordon, Xueli An, and Benjamin Busam. STARE-VLA: Progressive stage-aware reinforcement for fine-tuning vision-language-action models. arXiv preprint arXiv:2512.05107 , 2025. 3 [40] Fanfu Xue, En Yu, Yantian Shen, Zhikun Hu, Hongjun Wang, Yang Yang, Xindi Wang, and Jiande Sun. See-and-reach: Precise vision-language navigation for uavs within the field of view. arXiv preprint arXiv:2606.20045 , 2026. 2 [41] Cheng Yin, Yankai Lin, Wang Xu, Sikyuen Tam, Xiangrui Zeng, Zhiyuan Liu, and Zhouping Yin. DeepThinkVLA: En-hancing reasoning capability of vision-language-action mod-els. arXiv preprint arXiv:2511.15669 , 2025. 3 [42] Chao Yu, Yuanqing Wang, Zhen Guo, Hao Lin, Si Xu, Hongzhi Zang, Quanlu Zhang, Yongji Wu, Chunyang Zhu, Junhao Hu, Zixiao Huang, Mingjie Wei, Yuqing Xie, Ke Yang, Bo Dai, Zhexuan Xu, Jiakun Du, Xiangyuan Wang, Xu Fu, Letong Shi, Zhihao Liu, Kang Chen, Weilin Liu, Gang Liu, Boxun Li, Jianlei Yang, Zhi Yang, Guohao Dai, and Yu Wang. RLinf: Flexible and efficient Large-Scale rein-forcement learning via Macro-to-Micro flow transformation. In 20th USENIX Symposium on Operating Systems Design and Implementation (OSDI 26) , pages 829–846, 2026. 7, 18 [43] Hongzhi Zang, Mingjie Wei, Si Xu, Yongji Wu, Zhen Guo, Yuanqing Wang, Hao Lin, Peihong Wang, Hua Yuan, Yixian Zhang, Liangzhi Shi, Yuqing Xie, Zhexuan Xu, Zhihao Liu, Kang Chen, Wenhao Tang, Quanlu Zhang, Weinan Zhang, Chao Yu, and Yu Wang. RLinf-VLA: A Unified and Ef-ficient Framework for Reinforcement Learning of Vision-Language-Action Models. In Proceedings of Robotics: Sci-ence and Systems , 2026. 2, 18 [44] Michał Zawalski, William Chen, Karl Pertsch, Oier Mees, Chelsea Finn, and Sergey Levine. Robotic control via em-bodied chain-of-thought reasoning. In Proceedings of The 8th Conference on Robot Learning , pages 3157–3181, 2025. 1, 2 [45] Yuelin Zhang, Sijie Cheng, Chen Li, Zongzhao Li, Yuxin Huang, Yang Liu, and Wenbing Huang. Recurrent reason-ing with vision-language models for estimating long-horizon embodied task progress. In Proceedings of the IEEE/CVF Conference on Computer Vision and Pattern Recognition (CVPR) , pages 41150–41159, 2026. 3 [46] Qingqing Zhao, Yao Lu, Moo Jin Kim, Zipeng Fu, Zhuoyang Zhang, Yecheng Wu, Zhaoshuo Li, Qianli Ma, Song Han, Chelsea Finn, Ankur Handa, Tsung-Yi Lin, Gordon Wet-zstein, Ming-Yu Liu, and Donglai Xiang. CoT-VLA: Visual chain-of-thought reasoning for vision-language-action mod-els. In Proceedings of the IEEE/CVF Conference on Com-puter Vision and Pattern Recognition (CVPR) , pages 1702– 1713, 2025. 1 [47] Zhiyuan Zhou, Pranav Atreya, Abraham Lee, Homer Rich Walke, Oier Mees, and Sergey Levine. Autonomous im-provement of instruction following skills via foundation models. In 8th Annual Conference on Robot Learning , 2024. 3[48] Brianna Zitkovich, Tianhe Yu, Sichun Xu, Peng Xu, Ted Xiao, Fei Xia, Jialin Wu, Paul Wohlhart, Stefan Welker, Ayzaan Wahid, et al. RT-2: Vision-language-action models transfer web knowledge to robotic control. In Proceedings of The 7th Conference on Robot Learning , pages 2165–2183. PMLR, 2023. 1, 2 
+
+11 Appendix 
+
+## A. Formal Statements and Proofs 
+
+A.1. Proof of Proposition 1 
+
+Proposition 1 (Restated). Let mj be a necessary milestone, so that task success implies cj = 1 . Suppose that rewards are given only by the binary terminal outcome and that, at a history ht, Pr π (cj = 1 | ht, a t) ≤ ε for almost every at ∼ π(· | ht).Then both Qπ (ht, a t) and V π (ht) lie in [0 , ε ], and consequently |Aπ (ht, a t)| ≤ ε for almost every such action. Proof. Fix a history ht satisfying the condition of the proposition. Under binary terminal rewards, the return from step t is 
+
+γT −1−tR, where R ∈ { 0, 1} and γ ∈ [0 , 1) . For almost every at ∼ π(· | ht),
+
+Qπ (ht, a t) = Eπ γT −1−tR | ht, a t
+
+
+
+≤ Eπ [R | ht, a t] = Pr π (R = 1 | ht, a t)
+
+≤ Pr π (cj = 1 | ht, a t)
+
+≤ ε. 
+
+(12) The first inequality follows from γT −1−t ≤ 1. The second follows from the necessity of mj , since every successful rollout completes mj . The final inequality follows from the assumed completion-probability bound. Since the discounted return is nonnegative, Qπ (ht, a t) ≥ 0. Averaging over actions gives 
+
+0 ≤ V π (ht) = Eat∼π(·| ht)[Qπ (ht, a t)] ≤ ε. (13) Thus both values lie in [0 , ε ], and 
+
+|Aπ (ht, a t)| = |Qπ (ht, a t) − V π (ht)| ≤ ε (14) for almost every such action. 
+
+A.2. Proof of Lemma 1 
+
+Lemma 1 (Restated). For a fixed policy π, let Aπ 
+
+> term
+
+denote the advantage under the terminal reward, and let Aπ 
+
+> aug
+
+denote the advantage after adding a fixed reward wk > 0 when mk is completed. Then 
+
+Aπ
+
+> aug
+
+(ht, a t) = Aπ
+
+> term
+
+(ht, a t) + wk∆k(ht, a t), (6) 
+
+where ∆k is the advantage under a unit reward for completing mk.Proof. We prove a more general decomposition in which several milestones are rewarded at the completion times predicted by the verifier. Fix the milestone weights {wi} and the rule that issues milestone rewards, and write the training reward as 
+
+rt = renv  
+
+> t
+
++ rms  
+
+> t
+
+with rms  
+
+> t
+
+= P 
+
+> i
+
+wi1[ˆ ci = 1 , ˆti = t], where (ˆ ci, ˆti) are the completion labels and times predicted by the verifier and used to issue rewards (Section 3.5). Let Gterm  
+
+> t
+
+and Gms  
+
+> t
+
+denote the discounted returns from step t under terminal and milestone rewards, respectively. The augmented return satisfies 
+
+Gaug  
+
+> t
+
+= 
+
+> T−1
+
+X
+
+> u=t
+
+γu−t renv  
+
+> u
+
++ rms 
+
+> u
+
+ = Gterm  
+
+> t
+
++ Gms  
+
+> t
+
+. (15) Let V π
+
+> term
+
+, Q π
+
+> term
+
+, V π
+
+> ms
+
+, Q π
+
+> ms
+
+, and V π
+
+> aug
+
+, Q π 
+
+> aug
+
+denote the value functions of renv , rms , and r under π. Taking conditional expectations under the same policy π and applying linearity yields 
+
+Qπ
+
+> aug
+
+(ht, a t) = Eπ Gterm  
+
+> t
+
++ Gms  
+
+> t
+
+| ht, a t
+
+ = Qπ
+
+> term
+
+(ht, a t) + Qπ
+
+> ms
+
+(ht, a t),V π
+
+> aug
+
+(ht) = Eπ Gterm  
+
+> t
+
++ Gms  
+
+> t
+
+| ht
+
+ = V π
+
+> term
+
+(ht) + V π
+
+> ms
+
+(ht). (16) To expand the milestone return Gms  
+
+> t
+
+, first consider a unit reward for each verified milestone mi. Its discounted return from step t is 
+
+ρi,t = 
+
+> T−1
+
+X
+
+> u=t
+
+γu−t1[ˆ ci = 1 , ˆti = u] = 
+
+(
+
+γˆti−t, ˆci = 1 and ˆti ≥ t, 
+
+0, otherwise . (17) 12 A reward issued before step t is excluded from the return starting at t. Restoring the weights gives Gms  
+
+> t
+
+= P 
+
+> i
+
+wiρi,t , and hence 
+
+Qπ
+
+> ms
+
+(ht, a t) = X
+
+> i
+
+wiEπ [ρi,t | ht, a t],V π
+
+> ms
+
+(ht) = X
+
+> i
+
+wiEπ [ρi,t | ht].
+
+(18) Combining Eq. (16) with the advantage definition Aπ = Qπ − V π yields 
+
+Aπ
+
+> aug
+
+(ht, a t) = Aπ
+
+> term
+
+(ht, a t) + Qπ
+
+> ms
+
+(ht, a t) − V π
+
+> ms
+
+(ht)= Aπ
+
+> term
+
+(ht, a t) + X
+
+> i
+
+wi (Eπ [ρi,t | ht, a t] − Eπ [ρi,t | ht]) = Aπ
+
+> term
+
+(ht, a t) + X
+
+> i
+
+wi∆i(ht, a t),
+
+(19) where ∆i(ht, a t) = Eπ [ρi,t | ht, a t] − Eπ [ρi,t | ht] is the change in the expected discounted reward for mi caused by taking 
+
+at. Lemma 1 is the special case in which only mk is rewarded, at its completion, i.e ., ˆck = ck, ˆtk = tk, and wi = 0 for 
+
+i̸ = k.Under the condition of Proposition 1, |Aπ
+
+> term
+
+| ≤ ε, whereas the milestone term P 
+
+> i
+
+wi∆i is not subject to the same bound. The decomposition holds for a single policy evaluation with fixed weights; under adaptive weighting it applies separately to each set of weights. 
+
+A.3. Group-Based Advantages 
+
+We set all advantages in a group to zero when the within-group reward standard deviation is zero. The following result applies Proposition 1 to the group-based advantage in Eq. (5). 
+
+Corollary 1. Suppose the condition of Proposition 1 holds at a shared initial history h0 with ε ∈ [0 , 1] , and the G rollouts of a group are sampled independently under π given h0. Then all G rollouts fail with probability at least (1 − ε)G, in which case every advantage in the group is zero. All failed rollouts in a group receive the same advantage, regardless of which milestones they complete. Proof. Since mj is necessary, averaging the assumed completion-probability bound over the initial action gives 
+
+Pr π (R = 1 | h0) ≤ Pr π (cj = 1 | h0)= Ea0∼π(·| h0) [Pr π (cj = 1 | h0, a 0)] ≤ ε. (20) This bound holds for each rollout. Conditional independence therefore yields 
+
+Pr π (R(1) = · · · = R(G) = 0 | h0) = 
+
+> G
+
+Y
+
+> g=1
+
+
+
+1 − Pr π (R(g) = 1 | h0)
+
+
+
+≥ (1 − ε)G.
+
+(21) When all rollouts fail, the reward standard deviation is zero, so every advantage is zero by convention. In a group containing both successes and failures, substituting R(i) = 0 into Eq. (5) gives ˆA(i) = − mean g R(g)/ std g R(g) for every failed rollout, irrespective of its milestone completions. 
+
+A.4. Proof of Proposition 2 
+
+Proposition 2 (Restated). For a fixed value estimate V , the GAE advantage in Eq. (3) satisfies 
+
+∂ ˆAt
+
+∂r t′
+
+=
+
+(
+
+(γλ )t′−t, t ≤ t′ ≤ T − 1,
+
+0, t′ < t. (7) 13 Proof. Fix the rollout and the value estimate V . Differentiating Eq. (3) and using δt+j = rt+j + γV (ht+j+1 ) − V (ht+j )
+
+gives 
+
+∂ ˆAt
+
+∂r t′
+
+= 
+
+> T−1−t
+
+X
+
+> j=0
+
+(γλ )j ∂δ t+j
+
+∂r t′
+
+= 
+
+> T−1−t
+
+X
+
+> j=0
+
+(γλ )j 1[t + j = t′].
+
+(22) For t ≤ t′ ≤ T − 1, only j = t′ − t contributes, giving (γλ )t′−t; for t′ < t , every term is zero. 
+
+A.5. Reward Budget 
+
+Proposition 3. Fix nonnegative milestone weights with P 
+
+> i
+
+wi = B and a reward rule that rewards each milestone at most once per episode, so that the undiscounted milestone return M = P 
+
+> i
+
+wi ˆci lies in [0 , B ]. Let S(π) = Pr π (R = 1) , S∗ =max π S(π), and let ˜π maximize ˜J(π) = Eπ [R + M ], where R ∈ { 0, 1} is the task-outcome reward. Then S(˜ π) ≥ S∗ − B.If, in addition, every successful trajectory receives the full milestone return M = B, then S(˜ π) ≥ S∗ − B(1 − S∗).Proof. Let π∗ attain S∗. Since R ∈ { 0, 1}, we have Eπ [R] = S(π), and hence ˜J(π) = S(π) + Eπ [M ] for every policy π.Since M ≤ B, this gives ˜J(˜ π) ≤ S(˜ π) + B. By optimality of ˜π, we have ˜J(˜ π) ≥ ˜J(π∗). By nonnegativity of M , we have 
+
+˜J(π∗) = S∗ + Eπ∗
+
+[M ] ≥ S∗. Combining these three relations gives 
+
+S(˜ π) + B ≥ ˜J(˜ π) ≥ ˜J(π∗) = S∗ + Eπ∗
+
+[M ] ≥ S∗. (23) Rearranging yields S(˜ π) ≥ S∗ − B.If every successful trajectory receives M = B, nonnegativity of M on failed trajectories gives 
+
+Eπ∗
+
+[M ] ≥ Eπ∗
+
+[M 1[R = 1]] = BS ∗. (24) Substituting this lower bound into the same chain gives S(˜ π) ≥ S∗ + BS ∗ − B = S∗ − B(1 − S∗), which proves the sharper bound. 
+
+## B. Implementation Details 
+
+B.1. Milestone Verifier 
+
+Milestone construction. For each task, we utilize Gemini 2.5 Pro to generate candidate milestones based on the task instruction and the initial scene. Our prompt for generating candidate milestones is shown in Figure 8. We remove candidates that lack a well-defined completion criterion, such as reaching a plate before pushing it, since how close the gripper must be to count as reaching is open to subjective interpretation. This yields 93 milestones over the 40 LIBERO tasks. Table 3 lists the milestones of LIBERO-Long and RoboTwin. The tasks in the other three suites are shorter. Most of them only require grasping an object and placing it at its destination, which gives two milestones per task, while a few Goal tasks involve opening a drawer, pushing a plate, or turning on the stove. 
+
+Automatic annotation. Based on the milestone definitions above, we map each milestone to privileged simulator states and automatically annotate the milestone completions and completion times of each rollout. A grasp is marked as completed at the first step from which the object is held and carried by the gripper, excluding brief contacts. Its completion label is retained even if the object is later dropped. For a placement or device-state milestone, completion requires the corresponding native benchmark predicate to remain satisfied until the end of the rollout, with the completion time defined as the first step of this uninterrupted interval. For example, a placement milestone is not marked as completed if the bowl is later knocked off the plate and this failure is not subsequently corrected. 
+
+Evidence on LIBERO and RoboTwin. On LIBERO, T in Section 3.4 contains the times of four types of activity events: (1) gripper closing, (2) gripper opening, (3) significant gripper-width changes, and (4) the start or end of dwell intervals. To detect these events, we binarize the gripper command and apply median filters to the gripper width and end-effector displacement, denoting the filtered width by ˜ut. To select keyframes around these events, we define a sampling window 
+
+[t − aκ, t + bκ] for each event at time t ∈ T , where κ denotes the event type. The window offsets aκ and bκ are determined from the 10th and 90th percentiles of the temporal offsets between events of that type and annotated milestone completions. 14 You are decomposing a robot manipulation task into an ordered list of sub-stage milestones, to be used later for process-reward labeling. This runs ONCE per task. Task instruction: "{instruction}". The initial state of the task is: {initial_scene_image} Output an ordered list of 1-4 milestones that any successful execution must pass through. For EACH milestone output ONE line with three fields separated by " | ": 1. index: M1, M2, ... 2. id: an UPPER_SNAKE_CASE name (e.g. GRASP_HANDLE, PULL_DRAWER, PRESS_BUTTON) 3. completion criterion: one line - what must be VISUALLY/PHYSICALLY true for this milestone to count as completed, stated for the SPECIFIC target named in this instruction (not a generic "the object") Rules: - Use the target object(s) and target location named in the instruction. - Milestones must be ordered and non-overlapping in time. - Keep them coarse and observable; do not over-split (no separate "lift"/"retract" unless the task truly needs it). Output ONLY the milestone lines, nothing else. The examples below are DIFFERENT tasks, shown ONLY to teach the FORMAT - do NOT copy their milestones; decompose the actual instruction given above. Example A - "open the top drawer of the cabinet": M1 | GRASP_HANDLE | the handle is held between the fingers, finger width stalls on it M2 | PULL_DRAWER_OPEN | the drawer is pulled out and clearly open Example B - "put the mug on the plate": M1 | GRASP_MUG | the mug is held and moves with the gripper M2 | PLACE_MUG_ON_PLATE | the mug is released or left on the plate Example C - "put both the apple and the banana in the bowl": M1 | GRASP_APPLE | the apple is held and moves with the gripper M2 | PLACE_APPLE_IN_BOWL | the apple is released or left in the bowl M3 | GRASP_BANANA | the banana is held and moves with the gripper M4 | PLACE_BANANA_IN_BOWL | the banana is released or left in the bowl 
+
+Figure 8. Prompt template for generating candidate milestones with Gemini 2.5 Pro. Blue fields are filled for each task. 
+
+Frames are sampled at a short interval inside these windows and at a long interval elsewhere, yielding keyframes indexed by 
+
+K, each pairing a third-person image with an egocentric image from the wrist camera. The activity summary Z describes each closing segment of the gripper. Within a segment, we find stable phases in which 
+
+˜ut changes little over a minimum duration, and label each phase by its filtered width ˜u as 
+
+level(˜ u) = 
+
+
+
+nearly closed , ˜u ≤ uc,
+
+partly closed , uc < ˜u ≤ uo,
+
+open-like , ˜u > u o,
+
+(25) where uc < u o are width thresholds. The summary also records end-effector motion while the gripper is closed, and each entry refers to the corresponding keyframes. Reference images are rendered from the object meshes in isolation and show front and top views, with the number of references depending on the task. On RoboTwin, we use an observer camera facing the robot as the third-person view and the head camera as the egocentric view, and reference images are not used. Keyframes are anchored at persistent changes in the width level of each gripper, where the width is quantized into open, partly closed, and empty levels by two thresholds. Frames are sampled densely in a window around each anchor and sparsely elsewhere, and the activity summary reports the closing and opening cycles of each gripper. 
+
+Prompt. Figure 9 shows the common prompt template of the LIBERO verifiers, and Figure 10 shows a filled-in example with task-specific information and evidence from a LIBERO-Long rollout, together with the target output derived from the automatic annotation. The fields {target references }, {grip event summary }, and {frames } hold the refer-15 Table 3. Milestones of the LIBERO-Long and RoboTwin tasks, listed in prompt order. Task Milestones 
+
+LIBERO-Long 
+
+put both the alphabet soup and the tomato sauce in the basket grasp soup; place soup in basket; grasp sauce; place sauce in basket put both the cream cheese box and the butter in the basket grasp cream cheese; place it in basket; grasp butter; place it in basket turn on the stove and put the moka pot on it press stove button; grasp moka pot; place moka pot on stove put the black bowl in the bottom drawer of the cabinet and close it grasp bowl; place bowl in drawer; close drawer put the white mug on the left plate and put the yellow and white mug on the right plate grasp white mug; place it on left plate; grasp yellow-white mug; place it on right plate pick up the book and place it in the back compartment of the caddy grasp book; place book in caddy put the white mug on the plate and put the chocolate pudding to the right of the plate grasp mug; place mug on plate; grasp pudding; place pudding right of plate put both the alphabet soup and the cream cheese box in the basket grasp soup; place soup in basket; grasp cheese box; place it in basket put both moka pots on the stove grasp one pot; place one pot on stove; grasp both pots; place both pots on stove put the yellow and white mug in the microwave and close it grasp mug; place mug in microwave; close microwave 
+
+RoboTwin 
+
+Pick Dual Bottles grasp bottle with left arm; grasp bottle with right arm Handover Block grasp block with left arm; grasp block with right arm; place block Stack Bowls Two grasp first bowl; place it on table; grasp second bowl Table 4. Milestone verifier training settings shared by both benchmarks.              
+
+> Parameter Value LoRA rank 16 LoRA α32 LoRA dropout 0.05 LoRA targets q, k, v, o Learning rate 1e-4 Learning rate schedule cosine Warmup ratio 0.03 Weight decay 0Gradient clipping 1.0 Global batch size 32 Precision bf16
+
+ence images Rl, the activity summary Z, and the keyframes in K, where AGENTVIEW and WRIST denote the third-person and wrist views. The prompt of the verifier for π0.5 additionally contains task-specific notes on object identity and spatial conventions. The prompt also specifies the output format, in which each milestone is reported as either completed with a keyframe index or not completed. 
+
+Dataset construction. The training data primarily consist of rollouts collected from π0.5 and π0 policies on all four LIBERO suites, ranging from SFT policies to checkpoints during RL post-training. Unlike demonstration datasets, which consist mostly of successful trajectories, about two thirds of the rollouts fail the task, so the data cover both completed and missed milestones. Each sample pairs the verifier input with the completion status and keyframe index of each milestone given by the automatic annotation. The largest LIBERO training set, used with π0 on LIBERO-Long, contains 7,343 rollouts. For the evidence ablation in Table 2, all variants are trained on a common subset of 5,557 rollouts and tested on 333 held-out rollouts from all four suites. On RoboTwin, each task has 1,536 rollouts collected from the SFT policy and PPO checkpoints, split 80/20 into training and test sets. 
+
+Training. All verifiers are fine-tuned from Qwen3-VL-4B-Instruct with LoRA on the language model, keeping the vision encoder and projector frozen, and the cross-entropy loss is computed on the output tokens. Table 4 lists the training hyperpa-rameters of the milestone verifiers, which are shared by both benchmarks. 16 Use the complete robot-manipulation trajectory to determine whether the overall task and each milestone were completed. Task instruction: "{instruction}" Judge every milestone independently. An earlier milestone being incomplete does not imply that a later milestone is incomplete. 1. Task information Use AGENTVIEW to judge global object identity, motion, and destination relations. Use WRIST to inspect objects and contact near the gripper. Target reference images (appearance only; they do not show trajectory progress): {target_references} 2. Gripper timing cues ‘raw step N‘ is a time in the complete action record and may not have acorresponding image. ‘frame_N‘ is an actual sampled image provided below. The summary only helps locate possible interaction periods. Decide milestone completion from the images. {grip_event_summary} 3. Milestones Each line has the format: index | milestone ID | completion criterion. {milestones} 4. Sampled frames from two camera views There are {n_frames} sampled frame pairs: {frames} 5. Output Output TASK_SUCCESS on the first line, followed by exactly one line for each milestone in the order above. TASK_SUCCESS is completed only if the complete task instruction is satisfied in the final state. For a completed milestone, output the earliest sampled frame that supports the completion event or the final persistent state. Use only these formats: TASK_SUCCESS: completed TASK_SUCCESS: not_completed <MILESTONE_ID>: completed frame_<sampled_frame_id> <MILESTONE_ID>: not_completed Allowed sampled frame IDs: {frame_ids} Every output frame ID must appear in the sampled-frame list above. 
+
+Figure 9. Prompt template of the LIBERO verifiers. Blue fields are filled with task-specific information and rollout evidence, while orange fields indicate the outputs to be predicted by the verifier. 
+
+B.2. Online RL 
+
+Table 5 lists the hyperparameters used in online RL post-training for the baselines and our method. 
+
+LIBERO. RL training starts from the few-shot SFT checkpoints of π0 and π0.5 released by πRL [6]. Both policies take third-person and wrist-camera images at 224 × 224 and 8-dimensional proprioception as input, and only the action expert is trained while the VLM backbone is frozen. PPO and GRPO use the official implementation of πRL , and we build ESC upon its PPO implementation. For these flow-based policies, we adopt the Flow-SDE formulation of πRL , in which one randomly 17 {instruction} put the white mug on the left plate and put the yellow and white mug on the right plate {target_references} TARGET — white mug: <image> TARGET — yellow and white mug: <image> {grip_event_summary} Detected 2 gripper closing segment(s). Every segment below is a timing cue, not a success label. - Segment 1: raw step 35: closing begins (next sampled image: frame_44); raw steps 42-50: the arm moves while closing (compare sampled frame_34 with frame_54); raw steps 45-105: the fingers become nearly closed (sampled images during this state: frame_54, frame_64, frame_74, frame_76, frame_87, and frame_97); raw step 105: opening begins (sampled image: frame_107). - Segment 2: raw step 176: closing begins (next sampled image: frame_185); raw steps 176-184: the arm moves while closing (compare sampled frame_175 with frame_185); raw steps 184-199: the fingers stay partly closed (sampled images during this state: frame_185 and frame_195); raw steps 201-520: the fingers become nearly closed (sampled images during this state: frame_205, frame_215, frame_225, frame_231, frame_281, frame_331, frame_381, frame_431, frame_481, and frame_520); no later opening command is detected through raw step 520. {milestones} M1 | GRASP_WHITE_MUG | the white mug forms reliable contact with the gripper and leaves its support or moves stably with the gripper M2 | PLACE_WHITE_MUG_ON_LEFT_PLATE | at the final state, the white mug is vertically above and visibly contacts the left plate, with their horizontal centers aligned within about 3 cm M3 | GRASP_YELLOW_WHITE_MUG | the yellow-and-white mug forms reliable contact with the gripper and leaves its support or moves stably with the gripper M4 | PLACE_YELLOW_WHITE_MUG_ON_RIGHT_PLATE | at the final state, the yellow-and-white mug is vertically above and visibly contacts the right plate, with their horizontal centers aligned within about 3 cm {frames} frame_0 [AGENTVIEW]: <image> frame_0 [WRIST]: <image> ... frame_520 [AGENTVIEW]: <image> frame_520 [WRIST]: <image> Target output: TASK_SUCCESS: not_completed GRASP_WHITE_MUG: completed frame_44 PLACE_WHITE_MUG_ON_LEFT_PLATE: completed frame_107 GRASP_YELLOW_WHITE_MUG: completed frame_185 PLACE_YELLOW_WHITE_MUG_ON_RIGHT_PLATE: not_completed 
+
+Figure 10. A filled-in example of the prompt template in Figure 9 for a LIBERO-Long rollout, together with its automatically annotated target output. Only the first and last of the 29 sampled frame pairs are shown. 
+
+selected denoising step at each decision step is stochastic and the others follow the ODE, so that the likelihood ratio can be computed. Action log-probabilities are evaluated per decision step, i.e ., per action chunk. Training rollouts start from initial states sampled uniformly with replacement from the 50 initial states of each task. The value head of PPO and ESC is an MLP on the action-expert outputs for π0 and on the mean of the frozen backbone’s prefix tokens for π0.5.
+
+RoboTwin. Following SimpleVLA-RL [21], we start RL fine-tuning from its released task-specific SFT checkpoints of OpenVLA-OFT. The policy takes head-camera images at 224 ×224 and 14-dimensional proprioception as input and is trained with LoRA (rank 32). PPO and GRPO use RLinf [42, 43], which integrates the GRPO implementation of SimpleVLA-RL and extends it with PPO for OpenVLA-OFT, and we build ESC upon this PPO implementation. Action log-probabilities are evaluated at the action-token level. The value head of PPO and ESC is an action-level head on the language model’s hidden states, and GRPO uses gradient clipping at 1.0. 
+
+Algorithms. PPO uses advantages normalized over the batch and a Huber value loss ( δ = 10 ) with value clipping at 0.2. GRPO groups rollouts by initial state and excludes groups in which all rollouts succeed or all fail. ESC uses the same settings as PPO and adds milestone rewards to the task-success reward of 1. 18 (a) PPO                        
+
+> Policy rollout Policy optimization
+> Wave 1 Wave 2 Wave 3 · · · Wave E
+> PPO update
+> time
+> (b) Sequential verification
+> Policy rollout Milestone verification Policy optimization
+> Wave 1 Wave 2 Wave 3 · · · Wave E
+> 123··· E
+> PPO update
+> verification of all waves time
+> (c) Asynchronous verification (ESC)
+> Policy rollout Milestone verification Policy optimization
+> Wave 1 Wave 2 Wave 3 · · · Wave E
+> 12· · · E−1 E
+> PPO update
+> last wave time
+
+Figure 11. One training step with E rollout waves. (a) PPO updates the policy after collecting all waves. (b) Verifying after collection delays the update by the verification time of all waves. (c) ESC verifies wave k (orange block k) while the next wave is collected, so only the last wave delays the update. Block lengths are illustrative, and the policy update is shortened. 
+
+Reward computation. During online RL fine-tuning, the verifiers use greedy decoding to generate milestone completion labels and completion times for each rollout. Each milestone is rewarded once, at its first predicted completion. On LIBERO, the reward of a milestone predicted at frame ˆti is assigned to decision step ⌊ˆti/H ⌋, and on RoboTwin it is assigned to the action that produces frame ˆti. In Eq. (11), ¯pi pools the verifier’s predictions for each task over the rollouts of the most recent training steps, including the current one. At each training step, milestone weights are updated and shared across rollouts of the same task in the batch. For Pick Dual Bottles, the verifier additionally predicts task success, but this auxiliary output is not used for reward assignment. 
+
+Asynchronous verification. Figure 11 compares one training step of PPO, sequential verification, and ESC. Each training step collects rollouts in E waves of parallel environments. When a wave ends, the evidence of its rollouts is sent to the verifier, which judges the wave while the next wave is collected. Only the last wave is judged after collection. After the predictions for all rollouts are returned, the milestone rewards are computed with Eq. (11). 
+
+B.3. Evaluation Protocol 
+
+LIBERO. Each evaluation runs 500 episodes, one for each of the 50 initial states of the 10 tasks in a suite, with deterministic ODE denoising. The maximum length of evaluation episodes for each suite is listed in Table 5. Checkpoints are evaluated every 5 training steps for π0 and every 10 steps for π0.5.
+
+RoboTwin. The 100 held-out scenes of each task are taken in order from the evaluation seed list of RLinf, keeping scenes that the expert planner solves and that do not overlap with training seeds. Policies decode greedily, and each predicted chunk of 25 actions is executed in full before the next observation, as in training. The maximum episode length is set to 400 actions for Pick Dual Bottles and Handover Block, and 300 actions for Stack Bowls Two. Checkpoints are evaluated every 5 training steps for all three tasks. 19 Table 5. Hyperparameters on LIBERO and RoboTwin. All RL methods use the same values within each setting, except that GRPO uses gradient clipping at 1.0 on RoboTwin. 
+
+LIBERO RoboTwin 
+
+π0 π0.5 OpenVLA-OFT Parameters Spatial Object Goal Long Long Pick Handover Stack Training steps 100 100 100 100 250 50 50 50 Rollouts per training step 512 512 512 512 512 1024 512 512 Global batch size 2048 2048 2048 2048 2048 1024 1024 1024 Update epochs 2 4 4 4 4 2 2 2Actor lr 5e-6 5e-6 5e-6 5e-6 5e-6 1e-4 1e-4 1e-4 Critic lr 1e-4 1e-4 1e-4 1e-4 1e-4 1e-3 5e-4 1e-3 Adam β2 0.95 0.95 0.95 0.95 0.95 0.999 0.999 0.999 Gradient clipping 1.0 1.0 1.0 1.0 1.0 10 10 10 Discount γ 0.99 0.99 0.99 0.99 0.99 0.99 0.99 0.99 GAE λ 0.95 0.95 0.95 0.95 0.95 0.95 0.95 0.95 Clip ratio ϵlow / ϵhigh 0.2 / 0.2 0.2 / 0.2 0.2 / 0.2 0.2 / 0.2 0.2 / 0.2 0.2 / 0.28 0.2 / 0.28 0.2 / 0.28 Dual-clip constant 3.0 3.0 3.0 3.0 3.0 3.0 3.0 3.0 GRPO group size 8 8 8 8 8 8 8 8Training episode length 240 240 320 480 480 100 400 300 Evaluation episode length 240 240 320 520 520 400 400 300 Action chunk H 5 5 5 10 10 25 25 25 Denoising steps 3 4 4 4 5 – – –Noise level (Flow-SDE) 0.5 0.5 0.5 0.5 0.5 – – –Sampling temperature – – – – – 1.6 1.6 1.6 Milestone budget B 0.5 0.5 0.5 0.8 1.0 0.5 1.0 1.0 Smoothing constant c 0.1 0.1 0.1 0.1 0.1 0.1 0.1 0.1 Training steps pooled for ¯pi 3 3 3 3 3 3 3 3
+
+## C. Additional Experiments and Analysis 
+
+C.1. RL Post-Training without Environment Rewards 
+
+ESC uses the milestone verifier for milestone rewards and the environment for the outcome reward. We further train a variant on LIBERO-Long with π0.5 in which the outcome reward is also given by the verifier, using its TASK SUCCESS judgment in place of the environment success signal. This variant therefore relies entirely on verifier-provided rewards during RL post-training. Figure 12 shows that this variant closely follows ESC in training success over 250 steps. Its test success is also comparable over the first 180 steps but falls behind ESC later, peaking at 84.6% compared with 88.0% for ESC. Although its test performance remains below that of ESC, these results suggest that the verifier can also provide task-outcome signals, enabling ESC training without environment rewards. 0 50 100 150 200 250 
+
+> Training step
+> 30 50 70 90
+> Success rate (%)
+> ESC (test) ESC (training) ESC + veri fi er outcome (test) ESC + veri fi er outcome (training)
+
+Figure 12. ESC with the verifier outcome on LIBERO-Long with π0.5.Table 6. Training statistics of PPO and ESC averaged over the second half of training. KL is the approximate KL divergence of the policy update. 
+
+Min. advantage Max. advantage KL Setting PPO ESC PPO ESC PPO ESC LIBERO-Spatial ( π0) −10 .5 −9.5 6.2 5.3 0.0066 0.0067 LIBERO-Object ( π0) −16 .8 −15 .4 9.1 7.8 0.0097 0.0089 LIBERO-Goal ( π0) −12 .3 −10 .1 7.5 5.6 0.0109 0.0108 LIBERO-Long ( π0) −9.6 −8.3 6.0 4.7 0.0130 0.0124 LIBERO-Long ( π0.5) −10 .3 −8.7 5.9 4.9 0.0058 0.0083 Handover Block −24 .5 −14 .2 23.3 14.6 0.051 0.054 Pick Dual Bottles −8.8 −7.3 8.5 7.4 0.046 0.038 Stack Bowls Two −17 .4 −11 .0 16.1 9.9 0.037 0.035 
+
+20 0 50 100 −10 010 
+
+> Normalized advantage
+
+LIBERO-Spatial ( π0)  
+
+> 050 100 −20 −10 010 20
+
+LIBERO-Object ( π0)  
+
+> 050 100 −10 010
+
+LIBERO-Goal ( π0)  
+
+> 050 100 −10 −5 0510
+
+LIBERO-Long ( π0)  
+
+> 0125 250
+
+Training step 
+
+> −10 010
+> Normalized advantage
+
+LIBERO-Long ( π0.5 )  
+
+> 025 50
+
+Training step 
+
+> −20 020
+
+Handover Block   
+
+> 025 50
+
+Training step 
+
+> −10 010
+
+Pick Dual Bottles   
+
+> 025 50
+
+Training step 
+
+> −20 −10 010 20
+
+Stack Bowls Two 
+
+PPO ESC (ours) Figure 13. Normalized advantage extrema during training. The shaded band spans the minimum to the maximum normalized advantage at each training step. 
+
+C.2. Normalized Advantage Extrema During Training 
+
+Figure 13 shows the minimum and maximum normalized advantages at each training step for PPO and ESC. Advantages are normalized to zero mean and unit variance within each rollout batch, so the extrema measure how far the most extreme sam-ples lie from the batch mean in standard deviations. Table 6 summarizes these statistics over the second half of training. ESC exhibits less extreme normalized advantages in all eight settings, while the mean approximate KL divergence is comparable between the two methods in most settings. Together with the faster learning in Figure 4, the comparable KL values suggest that ESC makes more effective policy updates. Milestone rewards provide additional feedback for intermediate achievements, including those in failed rollouts. We believe that this feedback reduces reliance on a few samples with extreme advantages and helps direct policy updates toward actions that advance the task. 
+
+C.3. Credit Assignment on LIBERO ✓ GRASP MUG  
+
+> GRPO PPO ESC (ours)
+> -0.54 -0.15 +0.47 -0.54 -1.93 -2.25
+> ✓ GRASP MUG
+> +1.62 +1.65 +2.09
+> ✓ PLACE MUG IN MICROWAVE
+> +1.62 +1.49 +1.70
+> ✓ CLOSE MICROWAVE
+> +1.62 +1.63 +2.90
+> ✗ yellow-white mug dropped
+> (a) Failed trajectory (b) Successful trajectory
+
+Figure 14. Normalized advantages at key events on LIBERO-Long task 9. (a) Failed trajectory with a successful grasp. (b) Successful trajectory that completes all milestones. 
+
+Figure 14 compares credit assignment on two rollouts of LIBERO-Long task 9 that start from the same scene. In the failed rollout, the policy grasps the mug but later drops it. GRPO assigns the same negative advantage ( A = −0.54 ) to 21 Third-person Wrist                           
+
+> (a) Grasp the mug
+> Annotated label: not completed Verifier: completed, t= 213
+> t= 193 t= 213 t= 253 t= 283 t= 303
+> (b) Place the mug on the plate
+> Annotated label: not completed Verifier: completed, t= 158
+> t= 128 t= 138 t= 158 t= 198 t= 304
+
+Figure 15. Case study of verifier errors. Each case shows sampled frames of one test rollout from the third-person and wrist views. 
+
+both events, and PPO also penalizes the grasp ( A = −0.15 ). ESC credits the grasp ( A = +0 .47 ) while assigning the most negative advantage to the drop ( A = −2.25 ). In the successful rollout, GRPO assigns a uniform advantage ( A = +1 .62 )to all actions, whereas ESC assigns larger advantages than both baselines at each milestone completion, most notably when closing the microwave ( A = +2 .90 versus +1 .63 for PPO). 
+
+C.4. Case Study of Verifier Errors 
+
+Figure 15 shows two test rollouts on which the verifier disagrees with the annotated labels. In (a), the verifier reports the grasp as completed at t=213 , when the mug handle lies between the gripper fingers in both views. The mug is then pushed along the table and is never lifted, so it does not meet the strict grasp criterion of the annotated label, but it appears to be grasped in the images, which misleads the verifier. In (b), the policy releases the mug on the plate, where it stays afterwards, and the verifier reports the placement as completed. The annotated label follows the native predicate of the simulation, which requires the mug to be centered on the plate. The mug rests slightly off-center, so this strict predicate is not satisfied. Although the verifier misjudges such cases, its judgments remain acceptable, since even a human judging from the same images may disagree with the annotated label. 22

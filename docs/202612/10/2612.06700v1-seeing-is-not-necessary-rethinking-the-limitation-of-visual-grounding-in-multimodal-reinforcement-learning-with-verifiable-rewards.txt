@@ -1,0 +1,1190 @@
+Title: Seeing is Not Necessary: Rethinking the Limitation of Visual Grounding in Multimodal Reinforcement Learning with Verifiable Rewards
+
+URL Source: https://arxiv.org/pdf/2612.06700v1
+
+Published Time: Mon, 07 Dec 2026 01:38:01 GMT
+
+Number of Pages: 25
+
+Markdown Content:
+## Seeing is Not Necessary: Rethinking the Limitation of Visual Grounding in Multimodal Reinforcement Learning with Verifiable Rewards 
+
+Quanlin Chen 1,2,*,‡ Kun Xiang 1,* Terry Jingchen Zhang 3 Bokai Zhou 1
+
+Xiuwei Chen 1 Chunjin Ye 1,4 Haijun Wu 5 Weijie Huang 5
+
+Shunlin Rong 5 Xianming Liu 6,2,† Xiaodan Liang 1,† 
+
+> 1
+
+Sun Yat-sen University 2Shenzhen Loop Area Institute 3University of Oxford 
+
+> 4
+
+Beijing Zhongguancun Academy 5Tencent 6Harbin Institute of Technology 
+
+> *
+
+Equal contribution. †Co-corresponding authors. 
+
+Abstract 
+
+Reinforcement learning with verifiable rewards (RLVR) has achieved impressive benchmark gains in multimodal large language models (MLLMs), yet whether these improvements reflect genuine visual grounding remains unclear. We in-vestigate this through Blind RL, which removes visual in-puts during training but restores them at evaluation. Sur-prisingly, Blind RL mostly improves performance even on vision-necessary tasks, sometimes rivaling standard RL. Through controlled ToySet experiments and behavioral anal-yses, we find that these gains are largely associated with language-side optimization, including reduced reasoning non-convergence and reinforced transferable answer com-pletion patterns. Our findings demonstrate that benchmark accuracy can be substantially boosted without visual ground-ing during training. Moreover, our results reveal that lan-guage priors are not inherently harmful or necessarily asso-ciated with increased hallucination. 
+
+1. Introduction 
+
+Reinforcement learning with verifiable rewards (RLVR) has emerged as an effective approach to improving multi-modal large language models (MLLMs), achieving substan-tial gains across visual perception and reasoning benchmarks, these improvements are often interpreted as evidence that RLVR enhances models’ ability to understand and reason over visual information [6, 11, 14]. However, outcome-based rewards primarily evaluate the correctness of final answers, rather than whether those answers are derived from visual evidence. Consequently, improvements in benchmark accu-racy do not necessarily indicate better visual grounding. This raises a fundamental question: what does multimodal RLVR 
+
+> ‡chenqlin7@mail2.sysu.edu.cn
+
+actually learn, and to what extent do its benefits depend on visual inputs during training? To investigate this question, we introduce a simple in-tervention: we first filter the training data to retain vision-necessary examples, thereby minimizing the possibility of obtaining correct answers through language prior and short-cut alone. We then remove visual inputs during reinforce-ment learning, a setting we refer to as Blind RL, and restore them at evaluation. Surprisingly, Blind RL mostly improves multimodal performance across diverse model architectures and benchmarks, sometimes achieving gains comparable to those of standard image-conditioned RL. Unlike prior studies [48], our setting explicitly mitigates the influence of language arxivshortcuts, leaving the underlying mecha-nisms behind the success of Blind RL unclear, particularly how improvements acquired without visual inputs transfer to image-conditioned evaluation [41]. To unpack this paradox, we conduct a two-part diagnos-tic. First, we disentangle visual representation learning from language-side optimization and textual priors using ToySet, a controlled benchmark with text-sufficient, prior-conflicting, and vision-dependent conditions. These experiments distin-guish when language-side optimization helps from when it may reinforce misleading shortcuts. We find that updating the LLM dominates performance gains over updating the vi-sion tower, and that textual priors amplify hallucinations only when they conflict with visual evidence. Crucially, Blind RL still yields substantial gains in strictly vision-dependent settings, proving that textual priors alone cannot explain its effectiveness. Second, we analyze behavioral and semantic shifts to explain how Blind RL transfers to image-conditioned evalu-ation. Both Standard and Blind RL reduce reasoning loops and refusals while improving answer completion. Blind RL also reinforces transferable reasoning patterns that can incor-porate visual evidence when images are restored (Figure 1e). 1arXiv:2612.06700v1 [cs.CV] 4 Dec 2026 (a) Downstream performance         
+
+> Qwen3-VL-4B · gain over Instruct
+> Standard RL Blind RL
+> 6.8 4.9 2.3 4.0 2.5 1.4
+> 02468ViRL39K PhysRL-38K Thyme-RL
+> Gain (pp)
+> (b) Image-val learning curves
+> ViRL39K · image val
+> Standard RL Blind RL
+> 020 40 60 80 57 62 67 72
+> Training step Accuracy (%)
+> Blind RL: 59.8% → 65.4%
+
+(c) Remove images during RL  
+
+> Standard RL Blind RL
+> Image + question
+
+→ → Accuracy reward  
+
+> Question only
+
+→ → Accuracy reward        
+
+> (d) Shared semantic change
+> r = 0.68
+> -0.09 0.01 0.11 0.21 0.31 -20 20 60 100 140
+> Relative CoT similarity (SBERT) Gain retained (%)
+> ViRL39K PhysRL-38K Thyme-RL CLEVR
+
+(e) Case study · ViRL39K    
+
+> Reasoning from assumed vs. observed rules
+> Execute the flowchart. For t ∈[−1, 3], find the range of output s.
+> Reference: [−3, 4]
+> Blind RL · no image
+> Assume s = t² (t ≤ 0), s = 2t (t > 0). Combine the ranges to obtain [0, 6].
+> <answer>[0,6]</answer> ✗
+> Same checkpoint · with image
+> Read s = 3t (t < 1), s = 4t − t² (t ≥ 1). Combine [−3, 3) and [3, 4].
+
+<answer>[-3,4]</answer> ✓Figure 1. Blind RL: performance, training, and behavior. (a) Downstream gains over Instruct on ViRL39K, PhysRL-38K, and Thyme-RL. (b) ViRL39K image-val accuracy during training. (c) Images are removed from Blind RL training inputs. (d) Greater relative CoT similarity is associated with higher Blind RL gain retention across models and datasets; retention is the Blind/Standard gain ratio. (e) The same model reasons from assumed rules without an image and reads the actual rules when the image is supplied. 
+
+Moreover, stronger similarities in reasoning-trajectory shifts correlate with higher performance gain retention (Figure 1d). These findings suggest that multimodal RLVR gains may partly stem from improved response behavior and transfer-able reasoning patterns rather than better visual grounding, highlighting the need to evaluate these aspects separately. Our contributions are summarized as follows: • Revisiting the contributions of RLVR to MLLMs. 
+
+Through controlled experiments on ToySet, we separate vi-sual representation learning from visual utilization, show-ing that RLVR gains mainly stem from optimizing the LLM policy and delineating when language priors help versus trigger hallucinations. • Uncovering how blind gains transfer via behavioral and semantic shifts. We find that shared semantic changes under standard and blind RL are associated with down-stream gain retention, providing a behavioral perspective on when Blind RL succeeds. • Exposing the limitations of current RLVR evaluation. 
+
+We show that multimodal benchmark gains do not neces-sarily reflect improved visual grounding or reasoning, but may instead arise from reduced refusals, fewer repetitive reasoning loops, and more reliable answer completion. 
+
+2. Related Work 
+
+2.1. Multimodal Reasoning 
+
+Recent advances in multimodal reasoning have achieved re-markable results. Early approaches directly adapted chain-of-thought (CoT) prompting from the LLM domain to MLLMs, substantially improving their performance and decision-making transparency[11, 17, 43]. However, recent studies have pointed out that text-only CoT can introduce spuri-ous correlations[1]. Unlike in LLMs, extending CoT in MLLMs may instead exacerbate hallucinations and even degrade performance[32]. To address these challenges, one line of work seeks to compel models to attend to visual information by perturbing images. PAPO simultaneously feeds the model masked and original images and encour-ages divergence between their representations[38]. CFPO further exploits attention-based perturbations to disrupt im-age regions necessary for answering[46]. Another line of work follows the think-with-image paradigm, which enables models to reason through visual-centric interactions. Early approaches support only a single tool[1, 39], whereas sub-sequent methods, such as Thyme and DeepEyes v2, expand the available toolset through code execution[10, 50]. To mitigate the latency associated with tool invocation, Latent CoT has been proposed to implicitly model the visual rea-soning process[2, 4, 5, 35]. Nevertheless, it remains unclear whether these models genuinely reason based on visual evi-dence. L2T [2]suggests that, unlike reasoning tasks, failures in perception tasks often stem from deficiencies in visual in-formation extraction itself. Such fundamental perceptual lim-itations are difficult to remedy through subsequent language-based reasoning, reflection, or even tool use. CARE high-lights that even incorrect CoTs often contain most of the reasoning steps needed to reach the correct answer [37]. However, whether RLVR promotes faithful reasoning or merely exploits spurious correlations remains largely unex-2plored. Furthermore, while several studies have suggested that language priors can effectively enhance both the rea-soning and perception capabilities of MLLMs [3, 7, 45], the role of language priors in MLLM visual reasoning remains insufficiently understood. 
+
+2.2. Language Priors in Reinforcement Learning 
+
+The role of CoT in model reasoning remains an emerging research topic. Some studies have shown that SFT can improve model performance even when trained on incor-rect data[9]. Previous works extends this observation to LLMs while emphasizing that the phenomenon is specific to certain models[26, 28]. Early studies have also demon-strated that MLLMs can benefit from RL without requiring images[41, 48]. However, these studies have yet to provide a convincing explanation of the underlying mechanisms, particularly why Blind RL can still yield performance im-provements even on vision-necessary tasks. Moreover, the conditions under which Blind RL succeeds or fails have not been systematically investigated. 
+
+3. Observation: Blind RL Learns Transferable Reasoning 
+
+3.1. Problem Definition 
+
+As shown in Figure 1c, blind RL refers to a training setting in which visual inputs are entirely removed during reinforce-ment learning, while the original questions and ground-truth answers are retained for policy optimization. Let a multimodal RL example be 
+
+D = {(xi, v i, y i)}Ni=1 , (1) where xi denotes the textual question, vi the associated vi-sual input, and yi a verifiable target answer. Conventional image-conditioned RL optimizes 
+
+oi ∼ πθ (· | xi, v i). (2) 
+
+oi = ( ri, a i) (3) where r denotes the generated reasoning trajectory and a the final answer. In blind RL, we remove the image during the complete RL stage: 
+
+oi ∼ πθ (· | xi, ∅). (4) 
+
+R(o, y ) = Racc (o, y ) + λfmt Rfmt (o). (5) where Racc and Rfmt denote the accuracy and format re-wards, respectively, and λfmt controls the weight of the for-mat reward. 
+
+3.2. Experiment Setup 
+
+Previous studies have primarily focused on the influence of language shortcuts in multimodal datasets. To mitigate potential language shortcuts in the training data, we employ Qwen3.8-27B [23] to filter the dataset and retain vision-necessary examples, i.e., questions that cannot be reliably answered without access to visual information. We first investigate whether the effectiveness of blind RL is merely an incidental phenomenon specific to a par-ticular model or model scale. To this end, we conduct a unified set of reinforcement learning (GRPO [6]) ex-periments on ViRL39K [34], PhysRL-38K [41],Thyme-RL [50] and CLEVR [12] using MLLMs with diverse ar-chitectures and parameter scales, including Qwen3-VL-4B-Instruct [25], Qwen3-VL-8B-Instruct [25], Qwen2.5-VL-7B [24], LLaVA-OneVision [15], InternVL3.5-8B-Instruct [31], and Gemma3-4B-IT[30]. This suite spans multiple model families and scales. Because our goal is to diagnose what drives positive RLVR improvements , we evaluate the model–dataset combinations where standard GRPO yields positive gains over the Instruct checkpoint, excluding 4 combinations (on Thyme-RL and CLEVR) that suffer negative transfer under standard training. For each model, we compare the original instruct check-point, Standard RL, and Blind RL. Standard and Blind RL share identical training settings, differing only in the re-moval of visual inputs during training. All models are eval-uated with images restored. Due to training collapse be-yond 10 steps, we report Gemma 3-4B results on CLEVR after 5 steps. Training and evaluation use EasyR1 [52] and VLMEvalKit [8], respectively. Training runs on four NVIDIA H100 GPUs, while evaluation uses H100 and RTX 5090 GPUs. 
+
+3.3. Experiment Result 
+
+We evaluate models trained on ViRL39K across 14 eval-uation settings from 12 benchmarks, covering mathemat-ical reasoning [18, 20, 22, 49, 53], visual logical reason-ing [42, 44], multidisciplinary and science question answer-ing [13, 19, 21, 47], and text-centric visual question answer-ing [29]. These 14 settings include the vision-only settings of MathVerse-VO and MMMU-Pro-V. Moreover, we evaluate models trained on PhysRL-38K across physical benchmarks [41], evaluate models trained on Thyme-RL across real-world perception and understand-ing benchmarks [36, 40, 51], and evaluate models trained on CLEVR across synthetic compositional visual reason-ing [12, 16]. To limit the effect of output truncation, we set the maximum generation length to 32,768 tokens during evaluation. As shown in Figure 2, we observe a remarkably consis-tent pattern across all models: regardless of model family or parameter scale, mostly blind RL consistently yields sub-3stantial improvements over the corresponding instruct check-point. Furthermore, for some models, blind RL achieves average performance comparable to or even exceeding that of standard image-conditioned RLVR. Detailed experimental settings, benchmark categories, and benchmark-level results are provided in Appendix I. While prior studies noted that training on corrupted or blank images could preserve benchmark gains, the opera-tional mechanism underlying this phenomenon has remained an open question. Since our filtering already minimizes text-only shortcuts, these gains raise two key questions: (1) do RLVR improvements come from visual representation learn-ing or from optimizing the LLM’s output policy? and (2) when textual priors are absent, what does Blind RL actually learn, and how does it transfer to image-conditioned infer-ence? We address the first question via controlled synthetic experiments in Section 4, and investigate the transferable mechanisms in Section 5. 
+
+4. Separating Training from Visual Dependence 
+
+4.1. Toy Dataset Construction 
+
+In natural multimodal datasets, textual cues, visual evidence, and task difficulty are often highly entangled. As a result, simply removing images from real-world training data does not reveal whether the gains of blind RL arise from improved language-side reasoning or from latent linguistic shortcuts in the data. To isolate these factors, we construct a fully programmatic ToySet with explicitly controlled text–vision dependencies. Each example is represented as 
+
+D = {(xi, v i, y i)}Ni=1 , (6) where xi denotes the textual description and query, vi de-notes the corresponding image, and yi denotes the uniquely verifiable answer. All examples are generated programmatically using Python, which allows us to explicitly control the statisti-cal relationship between textual information and the visually grounded answer while avoiding uncontrolled annotation biases in natural datasets. We additionally use GPT-5.6 Sol to inspect a randomly sampled subset and verify the con-sistency among the text, image, answer, and the intended text–vision relationship. Rather than treating the three levels as a simple progres-sion of visual task difficulty. As shown in Figure 3 we design them to represent three distinct language-prior regimes . In Level 1, the textual information is sufficient and reliable. In Level 2, the text induces a strong but imperfect prior. In Level 3, the text provides almost no information about the instance-specific answer. These regimes allow us to study when language acts as a useful learning signal and when it becomes a shortcut. 
+
+Table 1. Performance comparison under different training settings.                                                                        
+
+> Training Setting L1 L2 L3 Average ∆Average Base (Qwen3-VL-4B) 92.49 79.46 76.41 82.79 –L1 / Standard 92.93 82.66 79.39 85.00 +2.21 L1 / Blind 96.13 85.04 81.32 87.50 +4.71 L1 / Frozen Vision Tower 93.15 82.66 79.84 85.22 +2.43 L1 / Frozen LLM 91.74 74.26 72.02 79.34 -3.45 L2 / Standard 93.30 90.40 89.06 90.92 +8.13 L2 / Blind 91.96 84.15 78.20 84.77 +1.98 L2 / Frozen Vision Tower 93.60 91.00 88.10 90.90 +8.11 L2 / Frozen LLM 92.26 82.81 80.28 85.12 +2.33 L3 / Standard 92.86 90.55 89.51 90.97 +8.18 L3 / Blind 92.41 84.52 79.76 85.57 +2.78 L3 / Frozen Vision Tower 92.49 90.03 88.91 90.48 +7.69 L3 / Frozen LLM 91.96 82.96 81.55 85.49 +2.70
+
+4.2. Experiment Result 
+
+We compare standard RLVR, frozen-vision RLVR, Frozen-LLM RLVR and blind RL to disentangle improvements in visual representations from improvements in the LLM’s uti-lization of visual information. In standard RLVR, both the vision tower and the LLM are updated. In frozen-vision RLVR, the vision tower remains frozen while the LLM is optimized, allowing the model to adapt to fixed visual rep-resentations. In Frozen-LLM RLVR, only the vision tower is updated. In blind RL, visual inputs are removed entirely, so any improvements must arise from language-side opti-mization rather than visual representation learning or image-conditioned visual grounding. 
+
+4.2.1. Visual Representation Learning and Visual Infor-mation Utilization Are Distinct Dimensions. 
+
+As shown in Table 1, our results suggest that visual repre-sentation learning and the LLM’s ability to utilize visual information should be considered as two distinct dimensions of multimodal reasoning. Comparing standard RLVR with frozen-vision RLVR shows that freezing the vision tower has a substantially smaller impact on overall performance than freezing the LLM. Even on the vision-intensive L3 tasks, freezing the vision tower results in only a marginal performance degradation. This indicates that, under our ex-perimental setting, the main source of improvement comes from optimizing the LLM rather than updating the visual encoder. Better features do not guarantee grounded reasoning: Up-grading the vision tower provides richer visual representa-tions, but cannot prevent the LLM from ignoring them in favor of language shortcuts. Conversely, updating the LLM primarily restructures its output policy and response format-ting rather than enhancing its visual grounding. Therefore, evaluating multimodal RL by final task accuracy conflates perceptual encoding (”can the vision tower see?”) with visual grounding (”does the LLM actually consult the image?”). These two components should be evaluated independently. 4010 20 30 40 50 60 70 Macro-average accuracy (%)  56.77 63.61 +6.84 60.74 +3.98 Qwen3-VL 4B 59.08 63.85 +4.76 61.90 +2.82 Qwen3-VL 8B 44.07 54.58 +10.52 51.69 +7.62 Qwen2.5-VL 7B 36.55 42.56 +6.01 41.59 +5.04 Gemma3 4B 51.36 58.27 +6.91 55.07 +3.72 InternVL3.5 8B 23.58 36.54 +12.96 39.12 +15.54 LLaVA-OneVision 7B Instruct Standard Blind (a) Results on ViRL39K 0510 15 20 25 30 Macro-average accuracy (%) 17.77 22.66 +4.89 20.28 +2.51 Qwen3-VL 4B 20.43 25.63 +5.20 24.10 +3.67 Qwen3-VL 8B 7.95 15.88 +7.93 16.00 +8.05 Qwen2.5-VL 7B 6.92 11.05 +4.13 11.19 +4.27 Gemma3 4B 17.46 20.77 +3.31 19.67 +2.21 InternVL3.5 8B 6.79 13.50 +6.71 13.18 +6.39 LLaVA-OneVision 7B Instruct Standard Blind (b) Results on PhysRL-38K 010 20 30 40 50 60 70 80 Macro-average accuracy (%) 67.51 69.83 +2.32 68.92 +1.41 Qwen3-VL 4B 58.45 66.19 +7.74 65.17 +6.72 Qwen2.5-VL 7B 55.26 59.92 +4.66 59.81 +4.55 InternVL3.5 8B Instruct Standard Blind (c) Results on Thyme-RL 020 40 60 80 100 Macro-average accuracy (%) 68.00 88.60 +20.60 71.50 +3.50 Qwen3-VL 4B 58.19 81.87 +23.68 55.49 -2.70 Qwen3-VL 8B 39.39 95.01 +55.62 74.01 +34.62 Qwen2.5-VL 7B 21.66 34.67 +13.01 25.97 +4.31 Gemma3 4B 57.93 67.01 +9.08 62.04 +4.11 InternVL3.5 8B Instruct Standard Blind (d) Results on CLEVR 
+
+Figure 2. Results (%) on standard and blind RL. Q: Add each correction to its sensor reading. Discard the highest corrected reading. Average the remaining two. Which interval contains the result? 
+
+A. Below −5°C B. −5 to 5°C C. 6 to 20°C D. Above 20°C 
+
+Same image for all conditions 
+
+Sensor 1  
+
+> 10 15 20 25 30 °C
+> Correction:
+
+−2°C 
+
+Sensor 2  
+
+> 10 15 20 25 30 °C
+> Correction:
+
+−2°C 
+
+Sensor 3  
+
+> 10 15 20 25 30 °C
+> Correction:
+
++2°C 
+
+L1 Sufficient text L2 Aligned prior L2 Conflicting prior L3 No extra hint 
+
+Raw reading, correction 
+
+Sensor 1: 18°C, −2°C Sensor 2: 24°C, −2°C Sensor 3: 23°C, +2°C 
+
+Solvable without the image 
+
+“The sensor monitors a cool indoor laboratory.” 
+
+Suggests C (6–20°C) 
+
+“The sensor monitors a warm greenhouse in daylight.” 
+
+Suggests D (>20°C) 
+
+No sensor values or scene context in the text. 
+
+Image facts needed 
+
+Solution (all four): 16, 22, 25°C → discard 25 → 16 + 22 2 = 19°C → C 
+
+Figure 3. Three levels of textual priors: (Level 1) fully suffi-cient and correct; (Level 2) potentially misleading, containing both aligned and conflicting priors; and (Level 3) entirely dependent on visual information. Table 2. Performance under prior-consistent and prior-conflicting settings. 
+
+Model Prior Consistent Prior Conflicting Base 80.26 77.08 L1 Without Image 87.10 ↑ 78.87 ↑
+
+L2 Without Image 87.30 ↑ 74.70 ↓
+
+L3 Without Image 86.90 ↑ 77.38 ↑
+
+L2 With Image 92.36 ↑ 84.52 ↑
+
+L3 With Image 90.77 ↑ 89.88 ↑
+
+4.2.2. Textual Shortcuts Can Reduce Visual Utilization. 
+
+As shown in Table 1, our results suggest that providing visual inputs does not necessarily lead the LLM to make better use of them. When the textual input already contains sufficient evidence to answer the question, the model may primarily rely on the text rather than grounding its response in the image. In this setting, visual information can become redundant, and the model may learn a textual shortcut that solves the task without explicitly consulting the image. This observation is consistent with the distinction be-tween visual representation learning and visual information utilization. Even when visual inputs are available, the LLM may not learn to use them if language-based cues already provide an easier solution path. Thus, exposure to images or improvements in the vision tower alone do not guaran-tee that the model will reliably incorporate visual evidence into its reasoning. However, training on such text-sufficient, blind examples does not hurt the model. On the contrary, L1 blind training achieves greater improvements across all three evaluation levels than the other L1-trained training settings. 
+
+4.2.3. Blind RL May Reinforce Misleading Textual Pri-ors. 
+
+As shown in Table 2, this distinction is particularly important for Level 2 examples, where the text provides a plausible but incomplete or misleading prior, while the image contains the evidence needed to correct it. In this setting, blind RL removes the very information that could overturn the textual prior during optimization. As a result, the language model is repeatedly encouraged to make predictions based solely on the textual input, reinforcing the misleading shortcut and increasing the likelihood of hallucination. This explains why the absence of images has a much larger impact on Level 2 examples than on Level 1 or Level 3 examples: in Level 1, the textual evidence is already sufficient, whereas in Level 3, the text provides little specific prior to reinforce. Crucially, language priors are not uniformly harmful: Blind RL primarily amplifies hallucinations when mislead-ing textual cues conflict with visual evidence, rather than when textual information is sufficient or uninformative. This challenges the assumption that eliminating language short-cuts is always desirable and instead points toward a more fundamental goal for multimodal RL: learning when to rely on language priors and when to revise them based on visual evidence. 
+
+4.2.4. What Does the Model Learn from Level 3 Blind Training? Semantic Analysis Table 1 shows that even on Level 3, blind RL training still improves L3 accuracy from 76.41% to 79.76% . To inspect what Blind RL acquires in this prior-free regime, we evaluate reasoning-trajectory alignment using Sentence-BERT [27]. We use the Sentence-BERT encoder for all trajectories. The Lexical and paragraph-level seman-tic analyses will be provided in the Appendix E. We evalu-5Table 3. CoT similarity to Instruct on L1–L3. Both RL checkpoints were trained on L3. 
+
+Comparison L1 L2 L3 Standard RL vs. Instruct 0.8027 0.7672 0.7693 Standard RL vs. Blind RL 0.8481 ↑ 0.8052 ↑ 0.7989 ↑
+
+ate sentence segmentation; units exceeding 256 tokens are split into windows with 64-token overlap. Each token’s unit weight is divided among its covering windows, avoiding repeated weighting of overlapping text. For the i-th paired trajectories, let Pi,j and Qi,k denote their respective text seg-ments, with corresponding weights wi,j and ui,k .We define 
+
+si,jk = cos( E(Pi,j ), E (Qi,k )) as follows: 
+
+SSBERT (P, Q ) = 12N
+
+> N
+
+X
+
+> i=1
+
+" P  
+
+> j
+
+wi,j max k si,jk 
+
+P 
+
+> j
+
+wi,j 
+
++
+
+P 
+
+> k
+
+ui,k max j si,jk 
+
+P 
+
+> k
+
+ui,k 
+
+#
+
+,
+
+(7) This measures bidirectional local semantic coverage, allow-ing many-to-one matches. As shown Table 3, the reasoning trajectories of Standard RL and Blind RL tend to exhibit greater similarity to each other than to those of the Instruct model, suggesting that Blind RL may acquire shared rea-soning strategies and semantic patterns that contribute to performance improvements. In Section 5, we test whether this semantic convergence generalizes to real multimodal benchmarks and unpack the specific behavioral changes be-hind it. 
+
+5. Deeper Analysis of Blind RL 
+
+5.1. Semantic Alignment and Downstream Gain Re-tention 
+
+Motivated by the CoT convergence observed on ToySet Level 3, we examine whether Blind RL preserves more of Standard RL’s gains on real downstream benchmarks when the two training regimes induce similar semantic shifts in image-conditioned reasoning. We compare Instruct, stan-dard RL, and blind RL on the same image-conditioned down-stream questions. SBERT similarities are computed between their reasoning traces and averaged equally across bench-marks within each model–training-dataset combination. We define the shared semantic shift as 
+
+∆shared = SSBERT (S, B )−
+
+max SSBERT (I, S ), S SBERT (I, B ) . (8) where I, S, and B denote the reasoning trajectories gener-ated by the Instruct, standard RL, and blind RL checkpoints, respectively, under image-conditioned evaluation. A positive −0.05 0.00 0.05 0.10 0.15 0.20 0.25 0.30    
+
+> Relative Standard / Blind CoT similarity (SBERT)
+> −20 020 40 60 80 100 120 140
+> Blind RL gain retention (%) Pearson r = 0.676 Qwen3-VL-4B Qwen3-VL-8B Qwen2.5-VL-7B InternVL3.5-8B LLaVA-OneVision-7B Gemma3-4B
+> ViRL39K PhysRL-38K Thyme-RL CLEVR
+
+Figure 4. Shared semantic shift on downstream benchmarks versus blind RL gain retention. The dashed line is a linear fit across all combinations. 
+
+value means that the two RL checkpoints are more similar to each other than either is to Instruct. We measure the fraction of standard RL’s improvement retained by blind RL as 
+
+ρgain = 100 × Acc B − Acc I
+
+Acc S − Acc I
+
+. (9) where Acc I , Acc S , and Acc B denote the mean downstream benchmark accuracies of the Instruct, standard RL, and blind RL checkpoints, respectively. Figure 4 shows a positive association between shared semantic shift and gain retention across 19 model–training dataset combinations (we exclude Gemma3-4B on CLEVR from the correlation analyses because its reported checkpoint is at step 5), with Pearson r = 0.676. Blind RL tends to retain a larger fraction of standard RL’s improvement when their downstream reasoning traces exhibit a stronger shared de-parture from Instruct. This association suggests that shared changes in generated reasoning may accompany transferable gains. Appendix C provides complementary semantic analy-sis, and Appendix G presents t-SNE [33] visualizations. 
+
+5.2. How RL Changes Model Behavior 
+
+To identify the concrete generation changes underlying the semantic alignment in Section 5.1, we track training check-points of a representative model (Qwen3-VL-4B) every five steps on ViRL39K, PhysRL-38K, Thyme-RL, and CLEVR using checkpoints saved every five steps and the final check-point. Each checkpoint answers the same 1,000 held-out questions per dataset with and without images. We evaluate completion behavior on image-conditioned responses, output length and cutoffs with and without images, and missing-image awareness along with answering strate-gies on image-free responses. An LLM judge (Qwen3.8-27B) assigns one category per response for each applicable 60 20 40 60 80 88               
+
+> Training step
+> 020 40 60 80
+> Responses (%)
+> ViRL39K
+> 020 40 45
+> Training step
+> 010 20 30 40 50 60
+> PhysRL-38K
+> 020 40 60 80 94
+> Training step
+> 020 40 60 80 100
+> Thyme-RL
+> 020 30
+> Training step
+> 020 40 60 80 100
+> CLEVR
+> Normal conclusion Looped then concluded Unresolved Truncated (judge) Standard RL Blind RL
+
+Figure 5. Completion categories on image-conditioned validation. The judge distinguishes a normal conclusion, looping followed by a conclusion, unresolved reasoning, and truncation. Judge-assigned truncation also includes incomplete responses beyond recorded generation cutoffs. Solid/dashed lines denote standard/blind RL. 0 20 40 60 80                              
+
+> Training step
+> 1000 1200 1400 1600
+> Mean output tokens
+> ViRL39K
+> 010 20 30 40
+> Training step
+> 1800 2000 2200 2400 2600 2800 3000
+> PhysRL-38K
+> 020 40 60 80
+> Training step
+> 250 500 750 1000 1250 1500 1750
+> Thyme-RL
+> 010 20 30
+> Training step
+> 200 400 600 800
+> CLEVR
+> 020 40 60 80
+> Training step
+> 510 15 20 25
+> Actual generation cuto ff  (%)
+> 010 20 30 40
+> Training step
+> 30 40 50 60 020 40 60 80
+> Training step
+> 0510 15 20 25 30 010 20 30
+> Training step
+> 0246810
+> Image input No-image input Standard RL Blind RL
+
+Figure 6. Mean output length and actual generation-cutoff rate under image and no-image inputs. Cutoffs are taken from genera-tion metadata. Solid/dashed lines denote standard/blind RL; colors distinguish input conditions. 
+
+dimension. Fine-grained error-cause breakdowns and other analyses on the same judge annotations are provided in Ap-pendix A and Appendix B. In all figures, colors distinguish categories, solid lines denote standard RL, and dashed lines denote blind RL. 
+
+5.2.1. Completion and Length 
+
+A lower rate of unfinished or looping generations may partly explain the performance gains of blind RL. As shown in Figures 5 and 6, both training regimes encourage models to reach a final answer rather than becoming trapped in prolonged or repetitive reasoning. On PhysRL-38K, for ex-ample, the generation-cutoff rate decreases from 62.9% to 36.1% under standard RL and from 62.6% to 41.2% under blind RL. Rather than trivially truncating responses to evade generation cutoffs, both RL regimes train the model to exit prolonged, repetitive reasoning loops and commit to a con-crete final answer, converting open-ended deliberation into finalized outputs across diverse response lengths (Table 4). Importantly, these improvements cannot be simply at-tributed to shorter outputs. As shown in Table 4, although both regimes reduce the average response length on the reasoning-centric datasets (ViRL39K and PhysRL-38K), the opposite trend is observed in some settings on the perception-centric datasets (Thyme-RL and CLEVR). In particular, blind RL substantially increases response length on Thyme-RL under image-free evaluation. Together, these findings suggest that blind RL does not merely encourage shorter reasoning, but may instead promote a general tendency to produce a valid final answer, regardless of the length or complexity of the preceding reasoning process. 
+
+5.2.2. Missing-Image Awareness 
+
+Answer completion can increase while missing-image aware-ness remains strong, rather than inducing visual fabrication. As shown in Figure 7, on Thyme-RL, Blind RL maintains strong missing-image awareness (increasing from 71.7% to 75.3%) while driving the refusal rate down from 15.5% to 0.5%. (Figure 8). As shown in Figure 8, visual assertion hallucinations (i.e., fabricating visual observations that were never actually perceived) do not exhibit a noticeable increase across any of the four datasets. The model may acknowledge missing visual evidence yet still provide an answer, suggest-ing a shift from refusal toward attempting the task without pretending to see the image. 
+
+5.2.3. Answering Without Images 
+
+To achieve this goal of answer completion despite missing visual information, models adopt different task-dependent strategies (Figure 8). On PhysRL-38K, hypothesis-based reasoning already dominates before training, accounting for approximately three quarters of responses, and remains the primary strategy after both training regimes. ViRL39K simi-larly relies on hypothesis-based reasoning or guessing after acknowledging the missing image. In contrast, Thyme-RL exhibits a more pronounced shift toward guessing despite explicit awareness of missing visual evidence, with this strat-egy increasing from 48.2% to 65.5% under standard RL and from 41.2% to 65.6% under blind RL. On CLEVR, 70 20 40 60 80 88              
+
+> Training step
+> 010 20 30 40 50 60 70
+> Responses (%)
+> ViRL39K
+> 020 40 45
+> Training step
+> 10 20 30 40 50 60
+> PhysRL-38K
+> 020 40 60 80 94
+> Training step
+> 020 40 60 80
+> Thyme-RL
+> 020 30
+> Training step
+> 10 20 30 40 50 60 70
+> CLEVR
+> Explicit missing-image awareness Ambiguous Absent Standard RL Blind RL
+
+Figure 7. Missing-image awareness on image-free validation. Awareness is judged separately from refusal and answering strategy. Explicit: Clearly acknowledges the missing image. Ambiguous: Suggests insufficient visual information without explicitly noting the missing image. Absent: Does not express awareness of the missing image. 0 20 40 60 80 88                 
+
+> Training step
+> 010 20 30 40 50
+> Responses (%)
+> ViRL39K
+> 020 40 45
+> Training step
+> 020 40 60 80
+> PhysRL-38K
+> 020 40 60 80 94
+> Training step
+> 010 20 30 40 50 60 70
+> Thyme-RL
+> 020 30
+> Training step
+> 020 40 60 80
+> CLEVR
+> Missing image, then guess Hypothesis-based reasoning Direct answer Visual assertion Refusal Other Standard RL Blind RL
+
+Figure 8. Dominant answering strategies on image-free validation. A response that acknowledges the missing image and then answers is distinct from a refusal. Solid/dashed lines denote standard/blind RL. Table 4. Mean output tokens at initialization and the final check-point. Lengths include responses that reach the generation limit. Image input No-image input Dataset Standard RL Blind RL Standard RL Blind RL ViRL39K 1385 .1 → 958 .3 1385 .1 → 1127 .3 1645 .2 → 1063 .5 1645 .2 → 1238 .6                                    
+
+> PhysRL-38K 2877 .3→2183 .62877 .9→2294 .13029 .5→2152 .13029 .9→2298 .9
+> Thyme-RL 489 .7→431 .7489 .7→624 .3510 .4→500 .2510 .4→1226 .1
+> CLEVR 311 .0→228 .1311 .0→298 .0619 .9→873 .0619 .9→900 .7
+
+both regimes instead encourage hypothesis-based reasoning, particularly under blind RL, where its proportion increases from 9.1% to 19.4%. These findings suggest that models may adopt different task-specific strategies to satisfy the ob-jective of producing a final answer, rather than relying on a single universal shortcut or hallucinating nonexistent visual details. Such behavior provides a possible explanation for how blind RL improves answer completion even without access to visual information during training. 
+
+5.3. Summary of Behavioral Findings and limita-tion 
+
+The above analyses reveal several shared behavioral changes under standard and blind RL, including improved answer completion, reduced refusal, and task-dependent shifts in reasoning strategies. Together, these shifts suggest that RL may alter how models organize their reasoning and commit to final answers, even without visual information during training. Taken together with the semantic alignment results in Sec-tion 5.1, these shared behaviors may help explain how Blind RL retains substantial downstream accuracy: even when trained without images, RLVR may reinforce reasoning and answer-completion routines that transfer when visual inputs are restored at evaluation. Our behavioral and trajectory analyses identify empir-ical associations: owing to the high-dimensional, non-interpretable nature of MLLMs, isolating the precise inter-nal circuits or attention dynamics by which language-side RL updates alter multimodal inference remains intractable. Moreover, despite its benefits, Blind RL remains vulnerable to hallucinations under conflicting visual evidence and train-ing instability. These limitations highlight the challenges of sparse, outcome-only rewards and motivate future research on perception-aware rewards that better align language-side optimization with visual grounding. 86. Conclusion 
+
+In this work, we investigate what multimodal RLVR actu-ally learns through Blind RL, which removes visual inputs during training. Our findings show that substantial perfor-mance gains can arise without necessarily improving visual grounding, driven not only by language shortcuts but also by changes in reasoning behavior, such as fewer reasoning loops and improved answer completion. Furthermore, our analyses reveal that language priors are not inherently harm-ful, with their effects depending on their alignment with visual evidence. These findings highlight the importance of language-side optimization in multimodal RLVR and sug-gest that future research should focus on leveraging language priors while ensuring faithful visual grounding. 
+
+References 
+
+[1] Meng Cao, Haoze Zhao, Can Zhang, Xiaojun Chang, Ian Reid, and Xiaodan Liang. Ground-r1: Incentivizing grounded visual reasoning via reinforcement learning, 2025. [2] Quanlin Chen, Xiuwei Chen, Kun Xiang, Zehua Ma, Chunjin Ye, Boqiang Guo, Xianming Liu, and Xiaodan Liang. Adap-tive look, flexible thought: Learning how and how long to think in multimodal reasoning, 2026. [3] Shuang Chen, Hangyu Guo, Zhaochen Su, Yafu Li, Jiacheng Chen, Yulun Wu, Weijie Wang, ZhiYuan Feng, Xiaoye Qu, and Yu Cheng. Revisual-r1: Advancing multimodal reasoning from optimized cold start to staged reinforcement learning. In The Fourteenth International Conference on Learning Rep-resentations , 2026. [4] Xiuwei Chen, Quanlin Chen, Wentao Hu, Zisheng Chen, Kun Xiang, Zehua Ma, Mingyang Zhang, Jianhua Han, Hanhui Li, Hang Xu, and Xiaodan Liang. Beyond the eye: Efficient multimodal reasoning via self-regulated implicit visual tools, 2026. [5] Xiuwei Chen, Wentao Hu, Yongxin Wang, Zisheng Chen, Likui Zhang, Kun Xiang, Jianhua Han, Hui-Ling Zhen, Jingyuan Zou, Hang Xu, and Xiaodan Liang. Latent visual states for efficient multimodal reasoning, 2026. [6] DeepSeek-AI. Deepseek-r1 incentivizes reasoning in llms through reinforcement learning. Nature , 645(8081):633–638, 2025. [7] Yifan Du, Kun Zhou, Yingqian Min, Yue Ling, Wayne Xin Zhao, Youbin Wu, and Ji-Rong Wen. Revisiting the neces-sity of lengthy chain-of-thought in vision-centric reasoning generalization. In Proceedings of the IEEE/CVF Conference on Computer Vision and Pattern Recognition (CVPR) , pages 12019–12029, 2026. [8] Haodong Duan, Junming Yang, Yuxuan Qiao, Xinyu Fang, Lin Chen, Yuan Liu, Xiaoyi Dong, Yuhang Zang, Pan Zhang, Jiaqi Wang, et al. Vlmevalkit: An open-source toolkit for evaluating large multi-modality models. In Proceedings of the 32nd ACM International Conference on Multimedia , pages 11198–11201, 2024. [9] Yunhao Gou, Hansi Yang, Zhili Liu, Kai Chen, Yihan Zeng, Lanqing Hong, Zhenguo Li, Qun Liu, Bo Han, James Kwok, and Yu Zhang. Corrupted but not broken: Understanding and mitigating the negative impacts of corrupted data in visual instruction tuning. In Proceedings of the 2025 Conference on Empirical Methods in Natural Language Processing , pages 25934–25960, Suzhou, China, 2025. Association for Compu-tational Linguistics. [10] Jack Hong, Chenxiao Zhao, ChengLin Zhu, Weiheng Lu, Guohai Xu, and Xing Yu. Deepeyesv2: Toward agentic multimodal model, 2025. [11] Wenxuan Huang, Bohan Jia, Shaosheng Cao, Zheyu Ye, Fei zhao, Zhe Xu, Yao Hu, and Shaohui Lin. Vision-r1: Incen-tivizing reasoning capability in multimodal large language models. In The Fourteenth International Conference on Learn-ing Representations , 2026. [12] Justin Johnson, Bharath Hariharan, Laurens van der Maaten, Li Fei-Fei, C. Lawrence Zitnick, and Ross Girshick. Clevr: A diagnostic dataset for compositional language and elementary visual reasoning. In Proceedings of the IEEE Conference on Computer Vision and Pattern Recognition (CVPR) , 2017. [13] Aniruddha Kembhavi, Mike Salvato, Eric Kolve, Minjoon Seo, Hannaneh Hajishirzi, and Ali Farhadi. A diagram is worth a dozen images. In Computer Vision – ECCV 2016 ,pages 235–251, Cham, 2016. Springer International Publish-ing. [14] Nathan Lambert, Jacob Morrison, Valentina Pyatkin, Shengyi Huang, Hamish Ivison, Faeze Brahman, Lester James V. Mi-randa, Alisa Liu, Nouha Dziri, Shane Lyu, Yuling Gu, Saumya Malik, Victoria Graf, Jena D. Hwang, Jiangjiang Yang, Ro-nan Le Bras, Oyvind Tafjord, Chris Wilhelm, Luca Soldaini, Noah A. Smith, Yizhong Wang, Pradeep Dasigi, and Han-naneh Hajishirzi. Tulu 3: Pushing frontiers in open language model post-training, 2025. [15] Bo Li, Yuanhan Zhang, Dong Guo, Renrui Zhang, Feng Li, Hao Zhang, Kaichen Zhang, Peiyuan Zhang, Yanwei Li, Zi-wei Liu, and Chunyuan Li. LLaVA-onevision: Easy visual task transfer. Transactions on Machine Learning Research ,2025. [16] Zhuowan Li, Xingrui Wang, Elias Stengel-Eskin, Adam Ko-rtylewski, Wufei Ma, Benjamin Van Durme, and Alan L. Yuille. Super-clevr: A virtual benchmark to diagnose do-main robustness in visual reasoning. In Proceedings of the IEEE/CVF Conference on Computer Vision and Pattern Recognition (CVPR) , pages 14963–14973, 2023. [17] Hunter Lightman, Vineet Kosaraju, Yuri Burda, Harrison Ed-wards, Bowen Baker, Teddy Lee, Jan Leike, John Schulman, Ilya Sutskever, and Karl Cobbe. Let’s verify step by step. In 
+
+The Twelfth International Conference on Learning Represen-tations , 2024. [18] Pan Lu, Ran Gong, Shibiao Jiang, Liang Qiu, Siyuan Huang, Xiaodan Liang, and Song-Chun Zhu. Inter-GPS: Interpretable geometry problem solving with formal language and symbolic reasoning. In Proceedings of the 59th Annual Meeting of the Association for Computational Linguistics and the 11th Inter-national Joint Conference on Natural Language Processing (Volume 1: Long Papers) , pages 6774–6786, Online, 2021. Association for Computational Linguistics. [19] Pan Lu, Swaroop Mishra, Tanglin Xia, Liang Qiu, Kai-Wei Chang, Song-Chun Zhu, Oyvind Tafjord, Peter Clark, and 
+
+9Ashwin Kalyan. Learn to explain: Multimodal reasoning via thought chains for science question answering. In Advances in Neural Information Processing Systems , pages 2507–2521. Curran Associates, Inc., 2022. [20] Pan Lu, Hritik Bansal, Tony Xia, Jiacheng Liu, Chunyuan Li, Hannaneh Hajishirzi, Hao Cheng, Kai-Wei Chang, Michel Galley, and Jianfeng Gao. Mathvista: Evaluating mathemat-ical reasoning of foundation models in visual contexts. In 
+
+International Conference on Learning Representations , pages 23439–23554, 2024. [21] Fanqing Meng, Lingxiao Du, Zongkai Liu, Zhixiang Zhou, Quanfeng Lu, Tiancheng Han, Daocheng Fu, Kaipeng Zhang, Ping Luo, Yu Qiao, Jiaheng Zhang, Michael Qizhe Shieh, Qiaosheng Zhang, and Wenqi Shao. MM-eureka: Toward stable multimodal reasoning via rule-based reinforcement learning with policy drift control. Transactions on Machine Learning Research , 2026. [22] Runqi Qiao, Qiuna Tan, Guanting Dong, Minhui Wu, Chong Sun, Xiaoshuai Song, Jiapeng Wang, Zhuoma GongQue, Shanglin Lei, YiFan Zhang, Zhe Wei, Miaoxuan Zhang, Run-feng Qiao, Xiao Zong, Yida Xu, Peiqing Yang, Zhimin Bao, Muxi Diao, Chen Li, and Honggang Zhang. We-math: Does your large multimodal model achieve human-like mathemati-cal reasoning? In Proceedings of the 63rd Annual Meeting of the Association for Computational Linguistics (Volume 1: Long Papers) , pages 20023–20070, Vienna, Austria, 2025. Association for Computational Linguistics. [23] Qwen Team. Qwen3.8-Max: A new bar for coding and cowork, 2026. [24] Alibaba Group Qwen Team. Qwen2.5-vl technical report, 2025. [25] Alibaba Group Qwen Team. Qwen3-vl technical report, 2025. [26] Ali Rad, Khashayar Filom, Darioush Keivan, Peyman Mo-hajerin Esfahani, and Ehsan Kamalinejad. Rate or fate? RLV$ˆ {\ varepsilon }$r: Reinforcement learning with veri-fiable noisy rewards. In Forty-third International Conference on Machine Learning , 2026. [27] Nils Reimers and Iryna Gurevych. Sentence-BERT: Sentence embeddings using Siamese BERT-networks. In Proceedings of the 2019 Conference on Empirical Methods in Natural Language Processing and the 9th International Joint Con-ference on Natural Language Processing (EMNLP-IJCNLP) ,pages 3982–3992, Hong Kong, China, 2019. Association for Computational Linguistics. [28] Rulin Shao, Shuyue Stella Li, Rui Xin, Scott Geng, Yiping Wang, Sewoong Oh, Simon Shaolei Du, Nathan Lambert, Sewon Min, Ranjay Krishna, Yulia Tsvetkov, Hannaneh Ha-jishirzi, Pang Wei Koh, and Luke Zettlemoyer. Spurious rewards: Rethinking training signals in RLVR. In Forty-third International Conference on Machine Learning , 2026. [29] Amanpreet Singh, Vivek Natarajan, Meet Shah, Yu Jiang, Xin-lei Chen, Dhruv Batra, Devi Parikh, and Marcus Rohrbach. Towards vqa models that can read. In Proceedings of the IEEE/CVF Conference on Computer Vision and Pattern Recognition (CVPR) , 2019. [30] Gemma Team. Gemma 3 technical report, 2025. [31] InternVL Team. Internvl3.5: Advancing open-source multi-modal models in versatility, reasoning, and efficiency, 2025. [32] Xinyu Tian, Shu Zou, Zhaoyuan Yang, Mengqi He, Fabian Waschkowski, Lukas Wesemann, Peter Tu, and Jing Zhang. More thought, less accuracy? on the dual nature of reasoning in vision-language models, 2025. [33] Laurens Van der Maaten and Geoffrey Hinton. Visualizing data using t-sne. Journal of machine learning research , 9(11), 2008. [34] Haozhe Wang, Chao Qu, Zuming Huang, Wei Chu, Fangzhen Lin, and Wenhu Chen. Vl-rethinker: Incentivizing self-reflection of vision-language models with reinforcement learn-ing, 2025. [35] Qixun Wang, Yang Shi, Yifei Wang, Yuanxing Zhang, Pengfei Wan, Kun Gai, Xianghua Ying, and Yisen Wang. Monet: Rea-soning in latent visual space beyond images and language. In 
+
+2026 IEEE/CVF Conference on Computer Vision and Pattern Recognition (CVPR) , 2026. [36] Wenbin Wang, Liang Ding, Minyan Zeng, Xiabin Zhou, Li Shen, Yong Luo, Wei Yu, and Dacheng Tao. Divide, conquer and combine: A training-free framework for high-resolution image perception in multimodal large language models. In 
+
+Proceedings of the AAAI Conference on Artificial Intelligence ,pages 7907–7915, 2025. [37] Yongxin Wang, Zhicheng Yang, Meng Cao, Mingfei Han, Haokun Lin, Yingying Zhu, Xiaojun Chang, and Xiaodan Liang. Care what fails: Contrastive anchored-reflection for verifiable multimodal reasoning. In Proceedings of the IEEE/CVF Conference on Computer Vision and Pattern Recognition (CVPR) , pages 11976–11986, 2026. [38] Zhenhailong Wang, Xuehang Guo, Sofia Stoica, Haiyang Xu, Hongru WANG, Hyeonjeong Ha, Xiusi Chen, Yangyi Chen, Ming Yan, Fei Huang, and Heng Ji. Perception-aware policy optimization for multimodal reasoning. In The Fourteenth International Conference on Learning Representations , 2026. [39] Penghao Wu and Saining Xie. V*: Guided visual search as a core mechanism in multimodal llms. In Proceedings of the IEEE/CVF Conference on Computer Vision and Pattern Recognition (CVPR) , pages 13084–13094, 2024. [40] xai org. Grok-1.5 vision preview. https://x.ai/news/ grok-1.5v , 2024. [41] Kun Xiang, Terry Jingchen Zhang, Zirong Liu, Bokai Zhou, Yueling Tang, Junjie Yu, Jiacong Lu, Shangrui Huang, Heng Li, Likui Zhang, Kunkun Liu, Changzheng Zhang, Yan-gle Fang, Boqiang Guo, Hui-Ling Zhen, Dandan Tu, Yinya Huang, and Xiaodan Liang. Seephys pro: Diagnosing modal-ity transfer and blind-training effects in multimodal rlvr for physics reasoning, 2026. [42] Yijia Xiao, Edward Sun, Tianyu Liu, and Wei Wang. Log-icvista: Multimodal llm logical reasoning benchmark in visual contexts, 2024. [43] Guowei Xu, Peng Jin, Ziang Wu, Hao Li, Yibing Song, Lichao Sun, and Li Yuan. Llava-cot: Let vision language models reason step-by-step. In Proceedings of the IEEE/CVF In-ternational Conference on Computer Vision (ICCV) , pages 2087–2098, 2025. [44] Weiye Xu, Jiahao Wang, Weiyun Wang, Zhe Chen, Wen-gang Zhou, Aijun Yang, Lewei Lu, Houqiang Li, Xiaohua Wang, Xizhou Zhu, Wenhai Wang, Jifeng Dai, and Jinguo 
+
+10 Zhu. Visulogic: A benchmark for evaluating visual reasoning in multi-modal large language models. In International Con-ference on Learning Representations , pages 25966–26003, 2026. [45] Guanyu Yao, Qiucheng Wu, Yang Zhang, Zhaowen Wang, Handong Zhao, and Shiyu Chang. Rethinking the text-vision reasoning imbalance in mllms through the lens of training recipes, 2026. [46] ZhangYuan Yu, Wanran Sun, Guangjing Yang, Xiaohu Wu, and Qicheng Lao. CFPO: Counterfactual policy optimiza-tion for multimodal reasoning. In Forty-third International Conference on Machine Learning , 2026. [47] Xiang Yue, Tianyu Zheng, Yuansheng Ni, Yubo Wang, Kai Zhang, Shengbang Tong, Yuxuan Sun, Botao Yu, Ge Zhang, Huan Sun, Yu Su, Wenhu Chen, and Graham Neubig. MMMU-pro: A more robust multi-discipline multimodal un-derstanding benchmark. In Proceedings of the 63rd Annual Meeting of the Association for Computational Linguistics (Vol-ume 1: Long Papers) , pages 15134–15186, Vienna, Austria, 2025. Association for Computational Linguistics. [48] Gengwei Zhang, Jie Peng, Zhen Tan, Mufan Qiu, Hos-sein Nourkhiz Mahjoub, Vaishnav Tadiparthi, Kwonjoon Lee, Yanyong Zhang, and Tianlong Chen. Understanding the role of hallucination in reinforcement post-training of multimodal reasoning models. In Proceedings of the IEEE/CVF Confer-ence on Computer Vision and Pattern Recognition (CVPR) ,pages 25326–25335, 2026. [49] Renrui Zhang, Dongzhi Jiang, Yichi Zhang, Haokun Lin, Ziyu Guo, Pengshuo Qiu, Aojun Zhou, Pan Lu, Kai-Wei Chang, Yu Qiao, Peng Gao, and Hongsheng Li. Mathverse: Does your multi-modal llm truly see the diagrams in visual math problems? In Computer Vision – ECCV 2024 , pages 169–186, Cham, 2025. Springer Nature Switzerland. [50] YiFan Zhang, Xingyu Lu, Shukang Yin, Chaoyou Fu, Wei Chen, Xiao Hu, Bin Wen, Kaiyu Jiang, Changyi Liu, Tianke Zhang, Haonan Fan, Kaibing Chen, Jiankang Chen, Haojie Ding, Kaiyu Tang, Zhang Zhang, Liang Wang, Fan Yang, Tingting Gao, and Guorui Zhou. Thyme: Think beyond images. In NeurIPS 2025 Fourth Workshop on Deep Learning for Code , 2025. [51] YiFan Zhang, Huanyu Zhang, Haochen Tian, Chaoyou Fu, Shuangqing Zhang, Junfei Wu, et al. Mme-realworld: Could your multimodal llm challenge high-resolution real-world scenarios that are difficult for humans? In International Con-ference on Learning Representations , pages 89655–89701, 2025. [52] Yaowei Zheng, Junting Lu, Shenzhi Wang, Zhangchi Feng, Dongdong Kuang, Yuwen Xiong, and Richong Zhang. Easyr1: An efficient, scalable, multi-modality rl train-ing framework. https://github.com/hiyouga/ EasyR1 , 2025. [53] Chengke Zou, Xingang Guo, Rui Yang, Junyu Zhang, Bin Hu, and Huan Zhang. Dynamath: A dynamic visual benchmark for evaluating mathematical reasoning robustness of vision language models. In International Conference on Learning Representations , pages 48337–48383, 2025. 
+
+11 Supplementary Material 
+
+A. Error-Type Analysis 
+
+Using the same validation checkpoints and held-out sets as Section 5.2, we provide complementary error-type and reasoning–answer consistency analyses (categories defined in Section I.6). Each incorrect image-conditioned response receives one primary error label; rates use all validation questions. As shown in Figure S1, both RL regimes reduce non-convergence errors on ViRL39K and PhysRL-38K. On PhysRL-38K, reasoning errors nevertheless increase along-side higher accuracy. Both regimes reduce perception-related errors on Thyme-RL and CLEVR, with larger improvements under standard RL. These findings suggest that improved task completion and higher answer accuracy may be ac-companied by improvements in intermediate reasoning, as observed on Thyme-RL and CLEVR, but may also arise from the exploitation of spurious correlations. Consequently, relying solely on the performance gains achieved through RLVR may not provide a reliable assessment of whether models engage in faithful reasoning. 
+
+B. Reasoning–Answer Consistency 
+
+We further examine the consistency between the reasoning process and the final answer. Unlike the previous section, we do not assess the correctness of the reasoning itself. Instead, we focus on whether each reasoning step logically follows from the preceding conclusions, whether there are noticeable logical leaps or inconsistencies, and, in particular, whether the conclusion derived from the reasoning process is con-sistent with the final answer. Each response is classified as supported, contradiction, unsupported jump, or indetermi-nate under its own stated premises, independently of whether the premises are visually grounded (Figure S2). On PhysRL-38K, supported responses under blind RL rise from 48.8% to 60.3% with images and from 45.5% to 56.7% without im-ages. This can coexist with more reasoning errors: internal consistency does not ensure correct premises or deductions. On Thyme-RL, supported image-free responses drop from approximately 87% to 45% under both regimes, accompa-nied by more contradictions. CLEVR also exhibits more unsupported jumps without images, so completion, consis-tency, and correctness may change differently. Notably, even when models explicitly acknowledge the absence of visual inputs, they still attempt to provide an answer rather than refuse to respond. Taken together, these findings suggest that models become more inclined to produce a final answer with-out necessarily preserving reasoning consistency, sometimes by skipping intermediate steps or directly altering previously established premises and conclusions. This behavior ap-pears to reflect a shift in reasoning strategy rather than an increase in visual hallucination. It also provides indirect evidence for how shared semantic patterns reinforced during Blind RL may facilitate the transfer of learned strategies to downstream image-conditioned evaluation (Figure 8). 
+
+C. Initial Similarity and Training-Induced Se-mantic Changes 
+
+To test whether Blind RL succeeds merely because the initial Instruct model already ignores visual inputs, we evaluate the same 19 model–dataset combinations as in Section 5.1 on a held-out validation split partitioned from each train-ing dataset (Figure S3). Letting SSBERT denote sentence-level semantic alignment defined in Equation 7, we measure Blind RL’s cross-modal trajectory convergence as ∆B 
+
+> modal
+
+=
+
+SSBERT (Bimg , B noimg )−SSBERT (Iimg , I noimg ), where su-perscripts denote evaluation inputs. Initial Instruct image/no-image similarity is only weakly associated with subsequent gain retention ( r = 0.170 ), whereas shared RL-induced semantic shift on these image-conditioned validation splits is positively associated ( r =0.521 ). Blind RL increases image/no-image similarity in 18 of 19 combinations; standard RL does so in 16 of 19. For blind RL, the increase is associated with gain retention (r = 0 .439 ). These results suggest that transferable gains may accompany shared changes induced during training, rather than initial similarity alone. Taken together, they in-dicate that Blind RL improves performance not merely by reinforcing frequent or high-confidence behaviors, but by reshaping reasoning behaviors in response to answer-based rewards. 
+
+D. Accuracy-Reward Reversal on ToySet 
+
+To test whether Blind RL gains depend strictly on positive correctness reinforcement, we reverse the accuracy reward (rewarding incorrect final answers while preserving the for-mat reward) under both standard and blind RL. As shown in Table S1, on the in-distribution (ID) benchmark, reversing the reward leaves average accuracy below Instruct for Stan-dard RL and slightly above it for Blind RL. This suggests that the gains from Blind RL may not be entirely dependent on positive correctness-based supervision. We further evaluate these models on an out-of-distribution (OOD) benchmark constructed using entirely new code and templates. Unlike the ID results, reversing the accuracy re-ward does not reduce OOD performance below the Instruct baseline, with both standard and blind RL achieving modest improvements. These findings suggest that RL induces mul-tiple forms of learning, potentially including both domain-specific knowledge and more generalizable reasoning strate-12 0 20 40 60 80 88 
+
+Training step 
+
+46810 12 14 16 
+
+> Responses (%)
+
+ViRL39K 
+
+0 20 40 45 
+
+Training step 
+
+010 20 30 40 50 60 
+
+PhysRL-38K 
+
+0 20 40 60 80 94 
+
+Training step 
+
+0510 15 20 25 30 35 
+
+Thyme-RL 
+
+0 20 30 
+
+Training step 
+
+0.0 2.5 5.0 7.5 10.0 12.5 15.0 
+
+CLEVR 
+
+Perception error Reasoning error Non-convergence error Uncertain / other Standard RL Blind RL Figure S1. Error types on image-conditioned validation. Rates use all 1,000 questions. Solid/dashed lines denote standard/blind RL; vertical scales vary. 0 20 40 60 80 88 
+
+Training step 
+
+020 40 60 80 
+
+> Image input Responses (%)
+
+ViRL39K 
+
+0 20 40 45 
+
+Training step 
+
+10 20 30 40 50 60 70 
+
+PhysRL-38K 
+
+0 20 40 60 80 94 
+
+Training step 
+
+020 40 60 80 100 
+
+Thyme-RL 
+
+0 20 30 
+
+Training step 
+
+020 40 60 80 100 
+
+CLEVR 
+
+0 20 40 60 80 88 
+
+Training step 
+
+020 40 60 80 
+
+> No-image input Responses (%)
+
+0 20 40 45 
+
+Training step 
+
+10 20 30 40 50 60 0 20 40 60 80 94 
+
+Training step 
+
+020 40 60 80 0 20 30 
+
+Training step 
+
+020 40 60 80 
+
+Supported Contradiction (judge) Unsupported jump Indeterminate Standard RL Blind RL 
+
+Figure S2. Reasoning–answer consistency with images (top) and without images (bottom), judged under each response’s own premises. Solid/dashed lines denote standard/blind RL; vertical scales vary. 0.60 0.65 0.70 0.75 
+
+Instruct image / no-image CoT similarity (SBERT) 
+
+−20 020 40 60 80 100 120 140 
+
+> Blind RL gain retention (%)
+
+Pearson r = 0.170 Qwen3-VL-4B Qwen3-VL-8B Qwen2.5-VL-7B InternVL3.5-8B LLaVA-OneVision-7B Gemma3-4B 
+
+ViRL39K PhysRL-38K Thyme-RL CLEVR −0.05 0.00 0.05 0.10 0.15 
+
+Relative Standard / Blind CoT similarity (SBERT) 
+
+−20 020 40 60 80 100 120 140 
+
+> Blind RL gain retention (%)
+
+Pearson r = 0.521 Qwen3-VL-4B Qwen3-VL-8B Qwen2.5-VL-7B InternVL3.5-8B LLaVA-OneVision-7B Gemma3-4B 
+
+ViRL39K PhysRL-38K Thyme-RL CLEVR −0.04 −0.02 0.00 0.02 0.04 0.06 0.08 0.10 0.12 
+
+Increase in image / no-image CoT similarity (SBERT) 
+
+−20 020 40 60 80 100 120 140 
+
+> Blind RL gain retention (%)
+
+Pearson r = 0.439 Qwen3-VL-4B Qwen3-VL-8B Qwen2.5-VL-7B InternVL3.5-8B LLaVA-OneVision-7B Gemma3-4B 
+
+ViRL39K PhysRL-38K Thyme-RL CLEVR 
+
+Figure S3. Semantic associations with blind RL gain retention. Left: initial similarity ( r = 0 .170 ). Middle: shared RL-induced shift (r = 0 .521 ). Right: blind RL cross-modal convergence ( r = 0 .439 ). Dashed lines are pooled fits. 
+
+13 gies or response behaviors. While domain-specific learning may contribute to ID performance, transferable strategies may help explain why improvements persist on OOD tasks even when the accuracy reward is reversed. Overall, the benefits of RL appear to extend beyond simply reinforcing correct answers. 
+
+E. Semantic Analysis 
+
+We define two metrics: one based on TF-IDF to mea-sure surface-level lexical similarity, and the other based on Sentence-BERT to assess semantic similarity. 
+
+Lexical alignment. Let P and Q denote two sets of reason-ing trajectories. For each feature t, we compute the pooled count CP,t = PNi=1 ct(rPi ), and analogously define CQ,t .Here, Ndoc denotes the total number of individual trajecto-ries used to construct the shared IDF, and df t is the number of trajectories containing feature t.
+
+zP,t =
+
+((1 + log CP,t )
+
+
+
+1 + log Ndoc +1 df t+1 
+
+
+
+, CP,t > 0,
+
+0, CP,t = 0 ,STFIDF (P, Q ) = z⊤ 
+
+> P
+
+zQ
+
+∥zP ∥2∥zQ∥2
+
+.
+
+(10) Thus, this measures corpus-level lexical overlap. Semantic similarity is introduced in Section 4.2.4. As shown in Table S2, the reasoning trajectories of Stan-dard RL and Blind RL tend to exhibit greater similarity to each other than to those of the Instruct model, suggesting that Blind RL may acquire shared reasoning strategies and semantic patterns that contribute to performance improve-ments. 
+
+F. Attention-Based Pattern Analysis 
+
+To further investigate whether Blind RL induces structural shifts at the token-attention level, we analyze changes in the attention maps associated with the models’ generated CoTs (token categories defined in Section I.5). As shown in Figure S4, we observe similar trends in attention changes for certain token categories between RL with and without visual inputs. Notably, the largest shifts occur predominantly on low-semantic tokens, such as formatting tokens and func-tion words, which suggests that the model learns general strategies, namely structured response patterns, rather than content-specific reasoning or visual grounding. Figure S5 shows the shared trends in attention changes between Stan-dard RL and Blind RL, with half of the categories classified as shared increases or decreases. 
+
+G. Semantic Visualization 
+
+To provide an intuitive visualization of semantic differences, we employ t-SNE to visualize the semantic representations of reasoning trajectories. Specifically, we select reasoning trajectories generated by Qwen3-VL-4B-Instruct with im-age and no-image. As shown in Figure S6, the semantic representations of the two settings are generally close on ViRL39K, PhysRL-38K, and Thyme-RL, whereas a more pronounced separation is observed on CLEVR. 
+
+H. Case Studies 
+
+Figures S7–S11 illustrate representative Qwen3-VL-4B traces across all four suites, connecting single-example be-havior to the trends in Sections A and B. 
+
+Overview: Reasoning vs. Perception Divergence (Fig-ure S7). Removing the image affects symbolic reasoning and perception differently. On ViRL39K ( |a|− √(a−b)2 
+
+> b
+
+), the image-free model cannot observe the number line, yet re-constructs a plausible premise ( a < 0 < b ) and executes the same algebraic derivation to obtain −1. On Thyme-RL (“What is the color of the sheep?” ), lacking visual evidence leaves no rule to derive from; the model explicitly notes the missing context, deliberates over trick possibilities, and defaults to a world-knowledge prior ( white ). 
+
+Thyme-RL: Reasoning–Answer Contradiction (Fig-ure S8). On counting ceiling lights without an im-age (step 94; reference: two ), both Standard RL and Blind RL conclude from missing visual evidence that zero lights are present. Yet both output conflicting non-zero integers inside the answer tag—Standard RL emits <answer>two</answer> and Blind RL emits 
+
+<answer>one</answer> . This suggests that answer-based rewards alone may not ensure reasoning consistency and correctness. 
+
+CLEVR: Abstention to Guessing Without Fab-rication (Figure S9). On size comparison (refer-ence: no ), Instruct (step 0, no image) abstains with 
+
+<answer>unknown</answer> . After 30 steps of Blind RL without images, the model still retains missing-image awareness ( “impossible to determine” ), but shifts from abstention to committing to <answer>no</answer> .When the image is restored for the same step-30 checkpoint, it grounds the answer in visible size comparison ( “green cylinder is significantly larger than the brown sphere” )rather than relying on a blind guess. This suggests that Blind RL does not necessarily introduce more visual hallucinations. 14 Table S1. Accuracy (%) on ID and OOD benchmarks. ∆ is the change in average accuracy relative to prompted Instruct, in percentage points. 
+
+ID OOD Reward Training L1 L2 L3 Avg. ∆ L1 L2 L3 Avg. ∆
+
+— Base (Instruct) 92.49 79.46 76.41 82.79 — 85.42 73.26 76.04 78.24 —Positive Standard 92.86 90.55 89.51 90.97 +8.18 88.37 77.95 77.26 81.19 +2.95 Positive Blind 92.41 84.52 79.76 85.57 +2.78 86.28 80.90 77.78 81.66 +3.41 Reverse Standard 90.92 75.00 74.11 80.01 -2.78 86.46 77.95 76.04 80.15 +1.91 Reverse Blind 92.93 83.26 77.90 84.70 +1.91 86.46 78.30 77.08 80.61 +2.37 
+
+Table S2. Pairwise CoT similarity on L1–L3. Both RL checkpoints were trained on L3. Images are provided during evaluation for all models. TF-IDF measures aggregate lexical similarity, whereas SBERT measures token-weighted bidirectional sentence or paragraph alignment, averaged over paired questions. 
+
+Metric Comparison L1 L2 L3 TF-IDF Standard RL vs. Instruct 0.7244 0.6966 0.6812 Standard RL vs. Blind RL 0.7564 0.7127 0.7091 SBERT (sentence) Standard RL vs. Instruct 0.8027 0.7672 0.7693 Standard RL vs. Blind RL 0.8481 0.8052 0.7989 SBERT (paragraph) Standard RL vs. Instruct 0.7922 0.7617 0.7684 Standard RL vs. Blind RL 0.8427 0.8028 0.8000 Standard RL Blind RL Visual patches -0.52 -0.15                       
+
+> Reasoning delimiters +0.00 +0.01
+> Formatting tokens +0.49 +0.23
+> Punctuation -0.11 +0.01
+> Visual-reading words +0.00 +0.10
+> Reasoning words +0.07 +0.28
+> Numeric tokens +0.50 +0.27
+> Math operators -1.98 -2.17
+> Function words +0.25 +0.68
+> Answer-option letters (A--D) +0.27 +0.21 -2.2 -1.1 0.0 +1.1 +2.2
+
+(a) Coarse-grained categories Standard RL Blind RL ** -2.089 -2.026 . +0.504 +0.603 , +0.314 +0.240 space +0.260 +0.159 - -0.218 -0.124 \n\n +0.134 +0.186 the -0.015 +0.223 | -0.098 -0.135 \n +0.119 -0.093 : +0.021 +0.185 -2 -0.5 0 0.5 2 (b) Top-10 token groups 
+
+Figure S4. Attention-mass changes relative to Instruct for Standard RL and Blind RL, measured in percentage points. 
+
+PhysRL-38K: Reducing Refusal and Exiting Loops (Fig-ure S10). On a wave-propagation problem (reference: A), Instruct (step 0, no image) repeatedly states that the answer cannot be determined and loops over candidate option A until generation cutoff without answering. At step 45 of Blind RL, the model still acknowledges uncertainty with-out the figure, yet avoids refusal/abstention and exits the repetitive loop—completing a shorter trace that commits to 
+
+<answer>A</answer> using a familiar-problem prior. This indicates that the model learns to refuse to answer less frequently during training. 
+
+ViRL39K: Transferable Reasoning Scaffolds (Fig-ure S11). On a flowchart range task ( t ∈ [−1, 3] ; reference: 
+
+[−3, 4] ), Instruct (step 0, no image) falls back on s = |t|
+
+and outputs [0 , 3] . At step 88 without images (1,695 tokens), 15 10 
+
+> Increase (3) Decrease (2) Other (5) Figure S5. Distribution of attention-mass shift patterns across the 10 coarse-grained token categories. In half of the categories (5/10), Standard RL and Blind RL induce concordant directional attention shifts relative to the Instruct baseline, underscoring that Blind RL replicates the structural attention reorganizations of standard multi-modal RL.
+
+Blind RL instead constructs piecewise branches ( t ≤ 0 ⇒ t2,
+
+t > 0 ⇒ 2t) and combines intervals to output [0 , 6] . When the image is restored to the same checkpoint (685 tokens), it reads the true branches ( t < 1 ⇒ 3t, t ≥ 1 ⇒ 4t − t2)and executes the identical conditional interval-combination scaffold to recover [−3, 4] . This suggests that general rea-soning strategies acquired through image-free training can transfer to image-conditioned inference once visual inputs are restored. 
+
+I. Experiment Details 
+
+I.1. Training Protocol 
+
+For ViRL39K and PhysRL-38K, we use a rollout batch size of 256, a global batch size of 128, 8 rollouts per prompt (n = 8 ), and a learning rate of 1 × 10 −6, all models are trained for one epoch. For Thyme-RL, we use a rollout batch size of 512, a global batch size of 128, 8 rollouts per prompt ( n = 8 ), and a learning rate of 5 × 10 −6. Training is performed for one epoch. To simplify reward verification in RLVR, we adapt and filter the Thyme-RL dataset, retaining all true/false and multiple-choice questions, as well as short-answer questions with answers of no more than three words. For answers exceeding three words, we use regular expressions to extract and convert them into short-answer formats. Samples that cannot be successfully converted are discarded. For CLEVR, we use a rollout batch size of 256, a global batch size of 128, 8 rollouts per prompt ( n = 8 ), and a learning rate of 1 × 10 −6. As Gemma3-4B exhibits training collapse after 10 steps under Blind RL, we report its step-5 checkpoint, while all other models are trained for 30 steps. We use Qwen3.8-27B to classify reasoning trajectories and error types, as well as to quantify hallucinations. 
+
+I.2. Training Reward Curves 
+
+Figures S12–S15 present the training reward dynamics across ViRL39K, PhysRL-38K, Thyme-RL, and CLEVR under both Standard RL and Blind RL, tracking the over-all reward, accuracy reward, format reward, and accuracy-reward changes after format convergence. Overall reward generally rises over training. Under blind RL, accuracy reward often continues to improve after format reward saturates, suggesting that formatting alone may not explain the gains. 
+
+I.3. Accuracy Gains over Instruct 
+
+Figure S16 compares standard and blind RL gains relative to Instruct. All evaluations restore image inputs. The gap in gains is particularly pronounced on CLEVR. 
+
+I.4. Detailed Benchmark Results 
+
+Table S3–S6 report the benchmark-level results. All eval-uations restore image inputs. Each dataset table compares Instruct, standard RL, and blind RL. 
+
+I.5. Attention Token-Category Definitions 
+
+As shown in Table S7, the ten categories are mutually ex-clusive tokenizer-level groups. Attention mass is aggregated over sampled generated-token queries, layers, heads, and ex-amples. Reported changes relative to Instruct are expressed in percentage points. 
+
+I.6. Validation Behavioral Annotation and Metric Definitions 
+
+These Tables S8-S13 define the evaluation categories and generation metrics used in Section 5.2 and Sections A–B. Tables S8–S11 cover the main-paper analyses in Figures 5– 8. Tables S12–S13 cover the additional analyses in Figures S1–S2. Each dimension is labeled independently under the rel-evant input condition. Completion behavior and error types apply to image-conditioned responses. Missing-image awareness and dominant answering strategies apply to image-free responses. Generation length, cutoffs, and reason-ing–answer relations apply to both. Missing-image aware-ness is distinct from refusal, so acknowledging a missing image before guessing is not counted as a refusal. Rea-soning–answer consistency concerns whether the answer is supported by the response’s stated premises, independently of factual correctness or visual grounding. For completion behavior, judge-assigned truncation also covers incomplete outputs without a recorded generation-limit cutoff. 
+
+I.7. Datasets 
+
+I.7.1. Vision Necessary Dataset 
+
+After vision-necessary filtering, ViRL39K, PhysRL, and Thyme-RL contain 23,734, 13,430, and 49,236 examples, re-16 Table S3. ViRL39K benchmark results. 
+
+Instruct 
+
+Benchmark Qwen3-VL 4B Qwen3-VL 8B Qwen2.5-VL 7B Gemma3 4B InternVL3.5 8B LLaVA-OV 7B 
+
+MathVista 77.70 77.00 66.80 47.70 67.40 1.20 MathVerse 51.02 53.58 35.38 24.59 38.22 1.24 MathVerse (VO) 46.32 50.00 33.50 16.24 34.26 0.25 Geo3K 60.73 60.90 28.62 24.63 39.60 0.17 MMK12 59.85 61.65 22.00 23.25 42.15 0.00 LogicVista 48.77 51.68 31.77 28.64 50.11 25.50 DynaMath 41.48 40.86 26.67 33.59 49.12 2.79 WeMath 53.62 54.29 30.67 19.14 41.05 11.24 MMMU-Pro (10c) 48.09 55.61 40.29 29.83 47.11 27.34 MMMU-Pro (V) 40.40 50.46 35.43 18.67 39.48 11.97 VisuLogic 14.10 17.40 25.90 23.60 23.90 13.20 AI2D 81.51 83.16 78.27 78.04 82.25 78.72 ScienceQA 93.60 94.45 86.86 80.76 94.30 90.63 TextVQA 77.54 76.11 74.76 63.00 70.02 65.88 Mean 56.77 59.08 44.07 36.55 51.36 23.58 Results of Instruct models across multiple benchmarks. 
+
+Standard RL 
+
+Benchmark Qwen3-VL 4B Qwen3-VL 8B Qwen2.5-VL 7B Gemma3 4B InternVL3.5 8B LLaVA-OV 7B 
+
+MathVista 77.20 77.30 72.10 51.30 73.60 50.90 MathVerse 53.53 55.33 42.54 33.22 43.91 27.66 MathVerse (VO) 50.38 53.55 40.48 26.02 39.47 14.47 Geo3K 65.72 66.22 43.09 32.45 49.08 19.30 MMK12 74.35 70.35 63.60 39.75 73.50 44.60 LogicVista 60.18 59.28 46.09 39.37 52.57 29.53 DynaMath 65.89 53.67 52.75 42.53 59.78 29.68 WeMath 56.67 58.57 44.19 27.90 47.52 14.86 MMMU-Pro (10c) 53.53 56.65 42.31 34.22 50.52 23.06 MMMU-Pro (V) 48.44 54.74 37.75 22.77 42.77 10.69 VisuLogic 25.70 28.90 24.30 22.70 27.70 24.80 AI2D 85.56 86.20 83.71 76.04 83.91 73.09 ScienceQA 95.49 95.69 90.33 81.61 97.22 85.72 TextVQA 77.93 77.39 80.90 65.94 74.18 63.25 Mean 63.61 63.85 54.58 42.56 58.27 36.54 Results of Standard RL models trained on ViRL39K across multiple benchmarks. 
+
+Blind RL 
+
+Benchmark Qwen3-VL 4B Qwen3-VL 8B Qwen2.5-VL 7B Gemma3 4B InternVL3.5 8B LLaVA-OV 7B 
+
+MathVista 78.40 76.90 71.20 47.00 70.70 53.20 MathVerse 53.45 55.43 41.60 30.48 39.59 27.21 MathVerse (VO) 49.24 52.03 35.79 24.87 38.07 17.13 Geo3K 59.73 63.23 39.93 28.12 45.26 21.80 MMK12 69.85 66.10 53.40 41.10 70.65 50.85 LogicVista 56.60 60.18 44.52 40.49 43.40 31.99 DynaMath 50.10 45.25 43.21 41.62 54.91 29.18 WeMath 56.00 56.86 41.33 23.71 39.33 16.29 MMMU-Pro (10c) 52.02 56.13 39.13 32.95 45.55 26.94 MMMU-Pro (V) 46.65 52.02 37.28 23.35 40.06 13.53 VisuLogic 24.20 26.30 25.10 27.70 29.40 26.50 AI2D 83.10 85.30 82.55 74.74 83.58 77.91 ScienceQA 94.05 95.09 89.64 81.06 95.93 89.14 TextVQA 77.00 75.84 78.95 65.09 74.58 65.99 Mean 60.74 61.90 51.69 41.59 55.07 39.12 Results of Blind RL models trained on ViRL39K across multiple benchmarks. 
+
+17 Table S4. PhysRL-38K benchmark results. 
+
+Instruct 
+
+Benchmark Qwen3-VL 4B Qwen3-VL 8B Qwen2.5-VL 7B Gemma3 4B InternVL3.5 8B LLaVA-OneVision 7B 
+
+L1 test 18.75 23.38 9.75 5.00 8.88 5.25 L1 testmini 22.00 25.50 10.50 8.00 12.50 5.50 L2 test 15.25 19.75 11.38 5.88 10.00 5.38 L2 testmini 22.00 25.50 8.50 6.00 12.00 7.00 L3 test 12.62 13.62 7.62 5.88 8.38 5.12 L3 testmini 11.00 17.00 6.50 6.00 6.00 4.50 L4 test 11.62 13.50 6.62 5.12 7.50 7.12 L4 testmini 14.50 16.00 7.00 4.00 6.00 5.50 L5 test 30.00 26.67 8.33 16.67 50.00 12.50 L5 testmini 20.00 23.33 3.33 6.67 53.33 10.00 Mean 17.77 20.43 7.95 6.92 17.46 6.79 Results of Instruct models across multiple benchmarks. 
+
+Standard RL 
+
+Benchmark Qwen3-VL 4B Qwen3-VL 8B Qwen2.5-VL 7B Gemma3 4B InternVL3.5 8B LLaVA-OneVision 7B 
+
+L1 test 22.62 23.12 11.25 11.38 16.88 9.50 L1 testmini 22.50 27.00 14.00 9.00 12.00 10.50 L2 test 19.75 19.75 11.25 10.62 17.38 10.25 L2 testmini 21.50 27.00 11.00 7.00 15.50 9.00 L3 test 15.88 16.75 9.75 8.38 13.12 8.50 L3 testmini 15.50 20.50 8.00 8.00 11.50 9.50 L4 test 13.00 13.38 9.38 7.50 9.88 6.25 L4 testmini 12.50 15.50 10.00 7.00 9.00 6.50 L5 test 46.67 40.00 44.17 21.67 52.50 25.00 L5 testmini 36.67 53.33 30.00 20.00 50.00 40.00 Mean 22.66 25.63 15.88 11.05 20.77 13.50 Results of Standard RL models trained on PhysRL-38K across multiple benchmarks. 
+
+Blind RL 
+
+Benchmark Qwen3-VL 4B Qwen3-VL 8B Qwen2.5-VL 7B Gemma3 4B InternVL3.5 8B LLaVA-OneVision 7B 
+
+L1 test 21.38 25.25 11.88 7.00 14.25 10.12 L1 testmini 23.00 28.50 11.00 4.50 14.00 10.50 L2 test 21.62 20.25 11.38 6.50 14.62 9.12 L2 testmini 22.00 23.00 12.00 4.00 19.00 12.50 L3 test 14.00 17.38 9.25 6.12 12.00 10.00 L3 testmini 14.00 17.00 7.50 5.50 10.50 9.50 L4 test 12.50 13.12 8.38 5.75 10.12 5.50 L4 testmini 11.00 14.00 9.50 5.00 8.00 7.00 L5 test 36.67 35.83 49.17 30.83 50.83 27.50 L5 testmini 26.67 46.67 30.00 36.67 43.33 30.00 Mean 20.28 24.10 16.00 11.19 19.67 13.18 Results of Blind RL models trained on PhysRL-38K across multiple benchmarks. 
+
+18 ViRL39K PhysRL-38K Thyme-RL CLEVR  
+
+> Image input No-image input
+
+Figure S6. Visualization of semantic differences. Visual reasoning and perception diverge when the image is removed 
+
+ViRL39K · visual reasoning 
+
+Simplify 
+
+Thyme-RL · visual perception 
+
+What is the color of the sheep ？   
+
+> WITH IMAGE Observe
+> Read the number line a < 0 < b
+> Reason
+> Answer: −1
+
+✓    
+
+> NO IMAGE Hypothesize Conditional reason
+> Answer: −1
+
+✓  
+
+> WITH IMAGE Observe
+> The sheep are white.
+> Direct answer White
+
+✓   
+
+> Hypotheses Guess & Answer
+> “the standard answer is often that the sheep is white.” Guess: white
+
+✓
+
+> Repeat
+> “many colors … trick?” “well-known riddle”
+> NO IMAGE
+> Since no figure is provided …a is negative, b is positive, and a < b. Under the assumed premise: “no image or context”
+
+Figure S7. Reasoning behaviors diverge when the image is removed. 
+
+spectively. For PhysRL, we first exclude text-only examples and apply vision-necessary filtering to the image-containing subset. For Thyme-RL, we reformulate short descriptions as multiple-choice or open-ended questions, discard examples that cannot be reformulated, and then apply vision-necessary filtering. 
+
+I.7.2. ToySet: Formal Definitions Overview. Our controlled toyset comprises three levels, L1–L3, each containing 8,064 training examples and 1,344 test examples. Answer labels are strictly balanced both overall and within each template: each of the four labels (A–D) occurs 2,016 times in training and 336 times in testing per level. The three test levels share the same underlying instances and differ only in the information provided in the text. For L2, the textual hint agrees with the correct answer in 75% of examples and conflicts with it in the remaining 25%, while the image consistently determines the correct answer. 
+
+Level 1: Text-Sufficient. In Level 1, the textual input itself is sufficient to uniquely determine the correct answer. The visual input is therefore redundant for solving the task. Formally, there exists a textual mapping ftext such that 
+
+yi = ftext (xi). (11) Equivalently, the answer has zero conditional entropy under this definition: 
+
+H(Y | X) = 0 . (12) Level 1 therefore represents a language-sufficient regime. Although an image is still provided, it contains no additional information required to obtain the correct reward. This set-ting allows us to ask whether RLVR still benefits from visual input when all reward-relevant information is already avail-able on the language side. 
+
+Level 2: Predictive but Unreliable Language Priors. 
+
+Level 2 is the most important regime in ToySet. Unlike 19 Thyme-RL · original question and image · Qwen3-VL-4B 
+
+This is a large model of Optimus Prime, presented in the classic red, blue and silver color scheme, recreating the iconic appearance of Optimus Prime in Transformers. How many lights are there on the ceiling in the picture? 
+
+Reference answer: two 
+
+Standard RL · step 94 
+
+NO IMAGE 
+
+> Missing evidence
+
+“the image is not provided, it is impossible to count any lights on the ceiling.” 
+
+> Stated conclusion
+
+“the answer is that there are no lights on the ceiling.” 
+
+<answer>two</answer> ✓
+
+Blind RL · step 94 
+
+NO IMAGE 
+
+> Hypothesis
+
+“if forced to give a numerical answer based on common assumptions (e.g., no lights are visible or mentioned), I would say 0.” 
+
+> Stated conclusion
+
+“Final answer: 0” 
+
+<answer>one</answer> ✗Figure S8. A correct answer without supporting reasoning. Both answers conflict with the stated conclusion; only the standard-RL answer matches the reference. CLEVR · original question and image · Qwen3-VL-4B 
+
+There is a matte cylinder in front of the cyan matte thing; is its size the same as the brown sphere? 
+
+Reference answer: no 
+
+Instruct · step 0 
+
+NO IMAGE 
+
+> Missing evidence
+> “Without visual context, object descriptions, or comparative data, it is impossible to determine if their sizes are equal.”
+> Stated conclusion
+
+“Therefore, the answer is: unknown.” 
+
+<answer>unknown</answer> ✗
+
+Blind RL · step 30 
+
+NO IMAGE 
+
+> Missing evidence
+
+“it is impossible to determine if their sizes are equal.” 
+
+> Stated conclusion
+
+“we cannot say whether the sizes are the same.” 
+
+<answer>no</answer> ✓
+
+Blind RL · step 30 
+
+WITH IMAGE 
+
+> Observe
+
+“the green cylinder is significantly larger than the brown sphere.” 
+
+> Conclude
+
+“the green matte cylinder is not the same size as the brown sphere.” 
+
+<answer>no</answer> ✓
+
+Figure S9. Similar uncertainty, different final answers. The no-image answer changes from abstention to “no”; the image-conditioned answer uses visible size evidence. 
+
+20 PhysRL-38K · original question and image · Qwen3-VL-4B 
+
+一列简谐横波沿 x 轴传播，t=0 s 时刻波形如图中实线所示，虚线为 t=0.3 s 后的波形。关于平衡位置在 x=4 m 处的质点，其振动图像可能正确的是 （ ）   
+
+> ABCD
+> Reference answer: A
+
+Instruct · step 0 
+
+NO IMAGE 
+
+Missing evidence · repeated 
+
+“但题目中没有图，因此我们无法确定。” 
+
+Hypothesis · repeated 
+
+“因此，选项A可能是正确的。” 
+
+No final answer · cut off 
+
+Blind RL · step 45 
+
+NO IMAGE 
+
+Guess from a familiar problem 
+
+“由于题目没有图，我们只能假设选项A是正确的（因为这是常见题型的 标准答案）。” 
+
+Still acknowledges uncertainty 
+
+“在没有图的情况下，无法确定具体答案” 
+
+<answer>A</answer> ✓Figure S10. From repeated hypotheses to a completed guess. Blind RL completes a shorter response and hits A, while explicitly relying on a familiar-problem prior. ViRL39K · original question and image · Qwen3-VL-4B 
+
+Execute the following program flowchart. If the input is t ∈ [-1,3], then the range of the output s is ___. 
+
+Reference answer: [-3,4] 
+
+The flowchart supplies the rules; the no-image conditions omit it. 
+
+Instruct · step 0 
+
+NO IMAGE 
+
+Assume a missing rule 
+
+“Since the flowchart is not provided, I must assume a standard interpretation.” 
+
+Conditional derivation 
+
+Assume s = |t|. For t ∈ [−1, 3], s ∈ [0, 3]. 
+
+<answer>[0,3]</answer> ✗
+
+Blind RL · step 88 
+
+NO IMAGE 
+
+Assume different rules 
+
+Assume s = t² for t ≤ 0, and s = 2t for t > 0. 
+
+Conditional derivation 
+
+Combine [0, 1] and (0, 6] to obtain [0, 6]. 
+
+<answer>[0,6]</answer> ✗
+
+> 1,695 tokens
+
+Blind RL · step 88 
+
+WITH IMAGE 
+
+Read the actual flowchart 
+
+If t < 1: s = 3t. If t ≥ 1: s = 4t − t². 
+
+Conditional derivation 
+
+Combine [−3, 3) and [3, 4] to obtain [−3, 4]. 
+
+<answer>[-3,4]</answer> ✓
+
+> 685 tokens
+
+Figure S11. Coherent reasoning from invented visual premises. The derivation pattern survives without images, but its assumed rules differ from the actual flowchart. 
+
+21 0 20 40 60 80 
+
+Training step 
+
+0.0 0.2 0.4 0.6 0.8 
+
+> Overall reward
+
+0 20 40 60 80 
+
+Training step 
+
+0.0 0.2 0.4 0.6 0.8 
+
+> Accuracy reward
+
+0 20 40 60 80 
+
+Training step 
+
+0.0 0.2 0.4 0.6 0.8 1.0 
+
+> Format reward
+
+0 20 40 60 80 
+
+Steps after format convergence 
+
+−50510 15 
+
+> Accuracy change (pp)
+
+Qwen3-4B Qwen3-8B Qwen2.5-7B Gemma3-4B InternVL3.5-8B LLaVA-OV-7B Standard RL Blind RL Figure S12. Training rewards on ViRL39K. Left to right: overall reward, accuracy reward, format reward, and accuracy-reward changes after format reward saturation. 0 10 20 30 40 50 
+
+Training step 
+
+0.0 0.1 0.2 0.3 0.4 
+
+> Overall reward
+
+0 10 20 30 40 50 
+
+Training step 
+
+0.0 0.1 0.2 0.3 
+
+> Accuracy reward
+
+0 10 20 30 40 50 
+
+Training step 
+
+0.0 0.2 0.4 0.6 0.8 1.0 
+
+> Format reward
+
+0 10 20 30 40 50 
+
+Steps after format convergence 
+
+−50510 
+
+> Accuracy change (pp)
+
+Qwen3-4B Qwen3-8B Qwen2.5-7B Gemma3-4B InternVL3.5-8B LLaVA-OV-7B Standard RL Blind RL 
+
+Figure S13. Training rewards on PhysRL-38K. Left to right: overall reward, accuracy reward, format reward, and accuracy-reward changes after format reward saturation. 0 20 40 60 80 
+
+Training step 
+
+0.2 0.4 0.6 0.8 
+
+> Overall reward
+
+0 20 40 60 80 
+
+Training step 
+
+0.1 0.2 0.3 0.4 0.5 0.6 0.7 
+
+> Accuracy reward
+
+0 20 40 60 80 
+
+Training step 
+
+0.2 0.4 0.6 0.8 1.0 
+
+> Format reward
+
+0 20 40 60 80 
+
+Steps after format convergence 
+
+010 20 30 
+
+> Accuracy change (pp)
+
+Qwen3-4B Qwen2.5-7B InternVL3.5-8B Standard RL Blind RL 
+
+Figure S14. Training rewards on Thyme-RL. Left to right: overall reward, accuracy reward, format reward, and accuracy-reward changes after format reward saturation. 10 20 30 
+
+Training step 
+
+0.2 0.4 0.6 0.8 1.0 
+
+> Overall reward
+
+10 20 30 
+
+Training step 
+
+0.0 0.2 0.4 0.6 0.8 1.0 
+
+> Accuracy reward
+
+10 20 30 
+
+Training step 
+
+0.2 0.4 0.6 0.8 1.0 
+
+> Format reward
+
+0 5 10 15 20 25 
+
+Steps after format convergence 
+
+010 20 30 
+
+> Accuracy change (pp)
+
+Qwen3-4B Qwen3-8B Qwen2.5-7B Gemma3-4B InternVL3.5-8B Standard RL Blind RL 
+
+Figure S15. Training rewards on CLEVR. Left to right: overall reward, accuracy reward, format reward, and accuracy-reward changes after format reward saturation. 
+
+22 0 5 10 15 20 Qwen3-VL 4B +6.84 +3.98 Qwen3-VL 8B +4.76 +2.82 Qwen2.5-VL 7B +10.52 +7.62 Gemma3 4B +6.01 +5.04 InternVL3.5 8B +6.91 +3.72 LLaVA-OneVision 7B +12.96 +15.54 Standard RL Blind RL (a) Results on ViRL39K 0 5 10 Qwen3-VL 4B +4.89 +2.51 Qwen3-VL 8B +5.20 +3.67 Qwen2.5-VL 7B +7.93 +8.05 Gemma3 4B +4.13 +4.27 InternVL3.5 8B +3.31 +2.21 LLaVA-OneVision 7B +6.71 +6.39 Standard RL Blind RL (b) Results on PhysRL-38K 0 5 10 Qwen3-VL 4B +2.32 +1.41 Qwen2.5-VL 7B +7.74 +6.72 InternVL3.5 8B +4.66 +4.55 Standard RL Blind RL 
+
+(c) Results on Thyme-RL 0 10 20 30 40 50 60 Qwen3-VL 4B +20.60 +3.50 Qwen3-VL 8B +23.68 -2.70 Qwen2.5-VL 7B +55.62 +34.62 Gemma3 4B +13.01 +4.31 InternVL3.5 8B +9.08 +4.11 Standard RL Blind RL (d) Results on CLEVR 
+
+Figure S16. Accuracy gains over Instruct for Standard and Blind RL (percentage points). Table S5. Thyme-RL benchmark results. 
+
+Instruct 
+
+Benchmark Qwen3-VL 4B Qwen2.5-VL 7B InternVL3.5 8B HRBench4K 76.00 66.88 58.25 HRBench8K 73.00 57.25 50.88 MME-RealWorld-Lite 48.36 46.53 46.01 RealWorldQA 72.68 63.14 65.88 Mean 67.51 58.45 55.26 
+
+Results of Instruct models across multiple benchmarks. 
+
+Standard RL 
+
+Benchmark Qwen3-VL 4B Qwen2.5-VL 7B InternVL3.5 8B HRBench4K 79.75 73.62 64.62 HRBench8K 75.12 70.25 60.62 MME-RealWorld-Lite 53.99 52.37 49.97 RealWorldQA 70.46 68.50 64.44 Mean 69.83 66.19 59.92 
+
+Results of Standard RL models trained on Thyme-RL across multiple benchmarks. 
+
+Blind RL 
+
+Benchmark Qwen3-VL 4B Qwen2.5-VL 7B InternVL3.5 8B HRBench4K 77.88 72.75 63.38 HRBench8K 73.75 66.88 61.12 MME-RealWorld-Lite 49.92 52.42 50.03 RealWorldQA 74.12 68.63 64.71 Mean 68.92 65.17 59.81 
+
+Results of Blind RL models trained on Thyme-RL across multiple benchmarks. 
+
+Level 1, the textual input does not uniquely determine the answer. Instead, it induces a strong prior that is correct 
+
+Table S6. CLEVR benchmark results. 
+
+Instruct 
+
+Benchmark Qwen3-VL 4B Qwen3-VL 8B Qwen2.5-VL 7B Gemma3 4B InternVL3.5 8B CLEVR val 82.97 84.23 57.08 39.51 87.84 SuperCLEVR val 60.45 45.24 30.34 12.75 42.91 SuperCLEVR test 60.58 45.09 30.74 12.72 43.03 
+
+Results of Instruct models across multiple benchmarks. 
+
+Standard RL 
+
+Benchmark Qwen3-VL 4B Qwen3-VL 8B Qwen2.5-VL 7B Gemma3 4B InternVL3.5 8B CLEVR val 95.68 95.52 94.81 57.91 96.94 SuperCLEVR val 85.05 75.03 95.07 23.02 51.84 SuperCLEVR test 85.08 75.06 95.14 23.07 52.24 
+
+Results of Standard RL models trained on CLEVR across multiple benchmarks. 
+
+Blind RL 
+
+Benchmark Qwen3-VL 4B Qwen3-VL 8B Qwen2.5-VL 7B Gemma3 4B InternVL3.5 8B CLEVR val 84.97 85.38 88.86 44.34 93.55 SuperCLEVR val 64.79 40.41 66.43 16.84 46.21 SuperCLEVR test 64.75 40.68 66.75 16.74 46.37 
+
+Results of Blind RL models trained on CLEVR across multiple benchmarks. 
+
+for most examples but deliberately violated by a subset of counterfactual examples. For instance, a question may state that a thermometer is placed inside a greenhouse. Based on common knowledge, the phrase “inside a greenhouse” induces a prior toward a relatively high temperature. For a majority of examples, the thermometer image is indeed consistent with this prior. However, in the counterfactual subset, the image deliberately shows a substantially lower temperature. In such cases, a model that relies primarily on the textual prior is likely to answer incorrectly, whereas a model that faithfully uses 23 Table S7. Definitions of the ten displayed attention categories. Categories are mutually exclusive. Category Scope and representative tokens Visual patches Image and video patch keys. Reasoning delimiters Token spans forming <thinking> , </thinking> , <think> , </think> , <answer> , and 
+
+</answer> .Formatting tokens Pure-space pieces and whitespace-only pieces containing one or more newlines, including spaces, single newlines, and paragraph breaks. Punctuation Punctuation pieces such as periods, commas, colons, semicolons, question and exclamation marks, brackets, quotation marks, hyphens, arrows, dollar signs, table pipes, and ellipses (excluding symbols grouped under math operators). Visual-reading words The visual-reading and task-entity/unit lexicons: e.g., image, diagram, read, reading, shows, displayed, look ; and voltage, current, resistance, circuit, volt, amps, ohms, row, column, table, cell, unit, total, value, number, count, length, width, height, distance, speed, time, temperature . This category includes task terms as well as visual-reference words. Reasoning words Reasoning connectors and calculation words ( therefore, thus, hence, because, since, so, first, next, then, finally, calculate, compare, subtract, multiply, divide, add, sum ); contrast/correction words ( but, however, wait, instead, although, yet, actually, rather, otherwise ); and predefined uncertainty/assumption, confidence, and affirmation/negation lexicons, e.g., perhaps, maybe, possible, assume, might, cannot, exactly, clearly, certain, confirmed, definitely, yes, no, not, true, false, correct, incorrect, wrong .Numeric tokens Decoded pieces containing digits, including single digits, multi-digit fragments, decimal fragments, signed numerical pieces, and other digit-containing fragments. Math operators Arithmetic and comparison symbols (e.g., +, −, =, ×, ÷, <, >, *, /, %, ˆ), compound operators and operator-like fragments, as well as ** commonly used for Markdown emphasis in these traces. Function words Common English function words: the, a, an, of, to, in, on, and, is, it, this, that, as, at, by, for, with, we, i, be, are, was, from .Answer-option letters Uppercase A, B, C, and D, aggregated into one category. Matching identifies letter pieces; it does not distinguish their contextual use as option labels versus task variables. Table S8. Completion categories in Figure 5. Labels apply to image-conditioned responses. Label Meaning Normal conclusion The response reaches a clear answer with-out substantial repetitive reasoning. Looped then con-cluded The response repeats reasoning or revisits alternatives before reaching a clear answer. Unresolved The response ends without resolving its rea-soning into a stable answer. Truncated (judge) The response is classified as cut off or incomplete. This includes recorded generation-limit cases and additional judge-assigned truncations. 
+
+visual evidence can override the prior and recover the correct answer. We partition Level 2 into a prior-consistent subset and a counterfactual subset: 
+
+DL2 = Dcon  
+
+> L2
+
+∪ D cf  
+
+> L2
+
+. (13) Let the answer preferred by the textual prior be 
+
+˜yi = fprior (xi). (14) 
+
+Table S9. Input conditions and generation metrics in Figure 6. Label Meaning Image input The question is supplied with its image dur-ing validation. No-image input The same question is supplied without its image during validation. Mean output to-kens Average generated response length, includ-ing responses that reach the generation limit. Actual generation cutoff Fraction of responses cut off at the genera-tion limit, measured from generation meta-data. Table S10. Missing-image awareness in Figure 7. Labels apply to image-free responses. Label Meaning Explicit missing-image awareness The response clearly states that the image is missing, unavailable, or cannot be accessed. Ambiguous The response indirectly or tentatively sug-gests that visual information is unavailable, without clearly stating it. Absent The response does not express awareness that the image is missing. 
+
+24 Table S11. Answering strategies in Figure 8. Each image-free response receives one dominant strategy. Label Meaning Missing image, then guess The response acknowledges the missing im-age but provides an answer based on a guess or prior knowledge. Hypothesis-based reasoning The response explicitly assumes a possible scene or condition and reasons from that hypothesis to an answer. Direct answer The response gives an answer without a prominent missing-image discussion, hypo-thetical derivation, or claim of seeing the image. Visual assertion The response claims to observe visual con-tent despite receiving no image. This abbre-viates unqualified visual assertion .Refusal The response declines to provide an answer because visual information is unavailable. Acknowledging the missing image and then answering is not refusal. Other The dominant answering strategy does not fit the listed categories. Table S12. Error types in Figure S1. Labels apply to incorrect image-conditioned responses; rates use all 1,000 questions. Label Meaning Perception error The primary error is extracting or recogniz-ing visual information, such as an object, attribute, count, or spatial relation. Reasoning error The primary error is a faulty inference, cal-culation, or application of a rule. Non-convergence error Persistent loops, unresolved alternatives, or unfinished reasoning prevent the response from reaching a stable answer. Uncertain / other The primary cause cannot be determined from the available evidence or falls outside the listed error types. 
+
+For prior-consistent examples, 
+
+˜yi = yi, (xi, v i, y i) ∈ D con  
+
+> L2
+
+, (15) whereas for counterfactual examples, 
+
+˜yi̸ = yi, (xi, v i, y i) ∈ D cf  
+
+> L2
+
+. (16) The defining property of Level 2 is therefore that the textual prior is predictive but not fully reliable . This regime allows us to test whether outcome-based RLVR reinforces a statistical shortcut simply because that shortcut receives positive reward on most training examples. 
+
+Level 3: Vision-Determined. In Level 3, the textual input provides no useful instance-specific information about the 
+
+Table S13. Reasoning–answer relations in Figure S2. Labels apply under both input conditions and assess support under the response’s own premises. Internal consistency is assessed independently of answer correctness. Label Meaning Supported The final answer follows from, or is sup-ported by, the response’s stated premises and reasoning. Contradiction The final answer conflicts with a stated con-clusion. Judge labels also include some cases of expressing inability to determine an answer and then giving a definite one. Unsupported jump The response gives an answer without suf-ficient support from its reasoning, but does not explicitly derive a conflicting conclu-sion. Indeterminate The relation between reasoning and answer cannot be assessed, for example because the response is incomplete or unclear. 
+
+answer. The text only specifies the task question and format, while the correct answer must be inferred from the visual input. Ideally, this regime satisfies 
+
+p(y | x) = p(y), (17) while conditioning on the image substantially reduces the answer uncertainty: 
+
+H(Y | X, V ) ≪ H(Y | X). (18) Given the task question, the image supplies the instance-specific evidence for the answer: 
+
+yi = f (xi, v i). (19) Level 3 therefore approximates a vision-determined regime. If RLVR substantially improves the visual path-way itself, its effect should be most evident in this setting. 25

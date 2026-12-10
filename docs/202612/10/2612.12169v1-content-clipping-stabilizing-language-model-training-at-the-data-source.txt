@@ -1,0 +1,276 @@
+Title: Content Clipping: Stabilizing Language-Model Training at the Data Source
+
+URL Source: https://arxiv.org/pdf/2612.12169v1
+
+Published Time: Wed, 09 Dec 2026 01:39:19 GMT
+
+Number of Pages: 12
+
+Markdown Content:
+Preprint 
+
+# CONTENT CLIPPING: STABILIZING LANGUAGE-MODEL TRAINING AT THE DATA SOURCE 
+
+Darsh J Shah 
+
+Amazon 
+
+darshaiz@amazon.com 
+
+Tagyoung Chung 
+
+Amazon 
+
+tagyoung@amazon.com 
+
+## ABSTRACT 
+
+We propose content clipping , an approach to localize and correct training instability owing to data quality. The key idea is to explicitly address the relationship between model’s training dynamics and corresponding data. This relationship, expressed by out-of-distribution gradient-norm spikes, determines which training examples to diagnose and then rewrite or filter. The diagnosis is performed by self-agents with-out human annotation, which distil systematic data-quality issues from the batches behind unstable steps into a judge. Experimental results on supervised fine-tuning and reinforcement learning demonstrate that our approach consistently stabilizes training and improves downstream performance, including a 22.6% gain on AIME 2025, and robustly handles policy collapse during reinforcement learning. 0 500 1000 1500 2000 Training step 10 −1 
+
+10 0
+
+10 1
+
+> grad norm (log)
+
+(c) 
+
+(a) Gradient norm 
+
+> Baseline Content-clipped
+
+0 500 1000 1500 2000 Training step 0.4 0.5 0.6 0.7 0.8 0.9 reward (exact match) 
+
+(b) Training reward 
+
+> Baseline Content-clipped
+
+(c) Baseline rollout at spike step 2277 (grad norm 9.3, reward 1); end of attempt:                                             
+
+> ...7; 3/11≈0.2727 indeed less than 0.3077; other roots are negative. So second largest is 3/11; sum is 14. Thus final answer \boxed{14}. \boxed{14} The final floating-point result is \boxed{14}. \boxed{14} \boxed{14} \boxed{14} \boxed{14} \boxed{14} \boxed{14} \boxed{14} \boxed{14} \boxed{14}. \boxed{14} \end{final} \boxed{14} assistant \boxed{14} The final floating-point result is \boxed{14}.
+
+LLM judge: "The model is stuck in a loop of repeating the answer ... The solution seems to be correct ..." Flagged by the judge, so content clipping would exclude it from the policy update. 
+
+Figure 1: Two GRPO runs of Qwen3.5-9B-Base on the same math prompts, identical except that the content-clipped run excludes rollouts flagged by its judge. (a) Gradient norm (log scale) and (b) training reward at matched steps; bold lines are 32-step rolling means over the raw traces. (c) The end of one baseline rollout from spike step 2277 (line breaks collapsed). The model solves the problem and earns full reward. It then cannot stop, boxing the answer 17 times. Such rollouts drive the gradient norm to 9.3, about 8× its rolling mean. The content-clipped run excludes them from the update. Training stays stable, and AIME 2024 and 2025 accuracy rise from 64.6% to 82.3% and from 56.0% to 78.7%. 1arXiv:2612.12169v1 [cs.AI] 7 Dec 2026 Preprint 
+
+## 1 INTRODUCTION 
+
+Typical training stability approaches incorporate methods to stabilize the gradients and optimiza-tion. However, as we incorporate frontier capabilities and challenging environments, these typical approaches prove to be superficial. For instance, advantage clipping during GRPO reinforcement learning, while intended to create stable training regimes, is unable to prevent gradient-norm spikes from step by step optimization. By carefully addressing the relationship between a model and its training data, we may be able to better address this issue at the source. A straightforward approach to understand the impact of data quality can be to apriori decontaminate training data. This strategy, however, does not account for the different relationships between the data and model being trained. Furthermore, training algorithms like reinforcement learning, produce data in an online manner that necessitates a more intimate approach. Therefore, we propose to explicitly address the relationship between model’s training dynamics and corresponding data. We hypothesize that decontaminating training data in a model-specific manner allows for efficient and surgical modifications to enable more stable model training. Specifically, in this paper, we develop self-agents to attribute changes in training dynamics to data quality. For each training step that is anomalous from a training perspective, we identify systematic data-quality issues potentially responsible for these. Keeping this approach general, we are able to apply it to a variety of settings. By correcting these data points through rewriting or even filtering, we are able to minimize the exposure of the model from instability-causing instances. Figure 1 shows two GRPO runs of Qwen3.5-9B-Base on the same set of math prompts, identical except that one applies content clipping . The baseline trains smoothly for over two thousand steps, with its gradient norm near 0.13 . Near step 2200 the norm rises by nearly two orders of magnitude, and within about one hundred steps the training reward falls from 0.73 to 0.46 . The content-clipped run holds its gradient norm near 0.06 throughout, and its reward keeps climbing to 0.89 . Panel (c) shows one rollout from the batch behind the spike at step 2277. The problem asks for the second largest root of the second derivative of a degree-six polynomial, written as n/m, and for n + m. The model solves it correctly: it finds the four roots, orders them, identifies 3/11 , and answers 14 . It then cannot stop. In its last 300 characters alone it boxes the answer 16 times, announces “the final floating-point result” twice, emits a stray \end{final} , and leaks the chat-template token assistant into its own output, varying just enough that no regex repetition check fires. The answer earns full reward, so the reward alone would reinforce this behaviour. Our LLM judge reads each rollout and judges the output, not the mathematics: it flags this one as stuck in a loop even while noting that “the solution seems to be correct,” and content clipping removes rollouts like this one from the policy update before they reach the optimizer. This demonstrates how in post-training our content clipping eliminates poor-quality answers leading to stable and stronger learning. We optimize our approach explicitly for data-quality-driven training stability. Evaluating on down-stream tasks demonstrates improving training stability in this manner leads to significant improve-ments on downstream performance. We evaluate our approach on supervised fine-tuning of Qwen3.5-9B-Base using the 4.5 million example Olmo 3 post-training mixture, as well as on reinforcement learning using its mathematics prompts. Experiments show that our approach consistently improves training stability over the vanilla run in both settings. In supervised fine-tuning, content clipping reduces the 95th-percentile gradient norm by 22.6% and raises average downstream accuracy from 45.8% to 47.4%, and the resulting checkpoint adapts faster to a held-out scientific domain, starting 5.7% higher and staying 2.1% ahead after training. In reinforcement learning, it improves accuracy on AIME 2024, AIME 2025, and Omega by 17.7%, 22.6%, and 7.9%. Importantly, the reinforce-ment learning experiments demonstrate that our method robustly handles policy collapse: the vanilla run’s reward falls from 0.690 to 0.580 as its gradient norm spikes, while the content-clipped run keeps improving to 0.886. 
+
+## 2 RELATED WORK 
+
+Training Stability and Optimization: Gradient-norm spikes are a recurring operational hazard in large-scale training, and their cost compounds superlinearly with scale. The standard mitigation stack includes gradient clipping (Pascanu et al., 2013), checkpoint restarts with batch skipping (Chowdh-ery et al., 2023; Touvron et al., 2023; Gemini Team, 2023), mid-run optimizer surgery (Zhang et al., 2Preprint 2022), and embedding-gradient shrinkage (Zeng et al., 2023). Theoretical accounts ground these interventions in relaxed smoothness and heavy-tailed gradient noise (Zhang et al., 2020; Crawshaw et al., 2022; Cohen et al., 2021), and recent work connects spike dynamics to optimizer state (Moly-bog et al., 2023) and loss curvature (Gilmer et al., 2022), while others isolate spike mechanisms in controlled settings (Wortsman et al., 2024) and derive conditions that suppress them (Takase et al., 2024). Reinforcement learning introduces its own instabilities—over-optimization against imperfect rewards (Gao et al., 2023), entropy collapse (Cui et al., 2025), and length or format degeneration (Yu et al., 2025; Liu et al., 2025)—each eroding the very capabilities RL is meant to teach. These are addressed through decoupled clipping ranges, token-level loss aggregation, and entropy control (Shao et al., 2024; Guo et al., 2025). Every element of this stack operates on the gradient update, bounding the effect of a destabilizing step after it has occurred. None addresses the origin of the instability. We take the complementary position: localize the cause in the training data and address it at the source. 
+
+Self-Agents for Data Improvement: Language models have demonstrated a growing ability to improve their own outputs, opening a path to data repair without human annotation. Self-Instruct (Wang et al., 2023) bootstraps instruction data, Self-Refine (Madaan et al., 2023) revises outputs given feedback, and Constitutional AI (Bai et al., 2022) has models critique and revise their own generations against stated principles. On-policy distillation (Agarwal et al., 2024) has a model learn from its own generations rather than a fixed teacher corpus, and self-distillation (Shenfeld et al., 2026) pushes this further, relating the reduced distribution shift of on-policy updates to reduced forgetting (Shenfeld et al., 2025). These self-improvement capabilities have known limits—notably, models struggle to self-correct reasoning without external signal (Huang et al., 2024). LLM-as-judge evaluation (Zheng et al., 2023; Li et al., 2024a; Kim et al., 2024) and self-rewarding (Yuan et al., 2024) have separately become scalable tools for scoring outputs without human reviewers. These capabilities are typically applied to improve model outputs at inference time or to generate new training data (Xu et al., 2024; Burns et al., 2023). We repurpose them for a different object: diagnosing and rewriting the subset of existing training data that causes optimization instability. A judge identifies the defect, the base model repairs it, and a second judge verifies the result—a closed-loop pipeline that removes instability while preserving the model’s distribution. 
+
+Data Quality in Post-Training: Data scale and quality have proven to be the single strongest lever in model development (DeepSeek-AI, 2024), often outweighing algorithmic improvements at equiva-lent compute. Standard corpus pipelines apply heuristic cleaning, deduplication, and learned quality classifiers (Raffel et al., 2020; Rae et al., 2021; Soldaini et al., 2024), and recent work ablates these choices at fixed compute to isolate what actually matters (Penedo et al., 2024; Li et al., 2024b). Data mixing proportions can themselves be optimized for downstream performance (Xia et al., 2024; Ye et al., 2024). Careful curation at smaller scale can also outperform volume—small instruction-tuning sets selected by model-judged quality (Chen et al., 2024), importance resampling (Xie et al., 2023), or complexity and diversity (Liu et al., 2024) match or exceed much larger ones (Zhou et al., 2023). Data attribution methods (Koh & Liang, 2017; Pruthi et al., 2020; Park et al., 2023) take a different approach, tracing model behavior back to individual training examples to understand what the model learned and why. Influence functions and their scalable descendants (Ilyas et al., 2022; Grosse et al., 2023) attribute behavior to specific examples but require per-example gradient computations that re-main expensive at scale. These approaches score examples by a proxy independent of any particular training run, and therefore cannot distinguish generally poor data from data that is specifically harm-ful to a given model’s optimization. Our signal is run-dependent: we identify which examples were present during gradient-norm spikes, narrowing the audit surface to ∼5% of the corpus and tying the quality criterion directly to a measured optimization outcome. 3Preprint 
+
+## 3 METHOD 
+
+Our objective is to develop agents to address training stability through data quality. We present our general framework to implement content clipping in §3.1 (Figure 2), implementation for supervised fine-tuning §3.2 and reinforcement learning §3.3.   
+
+> Training run
+> gradient norm gt
+> log the gradient norm at every step
+> (i) Localize
+> batch at step t
+> flag unstable steps; keep their batches
+> (ii) Diagnose
+> find systematic issues; distil them into a judge
+> (iii) Clip
+> ×
+> rewrite filter
+> rewrite with the base model, or filter train on the clipped data
+
+Figure 2: Overview of content clipping. (i) Steps whose gradient norm falls outside its rolling distri-bution are flagged, and the batches behind them are kept. (ii) Agents characterize the data in those batches, identify systematic issues, and distil them into a judge. (iii) Points the judge flags are rewrit-ten by the base model where possible and filtered otherwise, and training proceeds on the clipped data. 3.1 CONTENT CLIPPING 
+
+Problem definition: We post-train a model πθ , initialized from a base model π0, for T optimizer steps. We denote an individual example by x, a prompt–response pair in supervised fine-tuning and a rollout in reinforcement learning, and the batch consumed at step t by Bt. The optimizer logs the global gradient norm 
+
+gt = ∥∥∇θ L(Bt; θt)∥∥2. (1) In supervised fine-tuning Bt is drawn from a fixed corpus D; in reinforcement learning it consists of rollouts sampled from the current policy πθt . We seek a clipping operator C that modifies only the data behind unstable steps, so that training on C(D) yields a less volatile sequence {gt} without discarding useful signal. Our content clipping algorithm consists of three phases (Figure 2). In (i) Instability Localization, we identify exact batches that have anomalous training behavior, (ii) Agentic Content Diagnosis, we use agents to categorize issues with batches corresponding to anomalous training steps, leading to the development of judges to highlight such systematic patterns and; (iii) Clipping Operators, we leverage agents to rewrite poor-quality data or simply filter them. 
+
+Instability Localization: As an initialization before our content-clipping run, we perform a vanilla post-training of our model, the training run shown on the left of Figure 2. We log the training dy-namics at every step and maintain a rolling window of previous steps to compute running statistics, so that a spike stands out against its own recent history and the batch behind it can be singled out, as in panel (i) of Figure 2. We label a step out of distribution when its gradient norm is anomalously large relative to these statistics. Over a rolling window of the previous W steps, 
+
+μt = 1
+
+W
+
+> t−1
+
+∑
+
+> s=t−W
+
+gs, σ2 
+
+> t
+
+= 1
+
+W
+
+> t−1
+
+∑
+
+> s=t−W
+
+(gs − μt)2 , (2) and the unstable steps and the candidate data behind them are 
+
+A = { t : gt > μ t + κ σ t } , X = ⋃
+
+> t∈A
+
+Bt. (3) A rolling window matters because gradient norms drift over training, so a fixed global threshold would over-flag early steps and under-flag late ones. The threshold used in each setting is given in §3.2 and §3.3. 4Preprint 
+
+Agentic Content Diagnosis: Given batches of data corresponding to unstable training, such as the one isolated in panel (i), we want to pinpoint specific data points that are of poor quality, the high-lighted points in panel (ii) of Figure 2. As a result, we develop agents to first individually characterize each data point. Subsequently, we cluster these issues to identify systematic patterns that are erro-neous in the data points. Finally, we develop judge agents using the systematic issues to identify explicitly erroneous data points in all the batches. Formally, an expert agent JE first describes each point in a sample S ⊂ X against criteria it derives for that point, dx = JE (x). A distillation step then summarizes these descriptions into a compact list of K systematic issues, 
+
+Θ = {ϑ1, . . . , ϑ K } = Distill ({dx : x ∈ S} ), (4) and a judge J(· ; Θ) , prompted with Θ, returns for every candidate the subset of issues it violates. The flagged set is 
+
+F = { x ∈ X : J(x; Θ) ̸ = ∅ } . (5) 
+
+Clipping Operators: Using the judge agents developed in the previous step, we identify specific data points in the training batches and utilize clipping operators to address this. Inspired by self-distillation, we use agents based on the base models to rewrite poor-quality data points. In scenarios, where rewrite is inadequate, we also completely filter out the data points; panel (iii) of Figure 2 shows these two branches, after which training continues on the clipped data. Writing ρ(x) for the repaired version of a flagged point, with ρ(x) = ⊥ when no acceptable repair exists, the clipped corpus is 
+
+C(D) = ( D \ F ) ∪ { ρ(x) : x ∈ F , ρ (x)̸ = ⊥ } , (6) and pure filtering is the special case ρ ≡ ⊥ .3.2 CONTENT CLIPPING IMPLEMENTATION FOR SUPERVISED FINE TUNING In the fine-tuning phase of post-training, data typically originates from expert annotations and syn-thetic generations of expert models. After training a vanilla SFT run, we identify unstable training steps where the gradient norm exceeds the sum of rolling mean and 3 X rolling standard deviation. We utilize a fast expert model to perform agentic content diagnosis to identify systematic issues and develop a judge to pinpoint poor-quality data points. Using our base model as an agent, we rewrite the erroneous data points. In the first attempt, all erroneous data points are rewritten by the base model. On finding errors, these rewrites are minimally edited by the judge model. After which, remaining erroneous data points are filtered. In terms of Equation (3), we use W = 128 and κ = 3 . For a flagged point x with violated issues v = J(x; Θ) , the base model proposes a rewrite ˜x = π0(x, v )
+
+conditioned on the diagnosis. A quality judge Q either accepts it or returns an objection q, and a re-jected rewrite receives one minimal-edit pass ˆx = JE (x, ˜x, q ) by the judge model, so that the repair in Equation (6) is 
+
+ρ(x) = 
+
+
+
+˜x if Q(x, ˜x) = GOOD ,
+
+ˆx else if Q(x, ˆx) = GOOD ,
+
+⊥ otherwise. (7) 3.3 CONTENT CLIPPING IMPLEMENTATION FOR REINFORCEMENT LEARNING In the reinforcement learning phase of post-training, data is generated on-line by the model being trained. As the model being trained, is learning to get better at the task, it is inherently erroneous and this does not indicate poor quality. As a result, unlike supervised fine-tuning, we perform content diagnosis in a cross-sectional manner, to identify exceptionally erroneous data points during train-ing. After instability localization, where steps with gradient norms 3X the rolling means of their neighbours are identified, we compare the data of those steps with previous neighbours. Specifically, in our cross-sectional agentic content quality diagnosis we first use the dirichlet process (Monroe et al., 2008) to identify phrases that are present in model generations in anomalous batches versus neighbouring normal batches. The content self-agents, then tag each of these phrases as being erro-neous and then develop a judge agent to identify such systematic patterns. Since the data is already generated online, we simply filter out erroneously judged data points. Here the rule in Equation (3) becomes gt > τ for a fixed gradient-norm threshold τ . For an unstable step t, let ysw and ycw count n-gram w in the completions of step t and of its calm neighbours, with totals ns and nc. Following 5Preprint Monroe et al. (2008), we score each n-gram by its log-odds ratio under an informative Dirichlet prior with pseudo-counts αw and α0 = ∑ 
+
+> w
+
+αw,
+
+δw = log ysw + αw
+
+ns + α0 − ysw − αw
+
+− log ycw + αw
+
+nc + α0 − ycw − αw
+
+, zw = δw
+
+√ 1  
+
+> ysw+αw
+
++ 1 
+
+> ycw+αw
+
+, (8) and pass the most over-represented n-grams, those with the largest zw, to the self-agents that label them and write the judge. Because the rollouts are already generated, clipping reduces to a mask on the policy update. With G rollouts {ri}Gi=1 per prompt, rewards Ri, and group-normalized ad-vantages ˆAi = ( Ri − mean j Rj )/ std j Rj , the judge sets mi = ⊮ [J(ri) = keep ], and the GRPO objective (Shao et al., 2024), omitting any KL regularizer, becomes 
+
+L(θ) = − 1
+
+∑ 
+
+> i
+
+mi |ri|
+
+> G
+
+∑
+
+> i=1
+
+mi
+
+> |ri|
+
+∑
+
+> k=1
+
+min 
+
+(
+
+ηi,k ˆAi, clip (ηi,k , 1 − ϵ, 1 + ϵ) ˆAi
+
+)
+
+, (9) where ηi,k is the importance ratio of token k of rollout ri. Advantages are computed over the full group before masking, so a filtered rollout still contributes to the baseline of those that remain. 
+
+## 4 EXPERIMENTAL SETUP 
+
+In order to comprehensively study the impact of our content clipping algorithm, we evaluate post-training on publicly available pre-trained checkpoints on both supervised fine-tuning and reinforce-ment learning using publicly available training datasets. 
+
+Model: Throughout all our experiments, we train on Qwen3.5-9B-Base (Qwen Team, 2026b) a dense 9-billion-parameter language model. This model is also utilized as data rewriting self-agents for supervised fine-tuning and content diagnosis. For supervised fine-tuning, we leverage Qwen3.5-397B-A17B (Qwen Team, 2026a) as our expert model. 
+
+Datasets: We use the following publicly available datasets from Olmo3 (Team Olmo, 2025) to demonstrate our method’s applicability in supervised fine-tuning and reinforcement learning. 
+
+Supervised Fine Tuning We utilize Olmo3’s post-training mixture combining Dolci-Think-SFT (Team Olmo, 2025) and Dolci-Instruct-SFT (Team Olmo, 2025), for a total of 4.5 million examples. 
+
+Reinforcement Learning We utilize Olmo3’s reinforcement learning training mixture, Dolci-Think-RL (Team Olmo, 2025) and collect 30,180 Math training instances. 
+
+Evaluation: We use the following publicly available datasets to measure our method’s efficacy. 
+
+Supervised Fine Tuning : We evaluate on a variety of domains across Math, Science, Coding, Instruc-tion Following and Planning. All conditions use single decode. 
+
+Continual Training : We take each SFT checkpoint and continually fine-tune it on a held-out scientific domain following the Science Q&A setup of Shenfeld et al. (2026), namely the Chemistry L-3 subset of SciKnowEval (Feng et al., 2024). We report multiple-choice accuracy at steps 0 and 1. 
+
+Reinforcement Learning : We evaluate on Omega (Sun et al., 2025), AIME 2024 (Balunović et al., 2025), and AIME 2025 (Balunović et al., 2025). 
+
+## 5 RESULTS 
+
+To comprehensively study the effect of our Content Clipping method, we report results on our super-vised fine-tuning and reinforcement learning experiments. 5.1 SUPERVISED FINE TUNING We study the fine-tuning of Qwen3.5-9B-Base on 4.5 million Dolci-Think and Docli-Instruct data points. In the vanilla fine-tuning run, trained once with a batch size of 128, we localize 1718 instabil-ity steps. From these batches, we are able to collect 220K data points for content diagnosis. Roughly 6Preprint Table 1: Training stability and downstream performance in supervised fine-tuning. The first five rows give the relative change of the content-clipped run against the vanilla run on the same corpus, where negative is better; the first two describe the level and tail of the gradient-norm distribution and the next three its dispersion. The last row gives the average downstream accuracy over AIME, HMMT-F, HMMT-D, and IMO (Balunović et al., 2025), GPQA (Rein et al., 2024), and competition-level programming (Quan et al., 2025), where higher is better. Single run per arm. Metric ( ∆ vs. vanilla) Content-clipped Mean gradient norm −11 .3%95th-percentile gradient norm −22 .6%Rolling coefficient of variation −21 .6%Interquartile range −26 .0%Spike count ( > 3× mean) −25 .4%Downstream performance average 45 .8 → 47 .4 (+1 .6)Table 2: Error families among the 48,318 SFT points our judge flags, out of 222,653 candidates drawn from the batches behind unstable steps. Each flag names one or more of the systematic issues distilled in diagnosis; we group those issues into the four families named in the text (top) and the remaining, smaller families (bottom). A point can fall into several families, so shares sum to more than 100%.                                  
+
+> Family Points Share Most frequent issue Logical errors 25,072 51.9% reasoning contradicts the final answer Factuality errors 12,277 25.4% incorrect or hallucinated facts Faulty mathematical reasoning 11,951 24.7% definitive answer to an impossible problem Instruction-following violations 1,792 3.7% response language differs from the query Duplicated or malformed answers 4,113 8.5% repeated final-answer blocks Verbose or repetitive reasoning 3,207 6.6% circular or looping chains of thought Code errors 2,550 5.3% incorrect API usage Truncated responses 2,135 4.4% incomplete multi-part answers Non-English language quality 619 1.3% ungrammatical non-English text Unwarranted hedging or context 618 1.3% hedging on objective questions
+
+48K of the data points are diagnosed to be erroneous. Following our two stage clipping operations where 45% of the data points are correctly rewritten and a further 45% of the content rewrites are correctly fixed by the expert model, needing us to drop a 10% data points. 
+
+Training Stability: Our content-clipped model leads to increased training stability. Specifically, compared to the vanilla run (Table 1), the mean gradient norm comes down by 11.3%, the 95th per-centile gradient norm by 22.6%, rolling coefficient of variation by 21.6%. This result demonstrates our hypothesis that even a small modification to modify poor-quality training data leads to significant improvements in training stability. 
+
+Content Clipping Analysis: The categories of errors we are able to identify fall into four dominant families (Table 2) of factuality errors, logical errors, faulty mathematical reasoning, and instruction following violations. This is a critical analysis as we are able to highlight systematic and significant (more than 40,000) instances of published training data being erroneous. 
+
+Downstream Performance: We investigate the impact of improved training stability on model performance. We approach this by measuring model performance across a long list of public eval benchmarks covering a variety of domains such as Math, Science, Coding, Instruction Following and Planning. As reported in Table 1, content clipping raises average downstream accuracy from 45.8% to 47.4%. 
+
+Continual Learning: In order to understand the role of more stable training, we investigate model performance beyond vanilla evaluation. Specifically, we study the impact of continual learning on 7Preprint Table 3: Continual fine-tuning on a held-out scientific domain, the Chemistry L-3 subset of SciKnow-Eval (Feng et al., 2024), following the Science Q&A setup of Shenfeld et al. (2026). Multiple-choice accuracy (%) before any domain training (zero-shot) and after training on the domain (full training). Starting checkpoint Zero-shot Full training Vanilla SFT 24.7 65.9 Content-clipped SFT 30.4 68.0 
+
+Table 4: Downstream mathematical reasoning after reinforcement learning (accuracy, %). Accuracy is the mean over 32 samples per problem for AIME 2024 and AIME 2025 (Balunović et al., 2025) and over one sample per problem for Omega (Sun et al., 2025).         
+
+> Benchmark Vanilla Content-clipped AIME 2024 64.6 82.3
+> AIME 2025 56.0 78.7
+> Omega 65.3 73.2
+
+the Chemistry L-3 subset of SciKnowEval (Table 3). We find that while the content clipping trained model is performing better (30.4% vs. 24.7%), starting 5.7% higher before any domain training. Even after in domain training, the improvements still exist (68.0% vs. 65.9%), ahead by 2.1% after one epoch. Thus, demonstrating that more stable training doesn’t just lead to improved immediate performance but also allows for better training moving forward, indicating a very strong longer term impact. 5.2 REINFORCEMENT LEARNING In order to highlight the generalizability of our content clipping method, we report results of rein-forcement learning on Qwen3.5-9B-Base on 30,180 Math training instances. In the vanilla training run, we train for 5 epochs, with a batch size of 1024 and rollout size of 16 per prompt (64 unique prompts per optimizer step). We localize instability in 455 steps (15.4% of the run, defined as gradi-ent norm exceeding 0.5). Developing a self-agent judge that captures the degenerate patterns found in the rollouts behind these steps to filter poor samples, we execute our clipping operator. This leads to a 13.4% drop in data from the GRPO buffer. 
+
+Training Stability: We study the impact of our content clipping algorithm on a volatile reinforce-ment learning training problem’s training stability. Our content-clipped reinforcement learning algo-rithm leads to drastically increased training stability (Figure 1). The mean gradient norm is reduced by 76.7% ( 0.254 → 0.059 ), the 95th percentile gradient norm by 87.5% ( 0.624 → 0.078 ), and the rolling coefficient of variation by 27.4%. Furthermore, the vanilla run exhibits catastrophic instabil-ity: KL divergence reaches 146.8, entropy spikes to 4.4, and mean reward declines from 0.690 (steps 500–1500) to 0.580 (final 100 steps), indicating policy collapse. In contrast, the content-clipped run maintains stable KL (0.010), entropy (0.30), and reward that rises monotonically to 0.886. The number of gradient norm spike events ( > 2× mean) drops from 128 (5.5%) to 14 (0.6%). 
+
+Downstream Performance: In order to measure how well the content clipped model performs on downstream tasks, we compare accuracy on AIME 2024, AIME 2025, and Omega. On AIME 2024, the content-clipped model achieves 82.3% compared to 64.6% for the vanilla run—an improvement of +17.7%. On AIME 2025, we observe an even larger gain: 78.7% vs. 56.0%, an improvement of +22.6%. On Omega, the content-clipped model scores 73.2% compared to 65.3% for the vanilla run (+7.9%). Results are reported in Table 4. 
+
+Baseline performance where the content clipping agent is developed on samples from the model only: As a baseline, we apply SFT-style content clipping and train a corresponding RL model, building the judge only from the base model’s own samples. To isolate the additional value of the RL-style content clipping that leverages on-policy information, we compare it against our judge, which answers an open question about each rollout and sees few-shot examples taken from real RL rollouts. 8Preprint Table 5: RL-style against SFT-style content clipping after reinforcement learning. Differences in accuracy (%, RL-style minus SFT-style) are pooled over checkpoints at steps 2160, 2240, and 2320, with 95% confidence intervals.                    
+
+> Benchmark ∆(RL-style −SFT-style) 95% CI p
+> Omega (9,715 problems) +1 .01 [+0 .60 ,+1 .44] <0.001
+> AIME 2025 +2 .26 [−1.15 ,+5 .94] 0.11
+> AIME 2024 −0.31 [−5.07 ,+3 .96] 0.54
+
+Looking at the error scenarios, the SFT-style judge describes the failures of base-model samples, mostly incomplete sentences, rather than the degeneracies that RL creates. Model training reflects this gap: our run reaches higher reward (0.819 vs. 0.796 averaged over steps 0–2320, and 0.886 vs. 0.841 over the last 100 steps) and a lower, tighter gradient norm (mean 0.059 vs. 0.070, maximum 0.36 vs. 0.85). The SFT content clipping agent recovers almost all the gain over the vanilla run; however, ours is still significantly higher on Omega ( +1 .01 %, p < 0.001 ), where it leads at every checkpoint (Table 5). 
+
+## 6 CONCLUSION 
+
+In this paper, we propose content clipping, an approach to localize and correct training instability owing to data quality. We express the relationship between a model’s training dynamics and its data through out-of-distribution gradient-norm spikes, and introduce self-agents that distil systematic data-quality issues from the batches behind these spikes into a judge, whose flagged examples are rewritten or filtered. Experimental results on supervised fine-tuning and reinforcement learning demonstrate that our approach consistently stabilizes training, improves downstream performance, and robustly handles policy collapse during reinforcement learning. The effectiveness of our approach suggests its potential application to a broader range of post-training settings, such as preference optimization and multi-turn agentic training, where data is abundant but its quality is hard to audit. 
+
+## REFERENCES 
+
+Rishabh Agarwal, Nino Vieillard, Yongchao Zhou, Piotr Stanczyk, Sabela Ramos, Matthieu Geist, and Olivier Bachem. On-policy distillation of language models: Learning from self-generated mistakes. In International Conference on Learning Representations (ICLR) , 2024. Yuntao Bai, Saurav Kadavath, Sandipan Kundu, et al. Constitutional AI: Harmlessness from AI feedback. arXiv preprint arXiv:2212.08073 , 2022. Mislav Balunović, Jasper Dekoninck, Ivo Petrov, Nikola Jovanović, and Martin Vechev. MathArena: Evaluating LLMs on uncontaminated math competitions. arXiv preprint arXiv:2505.23281 , 2025. Collin Burns, Pavel Izmailov, Jan Hendrik Kirchner, et al. Weak-to-strong generalization: Eliciting strong capabilities with weak supervision. arXiv preprint arXiv:2312.09390 , 2023. Lichang Chen, Shiyang Li, Jun Yan, et al. AlpaGasus: Training a better Alpaca with fewer data. In 
+
+International Conference on Learning Representations (ICLR) , 2024. Aakanksha Chowdhery, Sharan Narang, Jacob Devlin, et al. PaLM: Scaling language modeling with pathways. Journal of Machine Learning Research , 24(240):1–113, 2023. Jeremy M. Cohen, Simran Kaur, Yuanzhi Li, J. Zico Kolter, and Ameet Talwalkar. Gradient de-scent on neural networks typically occurs at the edge of stability. In International Conference on Learning Representations (ICLR) , 2021. Michael Crawshaw, Mingrui Liu, Francesco Orabona, Wei Zhang, and Zhenxun Zhuang. Robustness to unbounded smoothness of generalized SignSGD. In Advances in Neural Information Processing Systems (NeurIPS) , 2022. Ganqu Cui, Yuchen Zhang, Jiacheng Chen, et al. The entropy mechanism of reinforcement learning for reasoning language models. arXiv preprint arXiv:2505.22617 , 2025. 9Preprint DeepSeek-AI. DeepSeek-V3 technical report. arXiv preprint arXiv:2412.19437 , 2024. Kehua Feng, Xinyi Shen, Weijie Wang, Xiang Zhuang, Yuqi Tang, and Qiang Zhang. SciKnow-Eval: Evaluating multi-level scientific knowledge of large language models. arXiv preprint arXiv:2406.09098 , 2024. Leo Gao, John Schulman, and Jacob Hilton. Scaling laws for reward model overoptimization. In 
+
+International Conference on Machine Learning (ICML) , 2023. Gemini Team. Gemini: A family of highly capable multimodal models. arXiv preprint arXiv:2312.11805 , 2023. Justin Gilmer, Behrooz Ghorbani, Ankush Garg, et al. A loss curvature perspective on training instability in deep learning. In International Conference on Learning Representations (ICLR) ,2022. Roger Grosse, Juhan Bae, Cem Anil, et al. Studying large language model generalization with influ-ence functions. arXiv preprint arXiv:2308.03296 , 2023. Daya Guo, Dejian Yang, Haowei Zhang, et al. DeepSeek-R1: Incentivizing reasoning capability in LLMs via reinforcement learning. Nature , 2025. Jie Huang, Xinyun Chen, Swaroop Mishra, et al. Large language models cannot self-correct reason-ing yet. In International Conference on Learning Representations (ICLR) , 2024. Andrew Ilyas, Sung Min Park, Logan Engstrom, Guillaume Leclerc, and Aleksander Madry. Data-models: Predicting predictions from training data. In International Conference on Machine Learn-ing (ICML) , 2022. Seungone Kim, Jamin Shin, Yejin Cho, et al. Prometheus: Inducing fine-grained evaluation capabil-ity in language models. In International Conference on Learning Representations (ICLR) , 2024. Pang Wei Koh and Percy Liang. Understanding black-box predictions via influence functions. In 
+
+International Conference on Machine Learning (ICML) , 2017. Dawei Li, Bohan Jiang, Liangjie Huang, et al. From generation to judgment: Opportunities and challenges of LLM-as-a-judge. arXiv preprint arXiv:2411.16594 , 2024a. Jeffrey Li, Alex Fang, Georgios Smyrnis, et al. DataComp-LM: In search of the next generation of training sets for language models. In Advances in Neural Information Processing Systems (NeurIPS) , 2024b. Wei Liu, Weihao Zeng, Keqing He, Yong Jiang, and Junxian He. What makes good data for align-ment? a comprehensive study of automatic data selection in instruction tuning. In International Conference on Learning Representations (ICLR) , 2024. Zichen Liu, Changyu Chen, Wenjun Li, et al. Understanding R1-Zero-like training: A critical per-spective. arXiv preprint arXiv:2503.20783 , 2025. Aman Madaan, Niket Tandon, Prakhar Gupta, et al. Self-Refine: Iterative refinement with self-feedback. In Advances in Neural Information Processing Systems (NeurIPS) , 2023. Igor Molybog, Peter Albert, Moya Chen, et al. A theory on Adam instability in large-scale machine learning. arXiv preprint arXiv:2304.09871 , 2023. Burt L. Monroe, Michael P. Colaresi, and Kevin M. Quinn. Fightin’ words: Lexical feature selection and evaluation for identifying the content of political conflict. Political Analysis , 16(4):372–403, 2008. Sung Min Park, Kristian Georgiev, Andrew Ilyas, Guillaume Leclerc, and Aleksander Madry. TRAK: Attributing model behavior at scale. In International Conference on Machine Learning (ICML) ,2023. Razvan Pascanu, Tomas Mikolov, and Yoshua Bengio. On the difficulty of training recurrent neural networks. In International Conference on Machine Learning (ICML) , 2013. 10 Preprint Guilherme Penedo, Hynek Kydlíček, Loubna Ben Allal, et al. The FineWeb datasets: Decanting the web for the finest text data at scale. In Advances in Neural Information Processing Systems (NeurIPS) , 2024. Garima Pruthi, Frederick Liu, Satyen Kale, and Mukund Sundararajan. Estimating training data influence by tracing gradient descent. In Advances in Neural Information Processing Systems (NeurIPS) , 2020. Shanghaoran Quan, Jiaxi Yang, Bowen Yu, Bo Zheng, Dayiheng Liu, et al. CodeElo: Benchmarking competition-level code generation of LLMs with human-comparable Elo ratings. arXiv preprint arXiv:2501.01257 , 2025. Qwen Team. Qwen3.5-397B-A17B. https://huggingface.co/Qwen/Qwen3. 5-397B-A17B , 2026a. Model release, February 2026. Qwen Team. Qwen3.5-9B-Base. https://huggingface.co/Qwen/Qwen3.5-9B-Base ,2026b. Model release, February 2026. Jack W. Rae, Sebastian Borgeaud, Trevor Cai, et al. Scaling language models: Methods, analysis and insights from training Gopher. arXiv preprint arXiv:2112.11446 , 2021. Colin Raffel, Noam Shazeer, Adam Roberts, et al. Exploring the limits of transfer learning with a unified text-to-text transformer. Journal of Machine Learning Research , 21(140):1–67, 2020. David Rein, Betty Li Hou, Asa Cooper Stickland, et al. GPQA: A graduate-level Google-proof Q&A benchmark. In Conference on Language Modeling (COLM) , 2024. Zhihong Shao, Peiyi Wang, Qihao Zhu, Runxin Xu, et al. DeepSeekMath: Pushing the limits of mathematical reasoning in open language models. arXiv preprint arXiv:2402.03300 , 2024. Idan Shenfeld, Jyothish Pari, and Pulkit Agrawal. RL’s razor: Why online reinforcement learning forgets less. arXiv preprint arXiv:2509.04259 , 2025. Idan Shenfeld, Mehul Damani, Jonas Hübotter, and Pulkit Agrawal. Self-distillation enables contin-ual learning. arXiv preprint arXiv:2601.19897 , 2026. Luca Soldaini, Rodney Kinney, Akshita Bhagia, et al. Dolma: An open corpus of three trillion tokens for language model pretraining research. In Annual Meeting of the Association for Computational Linguistics (ACL) , 2024. Yiyou Sun, Shawn Hu, Georgia Zhou, et al. OMEGA: Can LLMs reason outside the box in math? evaluating exploratory, compositional, and transformative generalization. arXiv preprint arXiv:2506.18880 , 2025. Sho Takase, Shun Kiyono, Sosuke Kobayashi, and Jun Suzuki. Spike no more: Stabilizing the pre-training of large language models. arXiv preprint arXiv:2312.16903 , 2024. Team Olmo. Olmo 3. arXiv preprint arXiv:2512.13961 , 2025. Hugo Touvron, Thibaut Lavril, Gautier Izacard, et al. LLaMA: Open and efficient foundation lan-guage models. arXiv preprint arXiv:2302.13971 , 2023. Yizhong Wang, Yeganeh Kordi, Swaroop Mishra, et al. Self-Instruct: Aligning language models with self-generated instructions. In Annual Meeting of the Association for Computational Linguistics (ACL) , 2023. Mitchell Wortsman, Peter J. Liu, Lechao Xiao, Katie Everett, et al. Small-scale proxies for large-scale transformer training instabilities. In International Conference on Learning Representations (ICLR) , 2024. Mengzhou Xia, Tianyu Gao, Zhiyuan Zeng, and Danqi Chen. Sheared LLaMA: Accelerating lan-guage model pre-training via structured pruning. In International Conference on Learning Repre-sentations (ICLR) , 2024. 11 Preprint Sang Michael Xie, Shibani Santurkar, Tengyu Ma, and Percy Liang. Data selection for language mod-els via importance resampling. In Advances in Neural Information Processing Systems (NeurIPS) ,2023. Zhangchen Xu, Fengqing Jiang, Luyao Niu, et al. Magpie: Alignment data synthesis from scratch by prompting aligned LLMs with nothing. arXiv preprint arXiv:2406.08464 , 2024. Jiasheng Ye, Peiju Liu, Tianxiang Sun, et al. Data mixing laws: Optimizing data mixtures by pre-dicting language modeling performance. arXiv preprint arXiv:2403.16952 , 2024. Qiying Yu, Zheng Zhang, Ruofei Zhu, et al. DAPO: An open-source LLM reinforcement learning system at scale. arXiv preprint arXiv:2503.14476 , 2025. Weizhe Yuan, Richard Yuanzhe Pang, Kyunghyun Cho, et al. Self-rewarding language models. In 
+
+International Conference on Machine Learning (ICML) , 2024. Aohan Zeng, Xiao Liu, Zhengxiao Du, et al. GLM-130B: An open bilingual pre-trained model. In 
+
+International Conference on Learning Representations (ICLR) , 2023. Jingzhao Zhang, Tianxing He, Suvrit Sra, and Ali Jadbabaie. Why gradient clipping accelerates training: A theoretical justification for adaptivity. In International Conference on Learning Rep-resentations (ICLR) , 2020. Susan Zhang, Stephen Roller, Naman Goyal, Mikel Artetxe, et al. OPT: Open pre-trained transformer language models. arXiv preprint arXiv:2205.01068 , 2022. Lianmin Zheng, Wei-Lin Chiang, Ying Sheng, et al. Judging LLM-as-a-judge with MT-Bench and Chatbot Arena. In Advances in Neural Information Processing Systems (NeurIPS) , 2023. Chunting Zhou, Pengfei Liu, Puxin Xu, et al. LIMA: Less is more for alignment. In Advances in Neural Information Processing Systems (NeurIPS) , 2023. 12

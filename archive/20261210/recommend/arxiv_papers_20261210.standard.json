@@ -1,0 +1,792 @@
+{
+  "mode": "standard",
+  "generated_at": "2026-12-10T08:33:09.494831+00:00",
+  "stats": {
+    "mode": "standard",
+    "tag_count": 1,
+    "deep_divecandidates": 25,
+    "deep_cap": 6,
+    "deep_selected": 6,
+    "quick_candidates": 28,
+    "quick_skim_target": 11,
+    "quick_selected": 11
+  },
+  "deep_dive": [
+    {
+      "id": "2612.08568v1",
+      "source": "arxiv",
+      "title": "Escaping Policy Contraction: Contraction-Aware PPO (CaPPO) for Stable Language Model Fine-Tuning",
+      "abstract": "Reinforcement learning from human feedback (RLHF) with proximal policy optimization (PPO) is widely used but often yields less diverse outputs than supervised fine-tuning, suggesting an effect in which the policy's support contracts during on-policy optimization. We formalize this \"policy contraction\" with the Support Retention Ratio (SRR) - the share of SFT completions that retain non-negligible probability under the RL policy - and additionally track token-entropy, Kullback-Leibler (KL) divergence to the reference, and repetition. We propose Contraction-Aware PPO (CaPPO), a minimum-norm multi-gradient update that co-optimizes reward, entropy, and KL, paired with a controller that steers exploration toward a target token entropy. On HH-RLHF, Summarize-from-Feedback, and UltraFeedback with Qwen2-7B, Qwen2.5-14B, Mistral-7B-Instruct, and Llama-3-8B-Instruct, CaPPO increases win rate by 2 to 4 points over PPO and improves diversity, gaining 0.2 to 0.3 higher SRR. The gains persist under decoding sweeps and are robust to reward scaling and critic variance. Treating reward, diversity, and stability as first-class objectives, CaPPO mitigates contraction without sacrificing alignment performance.",
+      "authors": [
+        "Dun Yuan",
+        "Di Wu",
+        "Xue Liu"
+      ],
+      "primary_category": "cs.LG",
+      "categories": [
+        "cs.LG"
+      ],
+      "published": "2026-12-05T04:47:13+00:00",
+      "link": "https://arxiv.org/pdf/2612.08568v1",
+      "tags": [
+        "keyword:rl-posttrain",
+        "query:rl-posttrain"
+      ],
+      "llm_score": 9.0,
+      "llm_evidence_en": "PPO policy optimization for LLM RLHF fine-tuning",
+      "llm_evidence_cn": "面向大模型RLHF微调的PPO策略优化",
+      "llm_evidence": "面向大模型RLHF微调的PPO策略优化",
+      "canonical_evidence": "面向大模型RLHF微调的PPO策略优化",
+      "llm_tldr_en": "CaPPO addresses policy contraction in RLHF PPO fine-tuning by proposing a minimum-norm multi-gradient update that co-optimizes reward, entropy and KL with an entropy controller.",
+      "llm_tldr_cn": "基于PPO的RLHF微调常导致输出多样性低于监督微调，作者将其形式化为策略支撑收缩并提出支撑保留率等指标。为此提出CaPPO，采用最小范数多梯度更新联合优化奖励、熵与KL，并配合控制器引导探索至目标token熵。实验显示该方法能在保持奖励的同时缓解收缩、提升稳定性。其贡献在于为语言模型强化学习提供了更稳健的策略优化方案。",
+      "llm_tldr": "基于PPO的RLHF微调常导致输出多样性低于监督微调，作者将其形式化为策略支撑收缩并提出支撑保留率等指标。为此提出CaPPO，采用最小范数多梯度更新联合优化奖励、熵与KL，并配合控制器引导探索至目标token熵。实验显示该方法能在保持奖励的同时缓解收缩、提升稳定性。其贡献在于为语言模型强化学习提供了更稳健的策略优化方案。",
+      "llm_title_zh": "逃离策略收缩：面向稳定语言模型微调的收缩感知PPO",
+      "llm_motivation_cn": "基于PPO的RLHF微调常导致输出多样性下降，即策略支撑在在线优化中发生收缩。",
+      "llm_method_cn": "提出CaPPO，用最小范数多梯度更新联合优化奖励、熵与KL，并配合熵控制器引导探索。",
+      "llm_result_cn": "该方法在保持奖励的同时缓解策略收缩、提升token熵与训练稳定性，优于标准PPO。",
+      "llm_conclusion_cn": "为大模型强化学习后训练提供了更稳健的策略优化方法，兼顾多样性与奖励表现。",
+      "llm_tags": [
+        "query:rl-posttrain"
+      ],
+      "matched_query_tag": "query:rl-posttrain",
+      "matched_query_text": "Find papers on reward design and policy optimization for large language model reinforcement learning",
+      "matched_requirement_id": "req-9",
+      "selection_source": "fresh_fetch"
+    },
+    {
+      "id": "2612.08976v1",
+      "source": "arxiv",
+      "title": "Transport KL: Sampler-Side Regularization for Off-Policy Language Model Reinforcement Learning",
+      "abstract": "In asynchronous reinforcement learning (Async RL) for large language models (LLMs), samplers generate rollouts while the trainer updates the model. This overlap reduces delays caused by long responses. However, the off-policy lag introduced by asynchronous execution, together with differences between samplers and trainers even under identical weights, frequently induces training-inference mismatch (TIM), which can lead to training collapse in severe cases. Existing off-policy regularization methods mitigate this issue by penalizing the divergence between trainer policies or between the current trainer and historical samplers, but the model's actual generation behavior is governed by how the sampler responds to updated weights. These trainer-side constraints fail to capture the shift. To address this, we define Transport KL, a sampler-side proximal penalty that constrains the current sampling distribution relative to the historical sampling distribution that generated the data. Specifically, we propose Hidden-Calibrated Transport (HCT) to estimate the current sampling distribution. HCT uses the hidden-state difference between the sampler and trainer at the source weight version. It combines this difference with the trainer's hidden-state shift across weight versions. The estimate is differentiable within the training computation graph, so it can be used to compute the Transport KL penalty. Transport KL serves as a standalone regularizer compatible with other off-policy optimization algorithms. In our experiments, Transport KL outperforms other KL regularization baselines.",
+      "authors": [
+        "Ximeng Meng",
+        "Han Yang",
+        "Tianpei Yang"
+      ],
+      "primary_category": "cs.LG",
+      "categories": [
+        "cs.LG"
+      ],
+      "published": "2026-12-05T15:31:50+00:00",
+      "link": "https://arxiv.org/pdf/2612.08976v1",
+      "tags": [
+        "keyword:rl-posttrain",
+        "query:rl-posttrain"
+      ],
+      "llm_score": 9.0,
+      "llm_evidence_en": "off-policy regularization for asynchronous LLM reinforcement learning",
+      "llm_evidence_cn": "面向异步LLM强化学习的离策略正则化",
+      "llm_evidence": "面向异步LLM强化学习的离策略正则化",
+      "canonical_evidence": "面向异步LLM强化学习的离策略正则化",
+      "llm_tldr_en": "Proposes Transport KL, a sampler-side regularization for asynchronous LLM RL that targets training-inference mismatch by regularizing the sampler response to updated weights.",
+      "llm_tldr_cn": "该文针对大模型异步强化学习中采样器与训练器重叠执行带来的离策略滞后与训练-推理失配问题，指出已有正则化仅约束训练器策略或历史采样器之间的散度，未刻画采样器对权重更新的实际响应。作者提出Transport KL，从采样器一侧进行正则化，直接约束生成行为。该工作为稳定异步LLM强化学习训练、防止训练崩溃提供了新的正则化思路。",
+      "llm_tldr": "该文针对大模型异步强化学习中采样器与训练器重叠执行带来的离策略滞后与训练-推理失配问题，指出已有正则化仅约束训练器策略或历史采样器之间的散度，未刻画采样器对权重更新的实际响应。作者提出Transport KL，从采样器一侧进行正则化，直接约束生成行为。该工作为稳定异步LLM强化学习训练、防止训练崩溃提供了新的正则化思路。",
+      "llm_title_zh": "Transport KL：面向离策略语言模型强化学习的采样端正则化",
+      "llm_motivation_cn": "异步LLM强化学习中离策略滞后与训练-推理失配易导致训练崩溃。",
+      "llm_method_cn": "提出Transport KL，从采样器一侧正则化模型对权重更新的实际生成响应。",
+      "llm_result_cn": "弥补已有仅约束训练器或历史采样器散度的不足，缓解训练-推理失配。",
+      "llm_conclusion_cn": "该方法为稳定异步LLM强化学习训练提供新的采样端正则化思路。",
+      "llm_tags": [
+        "query:rl-posttrain"
+      ],
+      "matched_query_tag": "query:rl-posttrain",
+      "matched_query_text": "reinforcement learning for post-training large language models",
+      "matched_requirement_id": "req-2",
+      "selection_source": "fresh_fetch"
+    },
+    {
+      "id": "2612.11363v1",
+      "source": "arxiv",
+      "title": "Successful Trajectories Are Not Enough: Understanding Model-Dependent RL in Compositional Reasoning",
+      "abstract": "Reinforcement learning with verifiable rewards (RLVR) has substantially advanced language model reasoning, yet identifying base models with greater RL potential remains challenging. Our controlled experiments on AlgeScope, an abstract-algebra benchmark with controllable compositional complexity, reveal that conventional pre-RL indicators do not consistently predict models' RL responsiveness. Despite lower initial performance and solution coverage, Mistral-Small-24B gains 28.57 percentage points through RL, outperforming Qwen2.5-32B and Qwen3-30B-A3B, which gain only 3.40 and 2.13 points. We find that the availability of successful trajectories does not guarantee their stable consolidation through RL and identify coordination quality as an important yet overlooked factor. Weaker RL responders often lack clearly defined structural dependencies between subproblems, and such coordination ambiguity can hinder the reinforcement of successful trajectories. We use structural supervision to enforce a more explicit and consistent reasoning structure in the Qwen models, improving pre-RL OOD performance and reducing structural errors. Nevertheless, these improvements do not translate into substantial subsequent RL gains. Similar limitations in Qwen2.5-Instruct further suggest that coordination-related RL learnability may be difficult to improve through post-training alone. Our code is available at https://github.com/minebetter/AlgeScope",
+      "authors": [
+        "Han Song",
+        "Zhilin Wang",
+        "Xinshuai Guo",
+        "Zhiting Zhou",
+        "Zhiyang Liang",
+        "Yafu Li",
+        "Shunkai Zhang",
+        "Dolly Deng",
+        "Rongyuan Lin",
+        "Bo Li",
+        "Junjie Wu",
+        "Suncong Zheng",
+        "Songtao Lu",
+        "Yu Cheng"
+      ],
+      "primary_category": "cs.AI",
+      "categories": [
+        "cs.AI"
+      ],
+      "published": "2026-12-07T16:03:58+00:00",
+      "link": "https://arxiv.org/pdf/2612.11363v1",
+      "tags": [
+        "keyword:rl-posttrain",
+        "query:rl-posttrain"
+      ],
+      "llm_score": 9.0,
+      "llm_evidence_en": "RLVR for language model compositional reasoning",
+      "llm_evidence_cn": "面向语言模型组合推理的强化学习可验证奖励",
+      "llm_evidence": "面向语言模型组合推理的强化学习可验证奖励",
+      "canonical_evidence": "面向语言模型组合推理的强化学习可验证奖励",
+      "llm_tldr_en": "RLVR improves LLM reasoning but which base models benefit most is unclear. Controlled AlgeScope experiments show Mistral-Small-24B gains 28.57 points from RL while stronger models gain little, showing successful trajectories alone do not ensure consolidation.",
+      "llm_tldr_cn": "强化学习可验证奖励已显著提升语言模型推理，但如何识别更具RL潜力的基座模型仍不清楚。作者在可控组合复杂度的AlgeScope代数基准上开展受控实验，比较不同模型经RL后的收益差异。结果显示Mistral-Small-24B提升28.57个百分点，远超Qwen2.5-32B与Qwen3-30B-A3B的3.40与2.13。研究说明成功轨迹的存在并不保证其能被RL稳定巩固，模型相关因素决定RL收益。",
+      "llm_tldr": "强化学习可验证奖励已显著提升语言模型推理，但如何识别更具RL潜力的基座模型仍不清楚。作者在可控组合复杂度的AlgeScope代数基准上开展受控实验，比较不同模型经RL后的收益差异。结果显示Mistral-Small-24B提升28.57个百分点，远超Qwen2.5-32B与Qwen3-30B-A3B的3.40与2.13。研究说明成功轨迹的存在并不保证其能被RL稳定巩固，模型相关因素决定RL收益。",
+      "llm_title_zh": "成功轨迹并不足够：理解组合推理中依赖模型的强化学习",
+      "llm_motivation_cn": "强化学习可验证奖励已提升语言模型推理，但如何识别更具RL潜力的基座模型仍不清楚。",
+      "llm_method_cn": "在可控组合复杂度的AlgeScope代数基准上开展受控实验，比较不同模型经RL后的表现差异。",
+      "llm_result_cn": "Mistral-Small-24B经RL提升28.57个百分点，远超Qwen2.5-32B与Qwen3-30B-A3B的3.40与2.13。",
+      "llm_conclusion_cn": "成功轨迹的存在并不保证其能被RL稳定巩固，模型相关的协同因素决定RL收益。",
+      "llm_tags": [
+        "query:rl-posttrain"
+      ],
+      "matched_query_tag": "query:rl-posttrain",
+      "matched_query_text": "reinforcement learning for reasoning in large language models",
+      "matched_requirement_id": "req-6",
+      "selection_source": "fresh_fetch"
+    },
+    {
+      "id": "2612.11854v1",
+      "source": "arxiv",
+      "title": "When the Loop Closes: Diagnosing and Repairing RLVR for Small Tool-Use Agents",
+      "abstract": "Single-turn reinforcement learning with verifiable rewards (RLVR) is the default recipe for post-training small tool-use agents after supervised fine-tuning (SFT) on distilled trajectories. We report a controlled null result: across seven RLVR objective formulations, spanning token-, sequence-, chunk-, and multi-objective-level ratios, sharing one anchor checkpoint, reward stack, and training budget, no formulation improves over its SFT initialization beyond seed noise. Training telemetry reveals why. On-policy importance ratios degenerate to unity, within-group reward variance collapses early, and the dominant evaluation failures, multi-turn trajectory pathologies such as redundant-reload loops, never occur inside single-turn rollouts, leaving the reward blind. Raising rollout entropy extends gradient-alive windows yet moves outcomes by nothing: the bottleneck is information, not exploration. We close the loop by executing the tool loop during rollout so the same rewards observe whole trajectories. This repairs the smallest model's collapse: the 2B SFT anchor, which completes only 4.3% of evaluation trajectories, reaches 58.7% under multi-turn GRPO (p = 4.5e-129, n = 3 seeds), matching a 4B SFT agent at half the parameters; and grounded finals (answers traceable to tool payloads) rise in lockstep, 3.7% to 56.0%. Checkpoint analysis traces the gain to the pre-saturation window: 48 of 52 points land by step 25; later steps neither help nor preserve the peak. Whether credit is assigned per trajectory or per turn is secondary (p = .086, consistent across seeds): once outcome rewards saturate at structural correctness, per-turn signal is largely redundant and the binding constraint shifts to reward informativeness. Two infrastructure masquerades each moved scores 10-14 points before trace forensics exposed them. We contribute the diagnosis, the repair, and the forensic protocol behind both.",
+      "authors": [
+        "Ajitabh Kumar"
+      ],
+      "primary_category": "cs.LG",
+      "categories": [
+        "cs.LG",
+        "cs.AI",
+        "cs.CL"
+      ],
+      "published": "2026-12-07T10:35:59+00:00",
+      "link": "https://arxiv.org/pdf/2612.11854v1",
+      "tags": [
+        "keyword:rl-posttrain",
+        "query:rl-posttrain"
+      ],
+      "llm_score": 9.0,
+      "llm_evidence_en": "RLVR post-training for small tool-use LLM agents",
+      "llm_evidence_cn": "面向小型工具使用智能体的RLVR后训练",
+      "llm_evidence": "面向小型工具使用智能体的RLVR后训练",
+      "canonical_evidence": "面向小型工具使用智能体的RLVR后训练",
+      "llm_tldr_en": "The paper reports a controlled null result showing single-turn RLVR fails to improve small tool-use agents over SFT, because failures arise in multi-turn trajectory pathologies.",
+      "llm_tldr_cn": "单轮可验证奖励强化学习是小工具使用智能体后训练的默认做法。作者在共享锚点、奖励栈与预算下系统比较七种RLVR目标形式，发现均无法超越SFT初始化。训练遥测显示在线重要性比退化、组内奖励方差早期崩塌，而主要失败如重复加载循环只出现在多轮轨迹中。研究揭示了单轮RLVR的局限，强调多轮训练的必要性。",
+      "llm_tldr": "单轮可验证奖励强化学习是小工具使用智能体后训练的默认做法。作者在共享锚点、奖励栈与预算下系统比较七种RLVR目标形式，发现均无法超越SFT初始化。训练遥测显示在线重要性比退化、组内奖励方差早期崩塌，而主要失败如重复加载循环只出现在多轮轨迹中。研究揭示了单轮RLVR的局限，强调多轮训练的必要性。",
+      "llm_title_zh": "当循环闭合：诊断并修复小型工具使用智能体的RLVR",
+      "llm_motivation_cn": "单轮RLVR是小型工具使用智能体后训练的默认做法，但其实际效果缺乏系统验证。",
+      "llm_method_cn": "在共享锚点、奖励栈和训练预算下对比七种RLVR目标形式，并结合训练遥测诊断失效原因。",
+      "llm_result_cn": "所有形式均未超越SFT初始化，在线重要性比退化、奖励方差早期崩塌，多轮失败未在单轮rollout中出现。",
+      "llm_conclusion_cn": "揭示单轮RLVR的局限，指出工具使用智能体需面向多轮轨迹的强化学习训练。",
+      "llm_tags": [
+        "query:rl-posttrain"
+      ],
+      "matched_query_tag": "query:rl-posttrain",
+      "matched_query_text": "reinforcement learning for tool-using language agents",
+      "matched_requirement_id": "req-5",
+      "selection_source": "fresh_fetch"
+    },
+    {
+      "id": "2612.11922v1",
+      "source": "arxiv",
+      "title": "Harmony without Uniformity: Towards Weight-Free Multi-Reward Reinforcement Learning",
+      "abstract": "Rewards can harmonize without uniformity.   Multi-reward Reinforcement Learning (RL) has become an essential post-training stage for frontier models. A common assumption behind current methods is that rewards can be exchanged through weights, converting a multi-reward learning problem into a single-reward one by a weighted summation of (normalized) rewards. While simple, we challenge such an assumption behind. First, rewards resist uniformity, as their entanglement complicates optimal weighting. Second, harmony is not a trade, demanding simultaneous improvement across all rewards. Third, uniformity breaks harmony, as it allows easily optimized rewards to dominate. In this work, we propose a weight-free multi-reward RL method, Harmony. Rather than combining rewards into scalar, Harmony judges each sample by the region of reward space it dominates, and trains the policy to enlarge this dominance volume. The rewards are never made uniform, yet they move in harmony. Requiring no weights, Harmony is bounded by the weakest reward, dynamically emphasizing the rewards on which each sample ranks lowest among its peers in each iteration. Furthermore, we empower Harmony with a Lagrangian constraint without hand-set weights to meet real-world scenarios that have detailed reward requirements, such as OCR in image generation. Experiments across various text-to-image tasks and RL algorithms demonstrate that Harmony outperforms strong baselines and can steer a reward toward a specified target when required. Experiments on language models further show its generalization ability. Code is available at https://github.com/ma-xu/Harmony.",
+      "authors": [
+        "Xu Ma",
+        "Yitian Zhang",
+        "Xiaohang Zhan",
+        "Yilin Wang",
+        "Ding Liu",
+        "Yuqian Zhou",
+        "Difan Liu",
+        "Yiqun Mei",
+        "Zihan Wang",
+        "Songtao Xu",
+        "Yun Fu"
+      ],
+      "primary_category": "cs.CV",
+      "categories": [
+        "cs.CV",
+        "cs.LG"
+      ],
+      "published": "2026-12-07T19:00:38+00:00",
+      "link": "https://arxiv.org/pdf/2612.11922v1",
+      "tags": [
+        "keyword:rl-posttrain",
+        "query:rl-posttrain"
+      ],
+      "llm_score": 9.0,
+      "llm_evidence_en": "Weight-free multi-reward RL as post-training for frontier models",
+      "llm_evidence_cn": "以前沿模型后训练为目标的无权重多奖励强化学习",
+      "llm_evidence": "以前沿模型后训练为目标的无权重多奖励强化学习",
+      "canonical_evidence": "以前沿模型后训练为目标的无权重多奖励强化学习",
+      "llm_tldr_en": "Harmony proposes a weight-free multi-reward reinforcement learning method for model post-training, rejecting weighted reward summation to achieve simultaneous improvement across entangled rewards.",
+      "llm_tldr_cn": "多奖励强化学习已成为前沿模型后训练的关键阶段，但现有方法普遍假设奖励可通过加权求和互换为单一奖励，然而奖励相互纠缠使最优权重难以确定，且易优化奖励会主导训练、破坏整体和谐。作者提出无权重多奖励强化学习框架Harmony，摆脱加权求和，追求各奖励同时提升。实验表明该方法能在多个奖励上实现协同改进，优于加权基线。该工作为多目标RL后训练提供了新的奖励协调范式。",
+      "llm_tldr": "多奖励强化学习已成为前沿模型后训练的关键阶段，但现有方法普遍假设奖励可通过加权求和互换为单一奖励，然而奖励相互纠缠使最优权重难以确定，且易优化奖励会主导训练、破坏整体和谐。作者提出无权重多奖励强化学习框架Harmony，摆脱加权求和，追求各奖励同时提升。实验表明该方法能在多个奖励上实现协同改进，优于加权基线。该工作为多目标RL后训练提供了新的奖励协调范式。",
+      "llm_title_zh": "和谐而非统一：迈向无权重多奖励强化学习",
+      "llm_motivation_cn": "现有多奖励RL假设奖励可通过权重相加互换，但奖励纠缠使最优权重难定且易被易优化奖励主导。",
+      "llm_method_cn": "提出无权重多奖励RL方法Harmony，避免加权求和，追求各奖励同时提升。",
+      "llm_result_cn": "实验表明Harmony在多个奖励上实现协同改进，优于加权基线。",
+      "llm_conclusion_cn": "为前沿模型的多奖励RL后训练提供了新的奖励协调范式。",
+      "llm_tags": [
+        "query:rl-posttrain"
+      ],
+      "matched_query_tag": "query:rl-posttrain",
+      "matched_query_text": "Find papers on reward design and policy optimization for large language model reinforcement learning",
+      "matched_requirement_id": "req-9",
+      "selection_source": "fresh_fetch"
+    },
+    {
+      "id": "2612.14924v1",
+      "source": "arxiv",
+      "title": "OpenFrogNano: Training 4B Coding Agents via Loop RL",
+      "abstract": "We present OpenFrogNano, an open-source 4B coding agent trained through three rounds of reinforcement learning (RL) from the post-trained Qwen/Qwen3.5-4B checkpoint, without additional supervised fine-tuning or teacher trajectory distillation. The release includes three successive model checkpoints, 794 repository-grounded Python tasks, the TaskPilot task synthesis pipeline, and our adaptations to the open-source Molt-RL training framework. Training alternates online difficulty-calibrated task synthesis with asynchronous partial-rollout Binary-TV DPPO over 370 optimizer steps. Under a network-isolated Hermes-based harness, OpenFrogNano-4B achieves 51.61% avg@3 on SWE-bench Pro V2 (+19.68 pp over initialization) and 61.33% on SWE-bench Verified (+20.60 pp).",
+      "authors": [
+        "Shuhuai Zhang",
+        "Jeremy Song",
+        "Miles Mi"
+      ],
+      "primary_category": "cs.LG",
+      "categories": [
+        "cs.LG"
+      ],
+      "published": "2026-12-09T12:58:55+00:00",
+      "link": "https://arxiv.org/pdf/2612.14924v1",
+      "tags": [
+        "keyword:rl-posttrain",
+        "query:rl-posttrain"
+      ],
+      "llm_score": 9.0,
+      "llm_evidence_en": "post-training 4B coding agents via multi-round RL with DPPO",
+      "llm_evidence_cn": "通过多轮强化学习与DPPO后训练4B编码智能体",
+      "llm_evidence": "通过多轮强化学习与DPPO后训练4B编码智能体",
+      "canonical_evidence": "通过多轮强化学习与DPPO后训练4B编码智能体",
+      "llm_tldr_en": "OpenFrogNano trains a 4B coding agent with three rounds of RL from a post-trained checkpoint, alternating online task synthesis with asynchronous partial-rollout Binary-TV DPPO, reaching 61.33% on SWE-bench Verified.",
+      "llm_tldr_cn": "现有编码智能体多依赖监督微调或教师轨迹蒸馏，成本高且难以持续提升。作者提出OpenFrogNano，从已后训练的Qwen3.5-4B出发，仅用三轮强化学习训练，交替进行在线难度校准的任务合成与异步部分展开的Binary-TV DPPO优化。在隔离网络环境下，模型在SWE-bench Pro V2达到51.61%，在SWE-bench Verified达到61.33%，较初始化分别提升约20个百分点，展示了纯强化学习后训练构建编码智能体的可行性。",
+      "llm_tldr": "现有编码智能体多依赖监督微调或教师轨迹蒸馏，成本高且难以持续提升。作者提出OpenFrogNano，从已后训练的Qwen3.5-4B出发，仅用三轮强化学习训练，交替进行在线难度校准的任务合成与异步部分展开的Binary-TV DPPO优化。在隔离网络环境下，模型在SWE-bench Pro V2达到51.61%，在SWE-bench Verified达到61.33%，较初始化分别提升约20个百分点，展示了纯强化学习后训练构建编码智能体的可行性。",
+      "llm_title_zh": "OpenFrogNano：通过循环强化学习训练4B编码智能体",
+      "llm_motivation_cn": "编码智能体通常依赖监督微调或教师蒸馏，成本高且难以持续提升能力。",
+      "llm_method_cn": "从已后训练的4B模型出发进行三轮强化学习，交替在线难度校准任务合成与异步部分展开的Binary-TV DPPO。",
+      "llm_result_cn": "在SWE-bench Pro V2达51.61%、SWE-bench Verified达61.33%，较初始化提升约20个百分点。",
+      "llm_conclusion_cn": "纯强化学习后训练可在无额外监督微调下有效构建高性能编码智能体。",
+      "llm_tags": [
+        "query:rl-posttrain"
+      ],
+      "matched_query_tag": "query:rl-posttrain",
+      "matched_query_text": "Find papers about reinforcement learning methods for post training large language models",
+      "matched_requirement_id": "req-7",
+      "selection_source": "fresh_fetch"
+    }
+  ],
+  "quick_skim": [
+    {
+      "id": "2611.31185v1",
+      "source": "arxiv",
+      "title": "CO-GRAFT: Attributing Reinforcement Learning Gains in Search Agents via Role-Level Policy Grafting",
+      "abstract": "Reinforcement learning (RL) improves large language model search agents by up to 32 exact-match (EM) points over their pre-RL initializations, yet overall accuracy gains do not identify which underlying functional capabilities improve or interact during training. We introduce CO-GRAFT, a reward-agnostic interventional attribution framework in which an RL-trained agent and its pre-RL initialization jointly generate a single trajectory under closed-loop execution with live retrieval. Each policy controls a mutually exclusive subset of four functional roles: intermediate reasoning, search-or-answer decision, search query generation, and final answer extraction. Evaluating all 2^4=16 role assignments without modifying weights or retraining defines a cooperative game whose Shapley values decompose the total RL gain across roles, while M\"obius interaction terms distinguish standalone role improvements from multi-role coupling. Applying CO-GRAFT to Search-R1 agents across Qwen2.5 and Llama-3.2 models (spanning two sizes, base and instruction-tuned initializations, GRPO and PPO optimizers, and NQ and HotpotQA datasets), we show that query generation never exceeds 15% of the total gain; instead, gains are governed by pre-RL answer validity, search retention, model scale, and fixed task-level search budgets, shifting credit from reasoning toward answer extraction in larger or well-formatted answer response checkpoints while smaller base models rely on reasoning--decision coupling.",
+      "authors": [
+        "Ramraj Chandradevan",
+        "Sayontan Ghosh",
+        "Vinoth Selvendran"
+      ],
+      "primary_category": "cs.IR",
+      "categories": [
+        "cs.IR",
+        "cs.AI",
+        "cs.CL"
+      ],
+      "published": "2026-11-23T18:38:53+00:00",
+      "link": "https://arxiv.org/pdf/2611.31185v1",
+      "tags": [
+        "keyword:rl-posttrain",
+        "query:rl-posttrain"
+      ],
+      "llm_score": 8.0,
+      "llm_evidence_en": "attribution of RL gains in tool-using search agents",
+      "llm_evidence_cn": "分析工具使用搜索智能体的强化学习增益来源",
+      "llm_evidence": "分析工具使用搜索智能体的强化学习增益来源",
+      "canonical_evidence": "分析工具使用搜索智能体的强化学习增益来源",
+      "llm_tldr_en": "Introduces CO-GRAFT, a reward-agnostic interventional framework that grafts role-level policies between RL-trained and pre-RL search agents to attribute which functional capabilities drive RL gains.",
+      "llm_tldr_cn": "针对强化学习虽能显著提升大模型搜索智能体准确率、却无法说明究竟哪些功能能力得到改善的问题，本文提出与奖励无关的干预式归因框架CO-GRAFT，让强化学习后与初始化策略在闭环检索中联合生成轨迹，并按推理、检索决策、查询生成与答案抽取四个角色在2^4种组合下做策略嫁接。实验揭示了各角色对整体增益的贡献与交互。该工作为理解和诊断工具使用语言智能体的强化学习提供了方法。",
+      "llm_tldr": "针对强化学习虽能显著提升大模型搜索智能体准确率、却无法说明究竟哪些功能能力得到改善的问题，本文提出与奖励无关的干预式归因框架CO-GRAFT，让强化学习后与初始化策略在闭环检索中联合生成轨迹，并按推理、检索决策、查询生成与答案抽取四个角色在2^4种组合下做策略嫁接。实验揭示了各角色对整体增益的贡献与交互。该工作为理解和诊断工具使用语言智能体的强化学习提供了方法。",
+      "llm_title_zh": "CO-GRAFT：通过角色级策略嫁嫁接归因搜索智能体的强化学习增益",
+      "llm_motivation_cn": "强化学习能大幅提升搜索智能体准确率，但整体增益无法说明哪些功能能力被改善。",
+      "llm_method_cn": "提出干预式归因框架，让强化学习后与初始策略在闭环检索中按四个功能角色组合进行策略嫁接评估。",
+      "llm_result_cn": "通过16种角色组合实验揭示了各功能角色对整体增益的贡献与相互交互。",
+      "llm_conclusion_cn": "为诊断工具使用语言智能体强化学习的能力来源提供了系统化方法。",
+      "llm_tags": [
+        "query:rl-posttrain"
+      ],
+      "matched_query_tag": "query:rl-posttrain",
+      "matched_query_text": "reinforcement learning for tool-using language agents",
+      "matched_requirement_id": "req-5",
+      "selection_source": "carryover_cache",
+      "paper_id": "2611.31185v1",
+      "quick_tier": "8plus"
+    },
+    {
+      "id": "2612.05645v1",
+      "source": "arxiv",
+      "title": "E2Mem: Learning to Evolve Agentic Memory Efficiently via Reasoning within Semantic Boundaries",
+      "abstract": "Memory-augmented LLM agents leverage historical experiences and contextual knowledge to support robust long-horizon reasoning and interactions. However, existing RL-based memory agents face critical bottlenecks: memory construction often operates on pre-defined structures and isolated sentences or fixed-length chunks, ignoring cross-turn semantic dependencies and leading to severe redundancy and fragmentation. To address these issues, we propose \\textbf{E2Mem}, an efficient evolution paradigm for agentic memory via \\textit{Reasoning within Semantic Boundaries}. E2Mem redefines the basic memory unit from isolated chunks to segments partitioned by semantic boundaries, ensuring semantic continuity and preserving information integrity during memory construction. Building upon these semantic boundaries, we introduce a reasoning-driven memory construction mechanism that empowers agents to autonomously explore optimal memory construction strategies, replacing rigid pre-defined constraints. Finally, reinforcement learning (RL) is integrated to enhance the agent's memory refinement capabilities. Experimental results on the LongMemEval benchmark demonstrate that E2Mem achieves a 2.7$\\times$ context compression ratio, substantially reducing memory cost while still outperforming strong baselines in accuracy (i.e., 4.1\\%$\\sim$47.0\\% gains).",
+      "authors": [
+        "Haoyue Zhang",
+        "Zeyu Liu",
+        "Jinghe Zhao",
+        "Hualei Zhang",
+        "Jie Zhang",
+        "Song Guo"
+      ],
+      "primary_category": "cs.CL",
+      "categories": [
+        "cs.CL"
+      ],
+      "published": "2026-12-03T13:07:41+00:00",
+      "link": "https://arxiv.org/pdf/2612.05645v1",
+      "tags": [
+        "keyword:rl-posttrain",
+        "query:rl-posttrain"
+      ],
+      "llm_score": 7.0,
+      "llm_evidence_en": "RL-based memory agents with semantic-boundary reasoning",
+      "llm_evidence_cn": "基于强化学习并在语义边界内推理的记忆智能体",
+      "llm_evidence": "基于强化学习并在语义边界内推理的记忆智能体",
+      "canonical_evidence": "基于强化学习并在语义边界内推理的记忆智能体",
+      "llm_tldr_en": "RL-based memory agents rely on fixed chunk structures that ignore cross-turn semantics. E2Mem redefines memory units as semantic-boundary segments and evolves agentic memory via reasoning within those boundaries, reducing redundancy and fragmentation.",
+      "llm_tldr_cn": "记忆增强的LLM智能体依赖历史经验支撑长程推理，但现有基于强化学习的记忆智能体受限于预定义结构与孤立句子或定长切块，忽视跨轮语义依赖并造成冗余与碎片。本文提出E2Mem，把记忆基本单元从孤立切块改为按语义边界划分的片段，并通过语义边界内推理来高效演化智能体记忆。该范式保证语义连续性与信息完整性，缓解跨轮依赖缺失问题，提升长时程智能体记忆的效率与质量。",
+      "llm_tldr": "记忆增强的LLM智能体依赖历史经验支撑长程推理，但现有基于强化学习的记忆智能体受限于预定义结构与孤立句子或定长切块，忽视跨轮语义依赖并造成冗余与碎片。本文提出E2Mem，把记忆基本单元从孤立切块改为按语义边界划分的片段，并通过语义边界内推理来高效演化智能体记忆。该范式保证语义连续性与信息完整性，缓解跨轮依赖缺失问题，提升长时程智能体记忆的效率与质量。",
+      "llm_title_zh": "E2Mem：通过语义边界内推理高效演化智能体记忆",
+      "llm_motivation_cn": "记忆增强的LLM智能体在RL下常受限于预定义记忆结构与孤立句子切分，导致冗余与碎片化。",
+      "llm_method_cn": "提出E2Mem，以语义边界划分的记忆片段为基本单元，通过语义边界内推理高效演化智能体记忆。",
+      "llm_result_cn": "该范式保证语义连续性并保留信息完整性，缓解跨轮语义依赖缺失带来的冗余与碎片问题。",
+      "llm_conclusion_cn": "以语义边界为单位的记忆演化可提升长程语言智能体记忆的效率与质量。",
+      "llm_tags": [
+        "query:rl-posttrain"
+      ],
+      "matched_query_tag": "query:rl-posttrain",
+      "matched_query_text": "agentic reinforcement learning for language model agents",
+      "matched_requirement_id": "req-3",
+      "selection_source": "fresh_fetch",
+      "quick_tier": "7"
+    },
+    {
+      "id": "2612.04415v1",
+      "source": "arxiv",
+      "title": "InSync: Aligning System 1 and System 2 in Agentic Robotics via Reinforcement Learning",
+      "abstract": "Combining System 2 VLM planners with System 1 low-level policies is a powerful approach to agentic robotics. However, existing VLM planners often fail to track the outcomes of System 1 action execution, leading to commands that conflict with the current world state. To address this issue, we introduce InSync, the first reinforcement learning (RL) framework for agentic robotics to explicitly align System 2 planning with System 1 execution through turn-level feedback. InSync extends GRPO with a world-state verifier that provides rewards at two stages. Before execution, the verifier checks whether proposed commands account for expected state changes; after execution, it checks whether subsequent plans adapt to actual execution outcomes. The verifier is used only during training, so the planner requires no privileged world-state information at inference. Our framework supports a wide range of low-level policies, including symbolic skill executors, VLAs, and WAMs. Across EB-ALFRED and RoboLab-120, InSync consistently outperforms existing RL baselines with up to 4.5x better training efficiency than GRPO. Furthermore, InSync generalizes to unseen environments and tasks, achieving at least 1.3x higher task success and 3x fewer planning inconsistencies than prior agentic RL methods on EB-Habitat. It also transfers across low-level policies from $π_{0.5}$ to Cosmos3-Nano-Policy without further training.",
+      "authors": [
+        "Junwei Yu",
+        "Tsung-Han Wu",
+        "Zirui Wang",
+        "Fangzhou Zhao",
+        "Guanyou Li",
+        "Joseph E. Gonzalez",
+        "Adam Yala",
+        "David M. Chan",
+        "XuDong Wang",
+        "Trevor Darrell"
+      ],
+      "primary_category": "cs.RO",
+      "categories": [
+        "cs.RO",
+        "cs.CV",
+        "cs.LG"
+      ],
+      "published": "2026-12-01T18:57:16+00:00",
+      "link": "https://arxiv.org/pdf/2612.04415v1",
+      "tags": [
+        "keyword:rl-posttrain",
+        "query:rl-posttrain"
+      ],
+      "llm_score": 6.0,
+      "llm_evidence_en": "RL framework aligning VLM planner with execution via turn-level verifier rewards, extends GRPO",
+      "llm_evidence_cn": "通过回合级验证奖励对齐VLM规划与执行的强化学习框架，扩展GRPO",
+      "llm_evidence": "通过回合级验证奖励对齐VLM规划与执行的强化学习框架，扩展GRPO",
+      "canonical_evidence": "通过回合级验证奖励对齐VLM规划与执行的强化学习框架，扩展GRPO",
+      "llm_tldr_en": "InSync applies RL to agentic robotics, extending GRPO with a world-state verifier that rewards VLM planners at pre- and post-execution stages to align System 2 planning with System 1 execution.",
+      "llm_tldr_cn": "针对VLM规划器无法跟踪底层执行结果、导致指令与世界状态冲突的问题，作者提出InSync，首个通过回合级反馈显式对齐System 2规划与System 1执行的智能体机器人强化学习框架。该方法扩展GRPO并引入世界状态验证器，在执行前后两阶段提供奖励，检查指令是否考虑预期状态变化及后续规划是否适应真实执行结果。该工作把大模型强化学习算法迁移到具身智能体场景，展示了回合级奖励设计的价值。",
+      "llm_tldr": "针对VLM规划器无法跟踪底层执行结果、导致指令与世界状态冲突的问题，作者提出InSync，首个通过回合级反馈显式对齐System 2规划与System 1执行的智能体机器人强化学习框架。该方法扩展GRPO并引入世界状态验证器，在执行前后两阶段提供奖励，检查指令是否考虑预期状态变化及后续规划是否适应真实执行结果。该工作把大模型强化学习算法迁移到具身智能体场景，展示了回合级奖励设计的价值。",
+      "llm_title_zh": "InSync：通过强化学习对齐智能体机器人中的系统1与系统2",
+      "llm_motivation_cn": "VLM规划器常无法跟踪底层执行结果，导致指令与当前世界状态冲突。",
+      "llm_method_cn": "提出InSync，扩展GRPO并引入世界状态验证器，在执行前后提供回合级奖励。",
+      "llm_result_cn": "显式对齐了系统2规划与系统1执行，提升了智能体机器人的规划一致性。",
+      "llm_conclusion_cn": "表明回合级奖励与验证器设计可有效支撑大模型驱动的智能体强化学习。",
+      "llm_tags": [
+        "query:rl-posttrain"
+      ],
+      "matched_query_tag": "query:rl-posttrain",
+      "matched_query_text": "agentic reinforcement learning for language model agents",
+      "matched_requirement_id": "req-3",
+      "selection_source": "fresh_fetch",
+      "quick_tier": "6"
+    },
+    {
+      "id": "2611.32016v1",
+      "source": "arxiv",
+      "title": "RoboHarness-RL: Agentic Reinforcement Learning for VLM-Based Robot Manipulation",
+      "abstract": "Agentic harnesses enable frontier vision-language models (VLMs) to manipulate robots through perception, planning, and control tools, yet achieving comparable performance with compact open-weight VLMs remains challenging. We present RoboHarness-RL, an agentic reinforcement learning framework for improving VLM-based robot manipulation through tool calls. Starting from supervised fine-tuning on successful teacher demonstrations, the VLM further improves through multi-turn reinforcement learning with task-outcome rewards, without relying on vision-language-action models or world action models. To support efficient multi-turn training, we develop LiteHarness, which uses hierarchical memory to keep interaction contexts compact while preserving task performance. With Qwen3.5-9B, RL raises success from 31.2% to 44.0% on RoboTwin 2.0 and from 57.8% to 73.3% on LIBERO-Pro; these gains extend to randomized RoboTwin scenes unseen during training (26.4% to 38.0%). Behavioral analysis further shows that RL reduces repetitive-call rates by up to $4\\times$, shortens successful executions, and improves recovery from negative feedback. Project page: https://aim-uofa.github.io/RoboHarness-RL/",
+      "authors": [
+        "Liyang Li",
+        "Mingyu Liu",
+        "Xiaoman Li",
+        "Zhiyue Zhao",
+        "Jin-Chuan Shi",
+        "Canyu Zhao",
+        "Haokai Zhang",
+        "Jinyuan Tian",
+        "Linhao Zhong",
+        "Hao Chen",
+        "Chunhua Shen"
+      ],
+      "primary_category": "cs.RO",
+      "categories": [
+        "cs.RO",
+        "cs.CV"
+      ],
+      "published": "2026-11-24T05:59:50+00:00",
+      "link": "https://arxiv.org/pdf/2611.32016v1",
+      "tags": [
+        "keyword:rl-posttrain",
+        "query:rl-posttrain"
+      ],
+      "llm_score": 8.0,
+      "llm_evidence_en": "agentic RL with multi-turn tool calls for VLM agents",
+      "llm_evidence_cn": "面向视觉语言模型智能体的多轮工具调用智能体强化学习",
+      "llm_evidence": "面向视觉语言模型智能体的多轮工具调用智能体强化学习",
+      "canonical_evidence": "面向视觉语言模型智能体的多轮工具调用智能体强化学习",
+      "llm_tldr_en": "RoboHarness-RL applies agentic reinforcement learning to compact VLMs, using multi-turn RL with task-outcome rewards and a LiteHarness hierarchical memory to improve tool-call robot manipulation.",
+      "llm_tldr_cn": "智能体框架可让前沿视觉语言模型通过感知、规划与控制工具操作机器人，但紧凑开源模型难以达到同等水平。作者提出RoboHarness-RL，在教师示范监督微调基础上，用带任务结果奖励的多轮强化学习进一步提升视觉语言模型，并设计LiteHarness以分层记忆保持交互上下文紧凑。实验表明该框架显著提升紧凑模型的机器人操作能力。其贡献在于展示了智能体强化学习在工具调用式具身任务上的有效性。",
+      "llm_tldr": "智能体框架可让前沿视觉语言模型通过感知、规划与控制工具操作机器人，但紧凑开源模型难以达到同等水平。作者提出RoboHarness-RL，在教师示范监督微调基础上，用带任务结果奖励的多轮强化学习进一步提升视觉语言模型，并设计LiteHarness以分层记忆保持交互上下文紧凑。实验表明该框架显著提升紧凑模型的机器人操作能力。其贡献在于展示了智能体强化学习在工具调用式具身任务上的有效性。",
+      "llm_title_zh": "RoboHarness-RL：面向视觉语言模型机器人操作的智能体强化学习",
+      "llm_motivation_cn": "智能体框架可让前沿视觉语言模型通过工具操作机器人，但紧凑开源模型难以达到同等性能。",
+      "llm_method_cn": "提出RoboHarness-RL，在监督微调后用带任务结果奖励的多轮强化学习提升模型，并用LiteHarness分层记忆压缩上下文。",
+      "llm_result_cn": "实验表明该框架显著提升紧凑视觉语言模型在工具调用式机器人操作中的表现。",
+      "llm_conclusion_cn": "验证了智能体强化学习在具身工具调用任务中对紧凑模型的有效性。",
+      "llm_tags": [
+        "query:rl-posttrain"
+      ],
+      "matched_query_tag": "query:rl-posttrain",
+      "matched_query_text": "agentic reinforcement learning for language model agents",
+      "matched_requirement_id": "req-3",
+      "selection_source": "carryover_cache",
+      "paper_id": "2611.32016v1",
+      "quick_tier": "8plus"
+    },
+    {
+      "id": "2612.06700v1",
+      "source": "arxiv",
+      "title": "Seeing is Not Necessary: Rethinking the Limitation of Visual Grounding in Multimodal Reinforcement Learning with Verifiable Rewards",
+      "abstract": "Reinforcement learning with verifiable rewards (RLVR) has achieved impressive benchmark gains in multimodal large language models (MLLMs), yet whether these improvements reflect genuine visual grounding remains unclear. We investigate this through Blind RL, which removes visual inputs during training but restores them at evaluation. Surprisingly, Blind RL mostly improves performance even on vision-necessary tasks, sometimes rivaling standard RL. Through controlled ToySet experiments and behavioral analyses, we find that these gains are largely associated with language-side optimization, including reduced reasoning non-convergence and reinforced transferable answer completion patterns. Our findings demonstrate that benchmark accuracy can be substantially boosted without visual grounding during training. Moreover, our results reveal that language priors are not inherently harmful or necessarily associated with increased hallucination.",
+      "authors": [
+        "Quanlin Chen",
+        "Kun Xiang",
+        "Terry Jingchen Zhang",
+        "Bokai Zhou",
+        "Xiuwei Chen",
+        "Chunjin Ye",
+        "Haijun Wu",
+        "Weijie Huang",
+        "Shunlin Rong",
+        "Xianming Liu",
+        "Xiaodan Liang"
+      ],
+      "primary_category": "cs.CV",
+      "categories": [
+        "cs.CV",
+        "cs.AI",
+        "cs.CL"
+      ],
+      "published": "2026-12-04T01:43:34+00:00",
+      "link": "https://arxiv.org/pdf/2612.06700v1",
+      "tags": [
+        "keyword:rl-posttrain",
+        "query:rl-posttrain"
+      ],
+      "llm_score": 7.0,
+      "llm_evidence_en": "RLVR for multimodal LLMs, analyzing reasoning gains from language-side optimization",
+      "llm_evidence_cn": "多模态大模型的可验证奖励强化学习，分析语言侧推理优化",
+      "llm_evidence": "多模态大模型的可验证奖励强化学习，分析语言侧推理优化",
+      "canonical_evidence": "多模态大模型的可验证奖励强化学习，分析语言侧推理优化",
+      "llm_tldr_en": "Blind RL removes visual inputs during training yet still boosts multimodal LLM benchmarks, revealing that RLVR gains stem largely from language-side reasoning optimization rather than genuine visual grounding.",
+      "llm_tldr_cn": "针对多模态大模型中可验证奖励强化学习是否真正带来视觉落地这一疑问，作者提出盲强化学习：训练时移除视觉输入、评估时恢复。实验发现盲强化学习在多数任务上仍能提升性能，甚至在依赖视觉的任务上媲美标准强化学习。分析表明这些增益主要来自语言侧优化，如减少推理不收敛和强化可迁移的答案补全模式。该工作重新审视了多模态强化学习后训练中奖励信号的真实作用来源。",
+      "llm_tldr": "针对多模态大模型中可验证奖励强化学习是否真正带来视觉落地这一疑问，作者提出盲强化学习：训练时移除视觉输入、评估时恢复。实验发现盲强化学习在多数任务上仍能提升性能，甚至在依赖视觉的任务上媲美标准强化学习。分析表明这些增益主要来自语言侧优化，如减少推理不收敛和强化可迁移的答案补全模式。该工作重新审视了多模态强化学习后训练中奖励信号的真实作用来源。",
+      "llm_title_zh": "看见并非必要：重新审视多模态可验证奖励强化学习中视觉落地的局限",
+      "llm_motivation_cn": "多模态大模型经可验证奖励强化学习后性能提升，但是否真正依赖视觉落地仍不清楚。",
+      "llm_method_cn": "提出盲强化学习，在训练阶段移除视觉输入、评估时恢复，并结合玩具集实验与行为分析。",
+      "llm_result_cn": "盲强化学习在多数任务甚至视觉必要任务上仍能提升性能，有时媲美标准强化学习。",
+      "llm_conclusion_cn": "增益主要源于语言侧推理优化而非视觉落地，提示需重新审视多模态强化学习的评估。",
+      "llm_tags": [
+        "query:rl-posttrain"
+      ],
+      "matched_query_tag": "query:rl-posttrain",
+      "matched_query_text": "reinforcement learning for reasoning in large language models",
+      "matched_requirement_id": "req-6",
+      "selection_source": "fresh_fetch",
+      "quick_tier": "7"
+    },
+    {
+      "id": "2612.12169v1",
+      "source": "arxiv",
+      "title": "Content Clipping: Stabilizing Language-Model Training at the Data Source",
+      "abstract": "We propose content clipping, an approach to localize and correct training instability owing to data quality. The key idea is to explicitly address the relationship between model's training dynamics and corresponding data. This relationship, expressed by out-of-distribution gradient-norm spikes, determines which training examples to diagnose and then rewrite or filter. The diagnosis is performed by self-agents without human annotation, which distil systematic data-quality issues from the batches behind unstable steps into a judge. Experimental results on supervised fine-tuning and reinforcement learning demonstrate that our approach consistently stabilizes training and improves downstream performance, including a 22.6% gain on AIME 2025, and robustly handles policy collapse during reinforcement learning.",
+      "authors": [
+        "Darsh J Shah",
+        "Tagyoung Chung"
+      ],
+      "primary_category": "cs.AI",
+      "categories": [
+        "cs.AI"
+      ],
+      "published": "2026-12-07T22:36:04+00:00",
+      "link": "https://arxiv.org/pdf/2612.12169v1",
+      "tags": [
+        "keyword:rl-posttrain",
+        "query:rl-posttrain"
+      ],
+      "llm_score": 6.0,
+      "llm_evidence_en": "stabilizing LM training including reinforcement learning via data clipping",
+      "llm_evidence_cn": "通过数据裁剪稳定包括强化学习在内的语言模型训练",
+      "llm_evidence": "通过数据裁剪稳定包括强化学习在内的语言模型训练",
+      "canonical_evidence": "通过数据裁剪稳定包括强化学习在内的语言模型训练",
+      "llm_tldr_en": "Proposes content clipping that uses out-of-distribution gradient-norm spikes to localize and rewrite or filter problematic training data, stabilizing SFT and RL and improving AIME 2025.",
+      "llm_tldr_cn": "该文针对语言模型训练中由数据质量引发的训练不稳定问题，提出内容裁剪方法，显式刻画训练动态与数据之间的关系。方法利用分布外梯度范数尖峰定位不稳定的训练样本，由自我智能体无需人工标注地诊断并改写或过滤数据。在监督微调和强化学习实验中，该方法持续稳定训练并提升下游表现，AIME 2025提升22.6%。其价值在于从数据源头改善包括RL后训练在内的稳定性。",
+      "llm_tldr": "该文针对语言模型训练中由数据质量引发的训练不稳定问题，提出内容裁剪方法，显式刻画训练动态与数据之间的关系。方法利用分布外梯度范数尖峰定位不稳定的训练样本，由自我智能体无需人工标注地诊断并改写或过滤数据。在监督微调和强化学习实验中，该方法持续稳定训练并提升下游表现，AIME 2025提升22.6%。其价值在于从数据源头改善包括RL后训练在内的稳定性。",
+      "llm_title_zh": "内容裁剪：从数据源头稳定语言模型训练",
+      "llm_motivation_cn": "语言模型训练常因数据质量出现不稳定，需要从数据源头定位并纠正。",
+      "llm_method_cn": "提出内容裁剪，用分布外梯度范数尖峰定位问题样本，由自我智能体诊断并改写或过滤。",
+      "llm_result_cn": "在监督微调与强化学习实验中稳定训练并提升下游表现，AIME 2025提升22.6%。",
+      "llm_conclusion_cn": "该方法从数据源头改善训练稳定性，对包括RL后训练在内的流程有实用价值。",
+      "llm_tags": [
+        "query:rl-posttrain"
+      ],
+      "matched_query_tag": "query:rl-posttrain",
+      "matched_query_text": "reinforcement learning for post-training large language models",
+      "matched_requirement_id": "req-2",
+      "selection_source": "fresh_fetch",
+      "quick_tier": "6"
+    },
+    {
+      "id": "2611.32131v1",
+      "source": "arxiv",
+      "title": "Rethinking Reasoning Effort Training in Large Language Models: On-Policy Distillation or Reinforcement Learning?",
+      "abstract": "Large language models have shown strong capabilities on complex tasks, yet how to control their reasoning effort remains a significant challenge for practical deployment. This paper provides a systematic investigation of reasoning-effort training, contrasting reinforcement learning (RL) with on-policy distillation (OPD). We find that compressing reasoning and separating effort tiers are governed by different signals. Length-penalized RL reliably compresses a single policy, reducing thinking on AIME25 by 70\\% without accuracy loss, but collapses the tiers when they are trained jointly. Multi-teacher OPD separates them: across 33 benchmarks, low and medium use 58\\% and 43\\% fewer thinking tokens than high, while high improves on the reference policy by 3.1 points. We trace this difference to the training signal. A sequence-level reward cannot tell tier-specific behavior from shared behavior, whereas OPD supplies a tier-specific target at every visited state, including the decision to stop. Building on this analysis, we show that a single token-level KL anchor on the high tier is sufficient to learn separated tiers within one RL stage, and that natural-language effort instructions make this separation emerge from the start of training, yielding a policy competitive with multi-teacher OPD at matched thinking length. Finally, the separation built by dense targets holds only on the states seen in training: it does not carry over to unseen agentic tasks, where effort acts mainly through the number of interaction turns, whereas the compression induced by sequence-level rewards does.",
+      "authors": [
+        "Tianliang Lv",
+        "Hao Li",
+        "Xinchao Xu",
+        "Zhengkun Zhang",
+        "Ju Huo"
+      ],
+      "primary_category": "cs.LG",
+      "categories": [
+        "cs.LG"
+      ],
+      "published": "2026-11-24T07:45:23+00:00",
+      "link": "https://arxiv.org/pdf/2611.32131v1",
+      "tags": [
+        "keyword:rl-posttrain",
+        "query:rl-posttrain"
+      ],
+      "llm_score": 8.0,
+      "llm_evidence_en": "systematic comparison of RL vs on-policy distillation for reasoning-effort training in LLMs",
+      "llm_evidence_cn": "系统对比强化学习与在线蒸馏用于大模型推理投入训练",
+      "llm_evidence": "系统对比强化学习与在线蒸馏用于大模型推理投入训练",
+      "canonical_evidence": "系统对比强化学习与在线蒸馏用于大模型推理投入训练",
+      "llm_tldr_en": "Systematically compares reinforcement learning and on-policy distillation for controlling LLM reasoning effort, showing length-penalized RL compresses a single policy while multi-teacher distillation separates effort tiers.",
+      "llm_tldr_cn": "论文针对大模型推理投入难以控制的问题，系统对比了强化学习与在线策略蒸馏两种训练范式。研究发现长度惩罚强化学习能可靠压缩单一策略的思考长度，但在联合训练时会使不同投入档位塌缩。多教师在线蒸馏则可分离各档位，在33个基准上低、中档分别比高档少用约58%和43%的思考token。该工作厘清了压缩推理与分档控制所依赖的不同信号，为实际部署中的推理投入调节提供了指导。",
+      "llm_tldr": "论文针对大模型推理投入难以控制的问题，系统对比了强化学习与在线策略蒸馏两种训练范式。研究发现长度惩罚强化学习能可靠压缩单一策略的思考长度，但在联合训练时会使不同投入档位塌缩。多教师在线蒸馏则可分离各档位，在33个基准上低、中档分别比高档少用约58%和43%的思考token。该工作厘清了压缩推理与分档控制所依赖的不同信号，为实际部署中的推理投入调节提供了指导。",
+      "llm_title_zh": "重思大语言模型的推理投入训练：在线策略蒸馏还是强化学习？",
+      "llm_motivation_cn": "大模型推理投入难以按需控制，亟需厘清不同训练信号各自的作用。",
+      "llm_method_cn": "系统对比长度惩罚强化学习与多教师在线策略蒸馏两种推理投入训练范式。",
+      "llm_result_cn": "长度惩罚RL可压缩单一策略思考量70%且不掉点，但联合训练会使档位塌缩；在线蒸馏可分离档位。",
+      "llm_conclusion_cn": "压缩推理与分离投入档位由不同信号驱动，应据目标选择训练范式。",
+      "llm_tags": [
+        "query:rl-posttrain"
+      ],
+      "matched_query_tag": "query:rl-posttrain",
+      "matched_query_text": "reinforcement learning for reasoning in large language models",
+      "matched_requirement_id": "req-6",
+      "selection_source": "carryover_cache",
+      "paper_id": "2611.32131v1",
+      "quick_tier": "8plus"
+    },
+    {
+      "id": "2612.07193v1",
+      "source": "arxiv",
+      "title": "Learning to Compose Visual Capabilities through Reinforcement Learning",
+      "abstract": "Multimodal large language models (MLLMs) have shown impressive performance on individual visual tasks but struggle to generalize when reasoning requires combining heterogeneous capabilities. In this paper, we investigate whether reinforcement learning with verifiable rewards can improve compositional generalization by training MLLMs on visual task sequences in which later subtasks depend on earlier answers. We introduce ComposeVQA, a data curation method that links heterogeneous visual tasks by mapping each intermediate answer to a numerical parameter required by the next subtask. Ground-truth answers for every subtask make both intermediate and final predictions verifiable. Building upon ComposeVQA, we further propose ComposeRL, which verifies intermediate predictions against these answers and combines the resulting auxiliary rewards with final-answer rewards. The auxiliary rewards provide partial credit for correct intermediate answers even when the final prediction is wrong, without requiring additional reward annotations. Experiments show that ComposeRL achieves stronger compositional generalization on depth-3 and depth-4 tasks and better out-of-distribution performance than conventional multitask training baselines. The dataset and implementation code will be available upon acceptance.",
+      "authors": [
+        "Xuan-Zheng Lin",
+        "An Li",
+        "Bo Ye",
+        "Jian Zhao",
+        "Min-Ling Zhang",
+        "Tong Wei"
+      ],
+      "primary_category": "cs.CV",
+      "categories": [
+        "cs.CV"
+      ],
+      "published": "2026-12-04T10:01:35+00:00",
+      "link": "https://arxiv.org/pdf/2612.07193v1",
+      "tags": [
+        "keyword:rl-posttrain",
+        "query:rl-posttrain"
+      ],
+      "llm_score": 7.0,
+      "llm_evidence_en": "RLVR for compositional reasoning in multimodal LLMs",
+      "llm_evidence_cn": "用可验证奖励强化学习提升多模态模型组合推理",
+      "llm_evidence": "用可验证奖励强化学习提升多模态模型组合推理",
+      "canonical_evidence": "用可验证奖励强化学习提升多模态模型组合推理",
+      "llm_tldr_en": "The paper introduces ComposeVQA and ComposeRL, using verifiable-reward RL to train MLLMs on linked visual task sequences so intermediate and final answers are verifiable.",
+      "llm_tldr_cn": "多模态大模型在单一视觉任务上表现良好，但难以组合异构能力进行推理。作者提出ComposeVQA，将异构视觉任务串联并为每步提供可验证答案，进而提出ComposeRL以可验证奖励强化学习训练模型。实验表明该方法能提升组合泛化能力。其贡献在于将RLVR扩展到多步组合推理场景。",
+      "llm_tldr": "多模态大模型在单一视觉任务上表现良好，但难以组合异构能力进行推理。作者提出ComposeVQA，将异构视觉任务串联并为每步提供可验证答案，进而提出ComposeRL以可验证奖励强化学习训练模型。实验表明该方法能提升组合泛化能力。其贡献在于将RLVR扩展到多步组合推理场景。",
+      "llm_title_zh": "通过强化学习学习组合视觉能力",
+      "llm_motivation_cn": "多模态大模型在单一视觉任务上表现好，但在需要组合异构能力的推理上泛化困难。",
+      "llm_method_cn": "提出ComposeVQA链接异构视觉任务并提供可验证答案，再用ComposeRL进行可验证奖励强化学习。",
+      "llm_result_cn": "实验表明该方法能提升多模态模型在组合视觉任务上的泛化与推理表现。",
+      "llm_conclusion_cn": "将可验证奖励强化学习扩展到多步组合推理，为多模态模型后训练提供新思路。",
+      "llm_tags": [
+        "query:rl-posttrain"
+      ],
+      "matched_query_tag": "query:rl-posttrain",
+      "matched_query_text": "reinforcement learning for reasoning in large language models",
+      "matched_requirement_id": "req-6",
+      "selection_source": "fresh_fetch",
+      "quick_tier": "7"
+    },
+    {
+      "id": "2612.12304v1",
+      "source": "arxiv",
+      "title": "Never Stop Learning: Test-Time Reinforcement Learning for Vision-Language-Action Models",
+      "abstract": "Test-time compute scaling offers a promising path for improving foundation models beyond training-time data and parameters. For Vision-Language-Action (VLA) models, however, applying this paradigm through online reinforcement learning remains challenging due to two coupled limitations. Candidate chunks are often biased toward the pretrained policy's high-likelihood regions, while sparse outcome-level feedback lacks process grounding, making reward signals weakly discriminative and exploration insufficiently guided. To address these challenges, we propose EXPLORE, a simulator-based test-time reinforcement learning framework that coordinates exploitation and exploration for action-chunk generation and drives policy optimization with physics-grounded process rewards. Through this joint design, EXPLORE broadens the effective action space while preserving the pretrained prior and derives faithful process rewards from dense physical interaction feedback to guide online policy improvement. Experiments on SimplerEnv-WidowX, DexMG, and RoboCasa validate the effectiveness of EXPLORE, with consistent improvements across autoregressive and diffusion-based VLA backbones.",
+      "authors": [
+        "Xinying Yi",
+        "Jingjing Jiang",
+        "Chao Ma"
+      ],
+      "primary_category": "cs.RO",
+      "categories": [
+        "cs.RO"
+      ],
+      "published": "2026-12-08T01:36:42+00:00",
+      "link": "https://arxiv.org/pdf/2612.12304v1",
+      "tags": [
+        "keyword:rl-posttrain",
+        "query:rl-posttrain"
+      ],
+      "llm_score": 6.0,
+      "llm_evidence_en": "Test-time online RL framework for vision-language-action models",
+      "llm_evidence_cn": "面向视觉-语言-动作模型的测试时在线强化学习框架",
+      "llm_evidence": "面向视觉-语言-动作模型的测试时在线强化学习框架",
+      "canonical_evidence": "面向视觉-语言-动作模型的测试时在线强化学习框架",
+      "llm_tldr_en": "EXPLORE is a simulator-based test-time reinforcement learning framework for vision-language-action models that coordinates exploitation and exploration in action-chunk generation and uses physically grounded rewards to guide policy optimization.",
+      "llm_tldr_cn": "针对视觉-语言-动作模型难以通过在线强化学习进行测试时扩展的问题，本文指出候选动作片段偏向预训练策略高概率区域、且稀疏结果反馈缺乏过程落地。作者提出EXPLORE框架，在模拟器中协调利用与探索以生成动作片段，并用具备物理依据的奖励驱动策略优化。该工作将测试时计算扩展与强化学习结合，为动作类基础模型的在线改进提供了可行路径。",
+      "llm_tldr": "针对视觉-语言-动作模型难以通过在线强化学习进行测试时扩展的问题，本文指出候选动作片段偏向预训练策略高概率区域、且稀疏结果反馈缺乏过程落地。作者提出EXPLORE框架，在模拟器中协调利用与探索以生成动作片段，并用具备物理依据的奖励驱动策略优化。该工作将测试时计算扩展与强化学习结合，为动作类基础模型的在线改进提供了可行路径。",
+      "llm_title_zh": "永不停止学习：面向视觉-语言-动作模型的测试时强化学习",
+      "llm_motivation_cn": "视觉-语言-动作模型难以用在线强化学习实现测试时计算扩展。",
+      "llm_method_cn": "提出EXPLORE，基于模拟器协调探索与利用并用物理落地奖励优化策略。",
+      "llm_result_cn": "框架改善了动作片段生成中的探索引导与奖励判别力。",
+      "llm_conclusion_cn": "将测试时扩展与强化学习结合，为动作基础模型的在线改进提供路径。",
+      "llm_tags": [
+        "query:rl-posttrain"
+      ],
+      "matched_query_tag": "query:rl-posttrain",
+      "matched_query_text": "reinforcement learning algorithms and methods",
+      "matched_requirement_id": "req-1",
+      "selection_source": "fresh_fetch",
+      "quick_tier": "6"
+    },
+    {
+      "id": "2611.34635v1",
+      "source": "arxiv",
+      "title": "ZeroHero: Training Small Language Agents from Scratch",
+      "abstract": "Large pretrained language models provide capable policies for interactive tasks, but how much model capacity is necessary for a specialized language agent? We introduce ZeroHero, a framework for training small language agents (SLAs) from scratch. In each environment, a large language model acts as the expert, and we collect its successful trajectories. We pretrain each SLA, which has fewer than 50 million parameters, to predict the expert's responses given the interaction history. We then post-train the agent on its own interactions using proximal policy optimization (PPO). During post-training, reasoning alignment supplements environment rewards with expert supervision on the language the agent generates alongside its actions. We evaluate the agents in three multistep environments where acting requires both understanding and generating language. In Crafter, agents interpret textual observations and generate reasoning before acting. In WebShop, they translate shopping instructions into search queries. In Alfworld-Dialogue, they ask clarifying questions and use the answers to guide household actions. The agents approach expert performance on WebShop and surpass their respective demonstration experts on Crafter training rollouts and held-out Alfworld-Dialogue tasks. An interactive demo is available at https://zoyav.github.io/-ZoyaV-zerohero-demo.",
+      "authors": [
+        "Nikita Sorokin",
+        "Zoya Volovikova",
+        "Alexey Skrynnik",
+        "Aleksandr Panov"
+      ],
+      "primary_category": "cs.AI",
+      "categories": [
+        "cs.AI"
+      ],
+      "published": "2026-11-25T16:20:13+00:00",
+      "link": "https://arxiv.org/pdf/2611.34635v1",
+      "tags": [
+        "keyword:rl-posttrain",
+        "query:rl-posttrain"
+      ],
+      "llm_score": 8.0,
+      "llm_evidence_en": "PPO post-training of small language agents on their own multi-step interactions",
+      "llm_evidence_cn": "用PPO在自身多步交互上后训练小型语言智能体",
+      "llm_evidence": "用PPO在自身多步交互上后训练小型语言智能体",
+      "canonical_evidence": "用PPO在自身多步交互上后训练小型语言智能体",
+      "llm_tldr_en": "ZeroHero asks how much capacity a specialized language agent needs, pretrains sub-50M-parameter agents on expert LLM trajectories, then post-trains them with PPO on their own multi-step interactions plus reasoning alignment.",
+      "llm_tldr_cn": "论文追问专用语言智能体究竟需要多大模型容量，而非一味依赖大型预训练模型。作者提出ZeroHero框架，先让大模型作为专家采集成功轨迹，预训练不足五千万参数的小型语言智能体，再用PPO在智能体自身交互上后训练，并用推理对齐补充环境奖励。在三个多步交互环境中的实验表明，小型智能体也能获得可用的交互能力，为低成本专用智能体训练提供了可行路径。",
+      "llm_tldr": "论文追问专用语言智能体究竟需要多大模型容量，而非一味依赖大型预训练模型。作者提出ZeroHero框架，先让大模型作为专家采集成功轨迹，预训练不足五千万参数的小型语言智能体，再用PPO在智能体自身交互上后训练，并用推理对齐补充环境奖励。在三个多步交互环境中的实验表明，小型智能体也能获得可用的交互能力，为低成本专用智能体训练提供了可行路径。",
+      "llm_title_zh": "ZeroHero：从零训练小型语言智能体",
+      "llm_motivation_cn": "探究专用语言智能体是否必须依赖大型预训练模型，以及所需的最小模型容量。",
+      "llm_method_cn": "以大模型为专家收集成功轨迹预训练小型智能体，再用PPO在自身交互上后训练并加入推理对齐。",
+      "llm_result_cn": "在三个多步交互环境中，参数量不足五千万的小型智能体取得了可用的任务表现。",
+      "llm_conclusion_cn": "表明借助专家轨迹与PPO后训练，小模型也能胜任交互式语言智能体任务。",
+      "llm_tags": [
+        "query:rl-posttrain"
+      ],
+      "matched_query_tag": "query:rl-posttrain",
+      "matched_query_text": "agentic reinforcement learning for language model agents",
+      "matched_requirement_id": "req-3",
+      "selection_source": "carryover_cache",
+      "paper_id": "2611.34635v1",
+      "quick_tier": "8plus"
+    },
+    {
+      "id": "2612.09598v1",
+      "source": "arxiv",
+      "title": "Credit Where Credit Is Due: Milestone-Guided Reinforcement Learning for Vision-Language-Action Models",
+      "abstract": "Reinforcement learning (RL) has emerged as an effective approach to post-training vision-language-action (VLA) models. However, coarse-grained task-outcome rewards leave intermediate achievements unrewarded in failed rollouts and provide delayed feedback in successful ones, limiting sample efficiency and complicating credit assignment. Therefore, we propose Every Step Counts (ESC), a milestone-guided framework for VLA post-training that rewards verified intermediate achievements at their completion times to enable learning from partial successes and reduce feedback delays. Specifically, ESC defines milestones as verifiable intermediate achievements and adapts a milestone verifier to identify completed milestones and their completion times from multimodal rollout evidence. ESC assigns rewards at these times and adaptively shifts the learning emphasis toward milestones the policy completes less reliably. The resulting advantage estimates provide timely reinforcement for intermediate progress even in failed rollouts, enabling more effective use of partial successes and alleviating delayed credit assignment. Extensive experiments across three VLA policies on LIBERO and RoboTwin 2.0 show that ESC achieves consistently strong success rates, surpassing the strongest baseline on LIBERO-Long with $π_{0.5}$ (+6.8%) and RoboTwin 2.0 (+6.0% on average). Learning-curve analysis further indicates improved sample efficiency and training stability. Project page: https://jyugo-15.github.io/Every-Step-Counts/.",
+      "authors": [
+        "Changhua Xu",
+        "En Yu",
+        "Junyu Xuan",
+        "Guangquan Zhang",
+        "Jie Lu"
+      ],
+      "primary_category": "cs.RO",
+      "categories": [
+        "cs.RO",
+        "cs.CV",
+        "cs.LG"
+      ],
+      "published": "2026-12-06T10:32:00+00:00",
+      "link": "https://arxiv.org/pdf/2612.09598v1",
+      "tags": [
+        "keyword:rl-posttrain",
+        "query:rl-posttrain"
+      ],
+      "llm_score": 7.0,
+      "llm_evidence_en": "Milestone-guided RL post-training with fine-grained reward design",
+      "llm_evidence_cn": "里程碑引导的强化学习后训练与细粒度奖励设计",
+      "llm_evidence": "里程碑引导的强化学习后训练与细粒度奖励设计",
+      "canonical_evidence": "里程碑引导的强化学习后训练与细粒度奖励设计",
+      "llm_tldr_en": "ESC is a milestone-guided RL framework for post-training vision-language-action models that rewards verified intermediate achievements at completion, enabling learning from partial successes and reducing feedback delay.",
+      "llm_tldr_cn": "视觉-语言-动作模型的强化学习后训练常依赖粗粒度任务结果奖励，导致失败轨迹中的中间成就未被奖励、成功轨迹反馈延迟，样本效率与信用分配受限。作者提出ESC里程碑引导框架，将可验证的中间成就定义为里程碑并训练验证器，在完成时即时给予奖励。实验表明该方法能利用部分成功进行学习、缩短反馈延迟并提升样本效率。该工作为VLA模型RL后训练提供了细粒度奖励与信用分配方案。",
+      "llm_tldr": "视觉-语言-动作模型的强化学习后训练常依赖粗粒度任务结果奖励，导致失败轨迹中的中间成就未被奖励、成功轨迹反馈延迟，样本效率与信用分配受限。作者提出ESC里程碑引导框架，将可验证的中间成就定义为里程碑并训练验证器，在完成时即时给予奖励。实验表明该方法能利用部分成功进行学习、缩短反馈延迟并提升样本效率。该工作为VLA模型RL后训练提供了细粒度奖励与信用分配方案。",
+      "llm_title_zh": "论功行赏：面向视觉-语言-动作模型的里程碑引导强化学习",
+      "llm_motivation_cn": "VLA模型RL后训练中粗粒度任务结果奖励无法奖励中间成就，导致样本效率低与信用分配困难。",
+      "llm_method_cn": "提出ESC框架，定义可验证里程碑并适配验证器，在里程碑完成时给予奖励。",
+      "llm_result_cn": "实验表明ESC可从部分成功中学习、缩短反馈延迟并提升样本效率。",
+      "llm_conclusion_cn": "为VLA模型RL后训练提供了细粒度里程碑奖励与信用分配方案。",
+      "llm_tags": [
+        "query:rl-posttrain"
+      ],
+      "matched_query_tag": "query:rl-posttrain",
+      "matched_query_text": "reinforcement learning for post-training large language models",
+      "matched_requirement_id": "req-2",
+      "selection_source": "fresh_fetch",
+      "quick_tier": "7"
+    }
+  ]
+}

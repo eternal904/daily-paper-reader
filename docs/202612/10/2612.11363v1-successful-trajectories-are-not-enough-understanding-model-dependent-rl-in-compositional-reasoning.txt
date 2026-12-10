@@ -1,0 +1,1168 @@
+Title: Successful Trajectories Are Not Enough: Understanding Model-Dependent RL in Compositional Reasoning
+
+URL Source: https://arxiv.org/pdf/2612.11363v1
+
+Published Time: Tue, 08 Dec 2026 06:38:48 GMT
+
+Number of Pages: 32
+
+Markdown Content:
+> 2026-12-7
+
+## Successful Trajectories Are Not Enough: Understanding Model-Dependent RL in Compositional Reasoning 
+
+Han Song 1,2,* Zhilin Wang 5,* Xinshuai Guo 3 Zhiting Zhou 3 Zhiyang Liang 2,6 
+
+Yafu Li 1 Shunkai Zhang 4 Dolly Deng 2 Rongyuan Lin 2 Bo Li 7
+
+Junjie Wu 2,† Suncong Zheng 2,† Songtao Lu 1,† Yu Cheng 8,† 
+
+> 1
+
+The Chinese University of Hong Kong 2Hunyuan Team, Tencent 
+
+> 3
+
+Tsinghua University 4Peking University 
+
+> 5
+
+Shanghai Artificial Intelligence Laboratory 6Fudan University 
+
+> 7
+
+University of Illinois Urbana-Champaign 8Nanyang Technological University 
+
+Reinforcement learning with verifiable rewards (RLVR) has substantially advanced language model reasoning, yet identifying base models with greater RL potential remains challenging. Our con-trolled experiments on AlgeScope, an abstract-algebra benchmark with controllable compositional complexity, reveal that conventional pre-RL indicators do not consistently predict models’ RL respon-siveness. Despite lower initial performance and solution coverage, Mistral-Small-24B gains 28.57 percentage points through RL, outperforming Qwen2.5-32B and Qwen3-30B-A3B, which gain only 3.40 and 2.13 points. We find that the availability of successful trajectories does not guarantee their stable consolidation through RL and identify coordination quality as an important yet overlooked factor. Weaker RL responders often lack clearly defined structural dependencies between subprob-lems, and such coordination ambiguity can hinder the reinforcement of successful trajectories. We use structural supervision to enforce a more explicit and consistent reasoning structure in the Qwen models, improving pre-RL OOD performance and reducing structural errors. Nevertheless, these improvements do not translate into substantial subsequent RL gains. Similar limitations in Qwen2.5-Instruct further suggest that coordination-related RL learnability may be difficult to improve through post-training alone. Our code is available at https://github.com/minebetter/AlgeScope .
+
+1. Introduction 
+
+Reinforcement learning with verifiable rewards(RLVR) has become an effective approach for improv-ing the reasoning capabilities of large language models(LLMs), achieving substantial advances in mathematical and coding tasks(Guo et al., 2025a). Previous studies show that different models and training initializations vary in their responsiveness to RL(Zeng et al., 2025; Dong et al., 2026), making it a critical problem to select a suitable baseline model that can achieve greater improvements through RL training. Researchers typically favor models with higher initial performance as strong initial competence may provide a better foundation for subsequent RL. Higher Pass@large k is also often considered an indicator of larger RL potential gains, since it reflects broader coverage of successful reasoning behaviors that RL can reinforce(Yue et al., 2025). Some studies further suggest that generalization loss on held-out data(Kang et al., 2025), which measures how well a model generalizes beyond its supervised training examples, can better predict post-RL performance. Researchers also consider the 
+
+> ∗
+
+Equal contribution 
+
+> †
+
+Corresponding authors: Junjie Wu ( jackjunjwu@tencent.com ); Suncong Zheng ( congzheng@tencent.com ); Songtao Lu; Yu Cheng. arXiv:2612.11363v1 [cs.AI] 7 Dec 2026 Successful Trajectories Are Not Enough: Understanding Model-Dependent RL in Compositional Reasoning 
+
+availability of effective training signals when selecting baseline models for RL, because only groups containing both correct and incorrect trajectories can provide nonzero group-relative advantages. However, our controlled RL experiments across six approximately 30B-scale models on AlgeScope, an abstract-algebra benchmark with controllable compositional complexity, reveal that conventional pre-RL indicators do not consistently predict subsequent RL gains. Despite lower initial performance, pass@32, and OOD accuracy, Mistral-Small-24B achieves greater RL gains and higher post-RL accuracy than Qwen2.5-32B and Qwen3-30B-A3B (40.33% vs. 34.82% and 34.43%) under the same RL training protocol. We reveal that the presence of successful trajectories does not guarantee their consolidation into consistently successful reasoning. On a fixed subset of training problems, fewer than 10% of Qwen2.5’s and Qwen3’s initially low-success questions (1–2/8) reach 6/8 successes after RL, compared with 73.7% for Mistral-Small-24B. We identify coordination quality as an important but overlooked factor in RL training and find substantial differences in how models organize their compositional reasoning. Stronger RL responders tend to first establish a global understanding of the problem and maintain explicit coordination structures. In contrast, weaker RL responders, such as Qwen2.5 and Qwen3, are more likely to proceed directly to local computations without clearly establishing transitions and dependencies between subproblems. We characterize this lack of clearly distinguishable structural relationships as coordination ambiguity and demonstrate how it can induce interfering policy updates that hinder the reinforcement of successful reasoning trajectories. Comparisons of first-error patterns before and after RL suggest that Qwen models struggle to develop more reliable coordination behaviors through RL training, with structural errors remaining a persistent bottleneck. To examine whether improving explicit coordination through supervision can enhance subsequent RL learnability, we finetune Qwen2.5 and Qwen3 using ordinary and structurally enhanced CoT trajectories generated by GPT-5.6-sol. The result reveals that ordinary CoT supervision yields limited improvements on AlgeScope, whereas structurally enhanced CoT increases OOD accuracy greatly (20.06% for Qwen2.5 and 13.69% for Qwen3). But these substantial pre-RL improvements do not translate into significant additional gains during subsequent RL training. We also observe that Qwen2.5-32B-Instruct, the officially post-trained variant of its base model, exhibits similarly limited RL improvements. Therefore, coordination-related RL learnability may depend more strongly on capabilities inherited from pretraining and cannot be enhanced through simple post-training interventions. Our main contributions are summarized as follows: • Model-dependent RL gains beyond conventional pre-RL indicators. We introduce AlgeScope, a specialized abstract-algebra benchmark, and demonstrate through controlled experiments that conventional pre-RL indicators may not consistently predict subsequent RL improvements. We reveal that successful trajectory availability does not guarantee effective consolidation through RL. • Coordination ambiguity as a potential barrier to RL reinforcement. We identify distinct coordination patterns across models, with weaker RL responders exhibiting less explicit repre-sentations of subproblem dependencies. We further provide theoretical and empirical evidence that coordination ambiguity can hinder the reinforcement of successful reasoning trajectories. • Structural supervision improves compositional reasoning but does not resolve limited RL responsiveness. We demonstrate that structurally enhanced CoT supervision can improve compositional generalization in Qwen2.5 and Qwen3 base models, yet yields only modest additional gains during subsequent RL. Qwen2.5-Instruct also exhibits limited RL improvements, suggesting that simple post-training interventions are not sufficient to overcome coordination limitations and improve RL responsiveness. 
+
+> 2Successful Trajectories Are Not Enough: Understanding Model-Dependent RL in Compositional Reasoning
+
+2. Related Work 
+
+2.1. Model-dependent RL Learnability 
+
+Reinforcement learning with verifiable rewards (RLVR) has renewed debate over whether post-training expands reasoning capabilities or primarily increases the probability of already accessible solutions. Studies based on large-sample pass@ 𝑘 and process-aware evaluation have reached different conclusions about how RL changes the reasoning capability boundary (Yue et al., 2025; Wen et al., 2025). Beyond this debate, Zeng et al. (2025) document distinct RL training dynamics across open base-model families, while Kang et al. (2025) show that higher supervised fine-tuning (SFT) scores need not translate into better post-RL performance. More recently, Dong et al. (2026) demonstrate that on-policy distillation can improve subsequent RL outcomes even with little immediate accuracy gain, and that pre-RL pass@ 𝑘 alone does not explain this advantage. 
+
+2.2. Compositional Generalization and Verifiable Reasoning Processes 
+
+Controlled reasoning environments make it possible to separate the mastery of elementary operations from their composition over longer dependency chains. Zhang et al. (2026) use synthetic reasoning tasks to isolate the effects of pre-training, mid-training, and RL on extrapolative and contextual generalization. Wang et al. (2026) study how sharpening atomic-step probabilities can improve multi-step reasoning, while Kong et al. (2026) formalize compositional generalization in terms of reusable local skills and information-routing mechanisms. Complementarily, Barzilai et al. (2026) show theoretically that learnability from outcome rewards depends jointly on task structure and the initial model. Process-level benchmarks such as Zheng et al. (2025) further motivate locating the earliest erroneous reasoning step rather than relying only on final answers. 
+
+2.3. Reasoning Organization and Post-training Dynamics 
+
+Recent studies have begun to characterize how post-training reshapes reasoning trajectories. Chen et al. (2025) analyze RL as the selection of reasoning patterns through changes at a sparse set of critical tokens, whereas Venhoff et al. (2026) distinguish pre-existing reasoning mechanisms from learned heuristics for invoking them. Matsutani et al. (2026) contrast the effects of SFT and RL on reasoning-path distributions and step-level graphs. Other work studies intermediate-granularity credit assignment (Guo et al., 2025b), explicitly learned problem-solving abstractions (Qu et al., 2025), and the compatibility or informativeness of supervised reasoning trajectories (Huang et al., 2026; Yang et al., 2026). 
+
+3. AlgeScope: Task Construction and Evaluation Protocols 
+
+This section introduces AlgeScope, a controlled framework for investigating compositional reasoning behaviors of models under RL. 
+
+3.1. Controlled Algebraic Task Construction 
+
+AlgeScope constructs compositional reasoning tasks from 30 algebraic rule templates. Each template defines a carrier set equipped with a template-specific binary operation (denoted generically by 
+
+◦), a unary inversion operation inv, and an identity element 𝑒 . For example, a bank transaction system represents deposits and withdrawals as D 𝑛 and W 𝑛 , with D 3 ◦ W10 = W7, inv (D𝑛 ) = W𝑛 and 
+
+> 3
+
+Successful Trajectories Are Not Enough: Understanding Model-Dependent RL in Compositional Reasoning 
+
+𝑒 ◦ W𝑛 = W𝑛 . Based on these rules, automatic generators and verifiers of AlgeScope construct three types of problems: expression evaluation, single equation solving, and systems of equations. We define problem difficulty by the number of operand occurrences. The RL training set comprises 90,000 problems with difficulties ranging from 2 to 5, while the validation set contains 3,000 distinct problems spanning difficulties 2 to 17. We classify validation problems within the training difficulty range as in distribution (ID) and the remaining problems as out of distribution (OOD). Problem Modeling: Dependency Structure Explicit Coordination Structure Ambiguous Coordination Structure 
+
+> Problem & Elements
+
+inv(inv(( a ∘ b) ∘ (( c ∘ d) ∘ e)))                                      
+
+> abcde
+> Layer 1 Layer 2 Layer 3 Layer 4
+> S1
+> a∘bS2
+> c∘d
+> S3
+> (②)∘e
+> S4
+> (①)∘(③)
+> S5inv( ④)
+> S6inv( ⑤)
+> 12345
+> Main Problem
+> Split main problem into A and B parts
+> S1Solve subproblem A
+> N1Continue the right branch
+> S2Solve subproblem B 1.
+> S3Complete subproblem B.
+> N2Combine the results of A and B.
+> Intermediate result
+> S4Apply the outer operation.
+> S5Obtain the final answer.
+> Main Problem
+> S1Local computation
+> So ...
+> S2Local computation
+> Next ...
+> S3Local computation
+> Then ...
+> S4Current subproblem
+> ...
+> S5Final recombination
+> Need to retrieve relevant previous result.
+> Legend Atomic Execution ( ∘/inv )Original Operand Result Dependency Coordination Block Planning Decomposition Intermediate Result
+
+Figure 1 | Coordination in compositional reasoning. Left: An AlgeScope example illustrating the underlying dependency structure. Middle: Explicit coordination supports decomposition, intermediate-result tracking, and recombination. Right: Ambiguous coordination leaves these relationships implicit, requiring retrieval of relevant earlier results. 
+
+3.2. Atomic Execution and Compositional Coordination 
+
+Solving such compositional reasoning problems requires two complementary capabilities: atomic execution and compositional coordination . Atomic execution refers to the ability to correctly perform local computations according to the given rules, while compositional coordination involves 
+
+operation scheduling , symbolic transformation , and state management .We define the earliest adopted error in a reasoning trajectory as the first error , which helps identify the primary bottleneck in solving long-horizon compositional problems. We classify a first error as a local computation error (M1) if it occurs during the execution of an individual operation, or as a structural error (M2) if it involves incorrect subproblem selection, dependency coordination, or intermediate-state updates. 
+
+3.3. Models and Training Settings 
+
+We primarily evaluate six pretrained models of comparable scale: Qwen2.5-32B, Qwen3-30B-A3B, Mistral-Small-24B, Gemma-3-27B, GLM-4-32B, and OLMo-3-32B. These models span diverse archi-tectures and pretraining families. Each model undergoes 64 updates of rejection sampling fine-tuning (RFT) to unify the output format, followed by 200 RL steps with verifiable outcome rewards. For RL training, we adopt Group Relative Policy Optimization (GRPO) with group mean centered advantages. For each training question 𝑥 , we sample 𝐺 responses { 𝑦 𝑖 }𝐺 𝑖 =1 and assign a binary reward based on answer correctness: 
+
+𝑟 𝑖 = 𝕀 [Verify (𝑥, 𝑦 𝑖 ) = 1], 𝐴 𝑖 = 𝑟 𝑖 − 1
+
+𝐺 
+
+𝐺 ∑︁ 
+
+𝑗 =1
+
+𝑟 𝑗 . (1) 
+
+4Successful Trajectories Are Not Enough: Understanding Model-Dependent RL in Compositional Reasoning 
+
+The token level clipped objective for a single rollout group is expressed as 
+
+L (𝑥 ) 
+
+> GRPO
+
+(𝜃 ) = − 1
+
+Í𝐺 𝑖 =1 𝑇 𝑖 𝐺 ∑︁ 
+
+> 𝑖 =1
+> 𝑇 𝑖
+
+∑︁ 
+
+> 𝑡 =1
+
+min  𝜌 𝑖,𝑡 (𝜃 ) 𝐴 𝑖 , clip  𝜌 𝑖,𝑡 (𝜃 ), 1 − 𝜖, 1 + 𝜖  𝐴 𝑖 
+
+ , (2) where 𝑇 𝑖 is the response length and 𝜌 𝑖,𝑡 (𝜃 ) denotes the token probability ratio between the current and rollout policies. Detailed experimental settings are provided in Appendix B. 
+
+4. Model-dependent RL Performance 
+
+We investigate model-dependent RL gains and compositional generalization across six pretrained models on AlgeScope. 
+
+4.1. Heterogeneous RL Gains and Generalization 
+
+Substantial differences are observed in RL gains and generalization across the six approximately 30B-scale models. As shown in Table 1, Mistral-Small-24B achieves the largest overall gain of 28.57 percentage points (pp), far exceeding those of Qwen2.5-32B (3.40 pp) and Qwen3-30B-A3B (2.13 pp). It demonstrates strong RL responsiveness on compositional algebraic reasoning tasks. Gemma-3-27B gains 21.46 pp on the ID validation set, but improves by only 10.87 pp on OOD problems, indicating more limited generalization to longer compositions. Despite its relatively strong pre-RL performance, GLM-4-32B achieves the third-smallest RL gain among the six models, outperforming only the two Qwen models. The Qwen models present a particularly counterintuitive finding: despite their strong performance on other reasoning tasks, they achieve near zero improvements on AlgeScope. These model-dependent differences extend beyond AlgeScope. We also observe limited improvements for the Qwen models on SynLogic (Liu et al., 2025), a synthetic dataset and benchmark of verifiable logical reasoning tasks. Additional experiments across different model scales, problem formats, and training settings reveal similar model-dependent patterns. These results are provided in Appendix C. 
+
+Table 1 | Model-dependent RL generalization on AlgeScope. Deductive accuracy (%) before and after 200 RL updates, with corresponding gains in percentage points (pp).                                                                     
+
+> Accuracy (%) RL Gain (pp) Model Stage Difficulty ID Difficulty OOD Overall ΔID ΔOOD ΔOverall
+> Mistral-Small-24B Pre-RL 30.89 5.23 11.77 RL200 64.92 31.93 40.33 +34.03 +26.70 +28.57
+> Gemma-3-27B Pre-RL 29.06 5.81 11.73 RL200 50.52 16.68 25.30 +21.46 +10.87 +13.57 OLMo-3-32B Pre-RL 27.36 7.47 12.53 RL200 47.25 14.62 22.93 +19.89 +7.15 +10.40 GLM-4-32B Pre-RL 40.05 8.50 16.53 RL200 54.71 15.83 25.73 +14.66 +7.33 +9.20 Qwen2.5-32B Pre-RL 59.59 21.49 31.42 RL200 66.94 23.50 34.82 +7.35 +2.01 +3.40 Qwen3-30B-A3B Pre-RL 62.04 21.82 32.30 RL200 65.31 23.55 34.43 +3.27 +1.73 +2.13
+> 5Successful Trajectories Are Not Enough: Understanding Model-Dependent RL in Compositional Reasoning
+
+4.2. Conventional Pre-RL Indicators Are Insufficient 
+
+A common view is that RLVR primarily reinforces successful reasoning trajectories already accessible to the initial model, suggesting that pre-RL capabilities can help predict subsequent RL improvements(Yue et al., 2025). From this perspective, stronger initial task performance, broader solution coverage, better general reasoning and OOD performance, and more informative training signals are often considered indicators of greater RL potential. However, our experiments reveal that these conventional pre-RL indicators do not consistently explain the substantial differences in RL gains across models. 
+
+Initial task performance. Although Qwen2.5 and Qwen3 achieve the highest pre-RL ID and OOD accuracies among the six models, they exhibit the smallest RL gains. In contrast, Mistral starts with a much lower overall accuracy of 11.77% but gains 28.57 percentage points (pp), ultimately outperforming both Qwen models. Moreover, Mistral and Gemma3 have nearly identical pre-RL accuracies (11.77% vs. 11.73%), yet their RL gains differ substantially (+28.57 vs. +13.57 pp). 
+
+Sampled solution availability. As shown in Table 2, initial solution coverage also fails to explain the differences in RL gains across models. Despite pre-RL pass@32 scores above 70%, the Qwen models achieve only marginal RL gains, with their overall accuracies remaining around 34% after training. In contrast, Mistral starts with a much lower pass@32 score of 46.90% but reaches 40.33% overall accuracy after RL, with a substantial average@8 gain of 26.31 percentage points. 
+
+General reasoning and logic performance. We also evaluate these models on general reasoning and logic benchmarks to examine whether general benchmark scores can predict their RL potential on compositional reasoning tasks. However, these scores also fail to consistently predict subsequent RL performance. For example, GLM4 outperforms Mistral on general logic benchmarks (49.63% vs. 43.08%), yet achieves substantially lower post-RL accuracy on AlgeScope (25.73% vs. 40.33%). 
+
+Table 2 | Static reasoning performance, pre-RL training signal availability, and sampled solution availability (%). General benchmark scores are measured on raw base models. Mixed Groups denotes the proportion of mixed-reward groups among 480 shared training questions. Average@8 and Pass@32 are evaluated on pre-RL and post-RL checkpoints.                                                                   
+
+> General Benchmarks (%) Training Signal Average@8 (%) Pass@32 (%) Model Reasoning Avg. Logic Avg. Mixed (%) Pre-RL RL200 Δ(pp) Pre-RL RL200 Δ(pp) Mistral-Small-24B 55.74 43.08 52.92 12.37 38.68 +26.31 46.90 69.50 +22.60
+> Gemma-3-27B 50.62 41.91 49.79 10.77 25.16 +14.39 47.13 61.23 +14.10 OLMo-3-32B 43.69 45.47 60.83 11.59 22.56 +10.97 53.13 61.47 +8.34 GLM-4-32B 55.66 49.63 58.33 15.05 24.23 +9.18 52.83 63.00 +10.17 Qwen2.5-32B 57.99 47.85 62.08 27.81 31.80 +3.99 70.67 74.17 +3.50 Qwen3-30B-A3B 57.35 45.44 63.33 28.93 32.05 +3.12 71.53 73.53 +2.00
+
+Generalization loss on held-out data. Kang et al. (2025) suggest that generalization loss on held-out data after SFT may be a more reliable predictor of post-RL performance. However, our structural supervision experiments in Section 6 show that Qwen2.5-32B achieves substantial improvements in OOD accuracy after structured SFT but exhibits only limited additional gains during subsequent RL. 
+
+Training signal availability. We further examine whether differences in RL gains can be explained by the availability of nonzero group-relative advantages. As shown in Table 2, Qwen2.5 and Qwen3 
+
+> 6
+
+Successful Trajectories Are Not Enough: Understanding Model-Dependent RL in Compositional Reasoning 
+
+exhibit the highest proportions of mixed-reward groups (62.08% and 63.33%), exceeding Mistral (52.92%) despite achieving substantially smaller RL gains. 0 20 40 60 80 100 
+
+Fraction of initial 0/8 questions (%) Mistral (n=206) Gemma3 (n=228) OLMo3 (n=185) GLM4 (n=171) Qwen3 (n=87) Qwen2.5 (n=99) 
+
+ckpt 100 ckpt 200 ckpt 100 ckpt 200 ckpt 100 ckpt 200 ckpt 100 ckpt 200 ckpt 100 ckpt 200 ckpt 100 ckpt 200 
+
+54% 9% 13% 22% 51% 9% 29% 7% 57% 15% 13% 15% 52% 12% 15% 18% 60% 21% 15% 51% 17% 22% 10% 68% 14% 12% 6% 65% 10% 15% 11% 75% 13% 9% 68% 11% 15% 6% 76% 13% 10% 72% 18% 8% 
+
+1.0% 4.4% 0.4% 3.1% 4.9% 3.4% 1.0% 2.0% 
+
+0/8 1/8 2-3/8 4-7/8 8/8 0 20 40 60 80 100 
+
+fraction of initial 1-2/8 questions Mistral (n=99) Gemma3 (n=100) OLMo3 (n=158) GLM4 (n=118) Qwen3 (n=85) Qwen2.5 (n=83) 
+
+ckpt100 ckpt200 ckpt100 ckpt200 ckpt100 ckpt200 ckpt100 ckpt200 ckpt100 ckpt200 ckpt100 ckpt200 
+
+6.1% 10.1% 31.3% 32.3% 20.2% 6.1% 5.1% 15.2% 34.3% 39.4% 8.0% 17.0% 39.0% 30.0% 6.0% 23.0% 22.0% 32.0% 19.0% 11.4% 32.3% 40.5% 15.2% 9.5% 27.2% 35.4% 24.7% 8.5% 36.4% 40.7% 11.9% 11.0% 18.6% 48.3% 19.5% 12.9% 45.9% 35.3% 5.9% 22.4% 45.9% 25.9% 5.9% 19.3% 49.4% 30.1% 10.8% 50.6% 33.7% 
+
+4.0% 0.6% 3.2% 2.5% 2.5% 1.2% 4.8% 
+
+0/8 1–2/8 3–5/8 6–7/8 8/8 Question 
+
+inv(inv((('long:-1,stressed:2' ปรั บ 'long:-1') ปรั บ (('short:1,unstressed:-2' ปรั บ 'long:2') ปรั บ
+
+'long:-1,unstressed:-2')))) 
+
+Mistral 
+
+[THINK] 1. Understand the structure of the expression: 
+
+The expression involves inverses, which are represented by inv. The expression involves the operation ปรั บ, which combines adjustments. The expression is nested, which means we need to evaluate the innermost expressions first. 2. Simplify the innermost expression: 
+
+…
+
+Gemma3 
+
+1. Calculate ('long:-1,stressed:2' usu 'long:-1'): - 'long:-1,stressed:2' usu 'long:-1’ - ... - The result is 'long:-2,stressed:2' 2. Calculate (('short:1,unstressed:-2' usu 'long:2') usu 'long:-1,unstressed:-2'): - ... - The result is 'short:1,unstressed:-4,long:1' 3. Combine the results from steps 1 and 2: - ('long:-2,stressed:2' usu 'short:1,unstressed:-4,long:1') - ... - The result is 'long:-1,stressed:2,unstressed:-4,short:1’ 
+
+Qwen2.5 
+
+First, simplify the innermost Original: 'long:-1,stressed:2' ปรั บ 'long:-1' So the result is: 'long:-2,stressed:2' Next, we have: 'long:-2,stressed:2' ปรั บ 'long:-1,unstressed:-2' This means... So, 'long:-3,stressed:2,unstressed:-2’ Now, let's look at the second part of the main expression: Original: 'short:1,unstressed:-2' ปรั บ 'long:2’… So the result is: 'long:2,short:1,unstressed:-2’ Then we have: 'long:2,short:1,unstressed:-2' ปรั บ 'long:-1,unstressed:-2' So, 'long:1,short:1,unstressed:-4’ …Now we combine the two parts with the outermost operation: Let A = 'long:-3,stressed:2,unstressed:-2' ×
+
+Let B = 'long:1,short:1,unstressed:-4' So we have: A ปรั บ BTherefore, the final result is: 'long:-2,stressed:2,short:1,unstressed:-6' Incorrect result 
+
+Figure 2 | Learning dynamics and compositional coordination during RL. (a) Upper left: success distributions at RL steps 100 and 200 for questions with no successful pre-RL responses (0/8). (b) Lower left: corresponding distributions for questions with occasional pre-RL successes (1–2/8). (c) Right: selected reasoning excerpts from Mistral, Gemma3 and Qwen2.5 on the same problem, contrasting explicit structural organization with wrong compositional routing. 
+
+4.3. Discovery and Consolidation of Successful Reasoning 
+
+We sample eight responses per question at RL steps 𝑡 ∈ { 0, 100 , 200 } on a fixed pool of 480 training questions shared across six models. Let 𝐾 𝑡 (𝑞 ) ∈ { 0, . . . , 8} denote the number of successful responses for question 𝑞 at checkpoint 𝑡 . For each model, we define two initial cohorts: zero-pass questions 
+
+𝑄 zeropass = {𝑞 : 𝐾 0 (𝑞 ) = 0} and low-pass questions 𝑄 lowpass = {𝑞 : 𝐾 0 (𝑞 ) ∈ { 1, 2}} . Both cohorts remain fixed across subsequent checkpoints. We track their success distributions to characterize two complementary learning dynamics: the emergence of successful trajectories on 𝑄 zeropass and the consolidation of existing successes on 𝑄 lowpass .
+
+Zero-to-Positive. Figure 2(a) illustrates how RL changes the success distribution of each model’s initially zero-pass questions 𝑄 zeropass . The size of this cohort, |𝑄 zeropass |, broadly reflects initial 
+
+7Successful Trajectories Are Not Enough: Understanding Model-Dependent RL in Compositional Reasoning 
+
+performance, with models achieving lower pre-RL scores generally having more zero-pass questions. We define the zero-to-positive rate as the proportion of these questions that yield at least one successful trajectory after RL training. This metric captures the emergence of successful trajectories and reflects models’ ability to acquire and apply reusable reasoning behaviors across training problems. Zero-to-positive rates vary substantially across models. By step 200, only 28.3% of Qwen2.5’s and 32.2% of Qwen3’s initially zero-pass questions yield successful trajectories. In contrast, Mistral, Gemma3, and OLMo3 achieve rates close to 50%, indicating greater progress in discovering successful trajectories during RL. 
+
+Low-to-Stable. RL is believed to reinforce existing successful trajectories and narrow exploration toward more consistent success. We find that the six models exhibit strikingly different capabilities to consolidate successful trajectories. As shown in Figure 2(b), only 31.8% of Qwen3’s and 38.5% of Qwen2.5’s initially low-pass questions achieve at least 3/8 successes after RL, compared with 63.3% for OLMo3 and 73% for Gemma3. Moreover, Mistral brings 63.6% of their initially low-pass questions to at least 7/8 successes by step 200, suggesting more stable reinforcement of successful reasoning behaviors. In contrast to these consistent improvements, the two Qwen models exhibit fluctuating reinforcement progress. A large proportion of their initially low-pass questions regress to zero-pass status after RL training. By step 200, 22.4% of Qwen3’s and 10.8% of Qwen2.5’s initially low-pass questions have regressed to zero-pass status. Through the analysis of Zero-to-Positive and Low-to-Stable reinforcement dynamics across six approxi-mately 30B-scale models, we find that successful trajectories do not guarantee the stable consolidation of effective reasoning behaviors and that models differ markedly in their ability to reuse learned skills to discover new successful trajectories. These findings motivate us to further examine trajectory characteristics that may influence the reinforcement of successful reasoning behaviors. 
+
+5. Structural Coordination and RL Learnability 
+
+To investigate the role of structural coordination in these differences, we examine qualitative coordi-nation patterns, analyze first-error types and verified execution progress on shared difficult validation questions, and explore how coordination ambiguity may affect RL reinforcement. 
+
+5.1. Coordination Patterns in Reasoning Trajectories 
+
+Distinct coordination patterns emerge in the reasoning trajectories of different models on the same compositional algebra problem. These differences are visualized in the middle and right panels of Figure 1, where stronger RL responders exhibit more explicit coordination structures, while weaker responders rely more heavily on sequential local computation with less clearly stated subproblem dependencies. We illustrate this contrast by comparing stronger RL responders, such as Mistral and Gemma3, with a weaker responder, Qwen2.5. Consider the example in Figure 2(c), which requires evaluating two subexpressions:  
+
+> 𝐴
+
+= 'long:-1,stressed:2' usu 'long:-1' ,𝐵 =  'short:1,unstressed:-2' usu 'long:2'  usu 'long:-1,unstressed:-2' .
+
+The model then needs to combine their results as 𝐴 usu 𝐵 and apply inv twice to obtain the final answer. 
+
+> 8Successful Trajectories Are Not Enough: Understanding Model-Dependent RL in Compositional Reasoning
+
+Mistral explicitly examines the algebraic operations and nested expression structure before computa-tion, establishing an understanding of the required evaluation order. In other successful trajectories, Mistral also outlines the overall computation sequence using statements such as “First, we combine ..., then use the result to compute ..., and finally ...” before performing the actual calculations. Similarly, Gemma3 establishes an explicit coordination structure by solving the two subproblems sequentially in Steps 1 and 2, then combining their results in Step 3 with an explicit statement such as “Combine the results from Steps 1 and 2 ...”, providing clear references for intermediate results and their dependencies. In contrast, Qwen2.5 proceeds through successive local computations with less explicit coordination between subproblems, frequently using transitions such as “So ...” and “Next, we have ...”. This places a greater burden on the final recombination step, which requires selecting the correct intermediate results. In this example, Qwen2.5 initially computes the correct result for A but subsequently combines it with 'long:-1,unstressed:-2' , an operand belonging to the right subexpression, producing a misleading intermediate result. However, its computation of the right subexpression remains correct and is unaffected by this earlier mistake. During the final recombination of A and B, the model could still arrive at the correct answer by selecting the earlier correct result for A. Nevertheless, Qwen2.5 fails to distinguish the correct intermediate result from misleading alternatives. Additional trajectory comparisons across all six evaluated models are provided in Appendix E.1. 
+
+5.2. Structural Errors and Verified Execution Progress 
+
+We analyze the reasoning trajectories of Mistral, Qwen2.5, and Qwen3 on the same 400 difficult validation questions. As discussed in Section 3.2, the two primary first error types that hinder long-horizon compositional reasoning are local computation errors (M1) and structural errors (M2). We employ a GPT-6.1-sol agent via the Codex CLI to annotate reasoning trajectories, verify local computations using executable functions from AlgeScope’s task generator, and assess structural errors. Beyond these two main error types, two common failure modes are also identified: response truncation at the maximum token limit without a final answer(M3), and incorrect answers produced without identifiable problem-solving progress(M4). We use C to denote correct answers without process errors and define verified execution progress 𝐹 as the number of subproblems correctly executed and integrated before the first adopted error or response termination. Detailed annotation criteria and verification procedures are provided in Appendix D. 
+
+Table 3 | First-error categories and verified progress on 400 difficult questions. Structured-SFT results are further analyzed in Section 6.                                                                    
+
+> Model / stage M1 M2 M3 M4 CMean 𝐹
+> Mistral / pre 114 154 58 69 50.80 Mistral / RL200 228 69 41 260 5.94 Qwen2.5 / pre 215 156 26 123.66 Qwen2.5 / RL200 210 140 23 126 5.12 Qwen3 / pre 205 144 49 024.05 Qwen3 / RL200 178 165 34 122 5.02 Qwen2.5 structure SFT / pre 238 76 2084 7.51 Qwen2.5 structure SFT / RL200 242 67 2089 7.68 Qwen3 structure SFT / pre 247 84 0069 6.37 Qwen3 structure SFT / RL200 247 81 0072 6.40
+> 9Successful Trajectories Are Not Enough: Understanding Model-Dependent RL in Compositional Reasoning
+
+The results in Table 3 reveal that the substantial RL gains achieved by Mistral are accompanied by significant reductions in structural errors. The number of M2 errors decreases from 154 to 69 for Mistral, reflecting improvements in structural coordination. We also observe an unexpected increase in Mistral’s M1 errors from 114 to 228, which does not indicate a decline in its atomic execution ability. The error transition matrix in Appendix D shows 34 M3-to-M1 and 36 M4-to-M1 transitions for Mistral after RL, accompanied by notable increases in mean 𝐹 . These transitions indicate that RL training enables Mistral to make progress on previously inaccessible problems, exposing more opportunities for M1 errors. The limited effects of RL on the Qwen models are also evident. As shown in Table 3, Qwen2.5 achieves modest reductions in M1 and M2 errors, with its mean 𝐹 increasing from 3.66 to 5.12. However, it still exhibits 140 structural errors after RL, substantially more than Mistral. Qwen3 even exhibits 21 more structural errors after RL despite a reduction in local computation errors. These results suggest that the Qwen models struggle to develop more stable coordination structures from successful trajectories during RL, with structural errors remaining a major bottleneck. 
+
+5.3. How Coordination Ambiguity Hinders RL Reinforcement Structural dependency ambiguity. Consider a reasoning trajectory consisting of subproblem execu-tions 𝑆 1, . . . , 𝑆 𝑇 , where 𝑆 𝑖 produces an intermediate result 𝑟 𝑖 . An explicit coordination statement 𝑁 𝑖 → 𝑗 
+
+specifies that 𝑆 𝑗 depends on the result of 𝑆 𝑖 . We focus on trajectories lacking such explicit dependencies, where the model must recover the structural relationships from the preceding reasoning context. To isolate this difficulty, consider two equally likely structural contexts, 𝐴 and 𝐵 , with identical local computation records for 𝑆 1, . . . , 𝑆 𝑡 −1 but different dependencies for 𝑆 𝑡 :
+
+𝐷 ( 𝐴 ) 
+
+> 𝑡
+
+= 𝑘, 𝐷 (𝐵 ) 
+
+> 𝑡
+
+= 𝑠, 𝑘, 𝑠 < 𝑡, 𝑘 ≠ 𝑠, (3) where 𝐷 𝑡 denotes the index of the preceding subproblem whose result is required by 𝑆 𝑡 . Although the original problems contain the correct dependencies, the identical local computation records cannot distinguish them. Correct dependency selection therefore requires recovering the relevant structural information from earlier context. 
+
+Structural retrieval and state aliasing. Let 𝑂 𝑡 denote the information effectively utilized when selecting the dependency for 𝑆 𝑡 . We assume that the relevant structural information is successfully retrieved with probability 𝜌 (ℓ), where ℓ denotes its distance from the current coordination deci-sion. When retrieval fails, the model relies on a shared local observation distribution 𝑄 that cannot distinguish the two contexts. Accordingly, 
+
+𝑃 (𝑂 𝑡 | 𝑐 ) = (1 − 𝜌 (ℓ)) 𝑄 + 𝜌 (ℓ)𝑃 ret  
+
+> 𝑐
+
+, 𝑐 ∈ { 𝐴, 𝐵 }, (4) where 𝑃 ret  
+
+> 𝑐
+
+denotes the observation distribution under successful retrieval. Let 𝑍 𝑡 = 𝑓 (𝑂 𝑡 ) denote the effective coordination state, with 𝑃 𝐴 = 𝑃 (𝑍 𝑡 | 𝐴 ) and 𝑃 𝐵 = 𝑃 (𝑍 𝑡 | 𝐵 ). The following proposition characterizes how retrieval reliability limits the distinguishability of these states. 
+
+Proposition 1 (Coordination-State Aliasing) . Under the retrieval model in Eq. 4, the total variation distance between the coordination-state distributions satisfies 
+
+TV (𝑃 𝐴 , 𝑃 𝐵 ) ≤ 𝜌 (ℓ). (5) 
+
+> 10 Successful Trajectories Are Not Enough: Understanding Model-Dependent RL in Compositional Reasoning
+
+Consequently, the expected coordination accuracy of any policy selecting between the results of 𝑆 𝑘 and 𝑆 𝑠 
+
+under equally likely contexts satisfies 
+
+𝐽 coord ≤ 1 + 𝜌 (ℓ)
+
+2 , 𝑃 error ≥ 1 − 𝜌 (ℓ)
+
+2 . (6) Thus, limited structural retrieval constrains the achievable coordination accuracy. If the effective state distributions remain fixed during RL, optimizing the dependency-selection policy alone cannot overcome this accuracy ceiling. The proof is provided in Appendix E.2. 
+
+Cross-context gradient conflict. We further examine how state aliasing affects the reinforcement of correct coordination decisions. Let 𝑎 𝑡 ∈ { 𝑘, 𝑠 } denote the dependency selected for 𝑆 𝑡 , and define 
+
+𝑞 𝑤 (𝑧 𝑡 ) = 𝜋 𝑤 (𝑎 𝑡 = 𝑘 | 𝑍 𝑡 = 𝑧 𝑡 ), where 𝑧 𝑡 is a realization of the effective coordination state 𝑍 𝑡 .Since the correct dependency is 𝑘 in context 𝐴 and 𝑠 in context 𝐵 , the expected coordination accuracy is 
+
+𝐽 coord (𝑤 ) = 12 𝔼 𝑃 𝐴 [𝑞 𝑤 (𝑍 𝑡 )] + 12 𝔼 𝑃 𝐵 [1 − 𝑞 𝑤 (𝑍 𝑡 )] . (7) Under complete state aliasing, 𝑃 𝐴 = 𝑃 𝐵 , we obtain 𝐽 coord (𝑤 ) = 1/2 and ∇𝑤 𝐽 coord = 0. Thus, improv-ing dependency selection in one context necessarily worsens it in the other, preventing consistent optimization under the fixed state representation. We further examine the effect of coordination-state aliasing on group-relative policy gradients, following the advantage formulation in Section 3.3. 
+
+Proposition 2 (Cross-Context Gradient Cancellation) . Suppose contexts 𝐴 and 𝐵 occur with equal probability and exhibit complete state aliasing, 𝑃 𝐴 = 𝑃 𝐵 . Then their expected group-relative gradients satisfy 
+
+𝔼 [ˆ𝑔 𝐴 ] = −𝔼 [ˆ𝑔 𝐵 ], 𝔼 [ˆ𝑔 ] = 0. (8) Therefore, even when successful coordination decisions can be sampled in both contexts, their rein-forcement signals cancel in expectation under complete state aliasing. This prevents the dependency-selection policy from improving average coordination accuracy without resolving the underlying structural ambiguity. The proof and an extension to partial aliasing are provided in Appendix E.3. 
+
+6. Probing Coordination Through Structural Interventions 
+
+To further investigate the role of structural coordination in compositional reasoning and RL learnability, we conduct two complementary interventions: external oracle routing and structured CoT supervision (Figure 3). 
+
+Oracle-routed execution. We evaluate the models’ performance with oracle-provided coordination structures. A complete compositional problem is divided into multiple subproblems to be solved independently, and the model proceeds to the next subproblem only after correctly solving the preceding one. The Atomic score in Table 4 measures the models’ ability to execute individual atomic computations, while the Oracle-routed score measures their success rate on complete compositional problems with external oracle routing. The results reveal that the Qwen models possess sufficient atomic execution capabilities to solve AlgeScope problems, with Qwen2.5 and Qwen3 achieving oracle-routed success rates of 64.53% and 
+
+> 11
+
+Successful Trajectories Are Not Enough: Understanding Model-Dependent RL in Compositional Reasoning A Oracle-Routed Execution Inference-time intervention B Structured Trajectory Supervision Training-time intervention 
+
+> Original Problem · R00984
+
+(D417.87 ∘ W326.22 ) ∘ x = D40.89 
+
+> Same Algebraic Problem
+
+(D417.87 ∘ W326.22 ) ∘ x = D40.89 
+
+Verified Oracle Plan 
+
+x = inv( D417.87 ∘ W326.22 ) ∘ D40.89     
+
+> 1. Compose →2. Invert →3. Compose
+> Atomic Call 1
+
+D417.87 ∘ W326.22 = ?  
+
+> Output:
+
+D91.65 
+
+> Atomic Call 2
+
+inv( D91.65 ) = ?  
+
+> Output:
+
+W91.65 
+
+> Atomic Call 3
+
+W91.65 ∘ D40.89 = ?  
+
+> Output:
+
+W50.76  
+
+> Pass Pass
+> Any incorrect call
+> Stop → question failure
+> All 3 calls correct
+> Oracle-routed success
+
+x = W50.76 
+
+> Atomic accuracy: per-operation correctness
+
+Ordinary CoT Structured CoT   
+
+> Process the nested subexpression 'DEPOSIT_417.87' & 'WITHDRAW_326.22': its net effect is 'DEPOSIT_91.65'. Undo left composition by 'DEPOSIT_91.65'. Since inv('DEPOSIT_91.65') = 'WITHDRAW_91.65', compose it on the left: x = 'WITHDRAW_91.65' & 'DEPOSIT_40.89' = 'WITHDRAW_50.76'. Process the nested subexpression 'DEPOSIT_417.87' & 'WITHDRAW_326.22': its net effect is 'DEPOSIT_91.65'. Incorporating this into the left side gives: Remaining:
+> 'DEPOSIT_91.65' & x = 'DEPOSIT_40.89'. Undo left composition by 'DEPOSIT_91.65'. Since inv('DEPOSIT_91.65') = 'WITHDRAW_91.65', compose it on the left: x = 'WITHDRAW_91.65' & 'DEPOSIT_40.89' = 'WITHDRAW_50.76'.
+> Remaining: none; x = 'WITHDRAW_50.76'.
+> Answer:
+> x = 'WITHDRAW_50.76'
+> Answer:
+> x = 'WITHDRAW_50.76'
+
+Figure 3 | Oracle routing and structured supervision. (a) Left: Example of oracle routing evaluation (b) Right: Example of ordinary and structured CoT supervision for the same problem. 
+
+Table 4 | Atomic execution, oracle-routed execution, and end-to-end reasoning before and after RL. Results are reported in percentages (%); gains are in percentage points (pp). 
+
+Atomic (%) Oracle-routed (%) End-to-end (%) Model / Initialization Pre RL200 Δ Pre RL200 Δ Pre RL200 Δ
+
+Qwen2.5 / warm-up 88.66 89.55 +0.89 64.53 65.50 +0.97 31.42 34.82 +3.40 Qwen3 / warm-up 88.33 88.65 +0.32 61.60 63.40 +1.80 32.30 34.43 +2.13 
+
+61.60% before RL training. However, their end-to-end accuracy remains below 35% without external coordination, highlighting their difficulty in autonomously coordinating dependent subproblems. The limited RL gains in both Atomic and Oracle-routed scores further suggest that the lack of coordination capabilities not only hinders the development of more stable compositional structures but also limits improvements in atomic execution capabilities. 
+
+Structured CoT supervision. To examine whether improving explicit coordination through supervi-sion can enhance subsequent RL learnability, we construct 7,164 pairs of ordinary and structured CoT trajectories for the same questions and intended computations. The structured trajectories additionally track and update the remaining problem after each subproblem operation. Starting from the corresponding Qwen base models, we perform 560 SFT updates for each supervision setting and report the results in Table 5. Compared with ordinary SFT, structured SFT substantially improves the Qwen models’ performance on difficulty-OOD validation problems. Specifically, Qwen2.5’s pre-RL OOD accuracy increases from 21.02% to 41.55%, while its ID accuracy increases only from 62.83% to 65.58%. Qwen3 exhibits a similar pattern, with OOD accuracy increasing from 16.77% to 35.51%. These larger OOD improvements suggest that updating the remaining problem after each subproblem operation is particularly beneficial for longer compositions. We also observe that the structurally supervised 
+
+12 Successful Trajectories Are Not Enough: Understanding Model-Dependent RL in Compositional Reasoning 
+
+Qwen models adopt a consistent compute-then-update reasoning pattern and exhibit fewer M2 errors than their standard warm-up counterparts (76 vs. 156 for Qwen2.5 and 84 vs. 144 for Qwen3; Table 3). This provides further evidence that structural supervision can improve the organization and maintenance of intermediate reasoning states. Nevertheless, these improvements in compositional execution do not translate into substantial ad-ditional RL gains, with only +1.83 pp for Qwen2.5 and +0.80 pp for Qwen3 after structured SFT. Acquiring more explicit coordination behaviors through supervision is therefore insufficient to restore strong RL responsiveness. We further evaluate Qwen2.5-32B-Instruct, which has undergone extensive general-purpose post-training, and observe similarly limited RL gains. This suggests that post-training interventions may struggle to overcome coordination limitations rooted in pretraining. 
+
+Table 5 | Accuracy before and after RL under warm-up, ordinary-SFT, and structured-SFT initializations (%).                                                         
+
+> Condition Paired SFT steps / epochs Pre-RL (%) Post-RL (%) Overall ID OOD Overall ID OOD Qwen2.5 / warm-up 0 / 0 31.42 59.59 21.49 34.82 66.94 23.50 Qwen2.5 / ordinary 560 / 10 31.67 62.83 21.02 33.83 63.35 23.75 Qwen2.5 / structured 560 / 10 47.67 65.58 41.55 49.50 67.02 43.52
+> Qwen2.5 Instruct / warm-up 0 / 0 30.47 64.40 18.87 35.70 71.20 23.57 Qwen3 / warm-up 0 / 0 32.30 62.04 21.82 34.43 65.31 23.55 Qwen3 / ordinary 560 / 10 28.23 61.78 16.77 27.73 63.48 15.52 Qwen3 / structured 560 / 10 42.60 63.35 35.51 43.40 65.58 35.82
+
+7. Conclusion 
+
+Through controlled experiments on AlgeScope, we reveal substantial model-dependent differences in RL gains that cannot be fully explained by conventional pre-RL indicators or successful trajectory availability. We further highlight the importance of structural coordination in discovering and consolidating successful reasoning behaviors and demonstrate how coordination ambiguity can hinder RL reinforcement. Despite improvements in compositional reasoning performance, the examined post-training interventions fail to overcome limited RL responsiveness. These findings suggest that coordination-related RL learnability may depend on capabilities shaped during pretraining. 
+
+> 13 Successful Trajectories Are Not Enough: Understanding Model-Dependent RL in Compositional Reasoning
+
+References 
+
+Daniel Barzilai, Yotam Wolf, and Ronen Basri. When is compositional reasoning learnable from verifiable rewards?, 2026. URL https://arxiv.org/abs/2602.07992 .Xingwu Chen, Tianle Li, and Difan Zou. Reshaping reasoning in llms: A theoretical analysis of rl training dynamics through pattern selection, 2025. URL https://arxiv.org/abs/2506. 04695 .Shuai Dong, Yongfu Zhu, Yuqi Xu, Weichu Xie, Liuwenpu, Ziyue Wang, Kaiwen Tuo, Congcong Wang, Siyuan Wang, Wenqi Shao, Shuai Yang, Ji Zhao, Caoyuan Ma, Wenzheng Chang, Taiqiang Wu, Xinlei Yu, Hongrui Wu, Xiaoxuan He, Fangke Chen, Dianyi Wang, Kanghui Tian, Sirry Chen, Xingyu Liu, Xiangnan Wu, Jiawei Guo, Haowen Hou, LingHan Chen, Zhongyu Wei, and Jiaqi Wang. RL starts before RL: On policy distillation for better reinforcement learning, 2026. URL 
+
+https://arxiv.org/abs/2609.28145 .Daya Guo, Dejian Yang, Haowei Zhang, Junxiao Song, Peiyi Wang, Qihao Zhu, Runxin Xu, Ruoyu Zhang, Shirong Ma, Xiao Bi, Xiaokang Zhang, Xingkai Yu, Yu Wu, Z. F. Wu, Zhibin Gou, Zhihong Shao, Zhuoshu Li, Ziyi Gao, Aixin Liu, Bing Xue, Bingxuan Wang, Bochao Wu, Bei Feng, Chengda Lu, Chenggang Zhao, Chengqi Deng, Chong Ruan, Damai Dai, Deli Chen, Dongjie Ji, Erhang Li, Fangyun Lin, Fucong Dai, Fuli Luo, Guangbo Hao, Guanting Chen, Guowei Li, H. Zhang, Hanwei Xu, Honghui Ding, Huazuo Gao, Hui Qu, Hui Li, Jianzhong Guo, Jiashi Li, Jingchang Chen, Jingyang Yuan, Jinhao Tu, Junjie Qiu, Junlong Li, J. L. Cai, Jiaqi Ni, Jian Liang, Jin Chen, Kai Dong, Kai Hu, Kaichao You, Kaige Gao, Kang Guan, Kexin Huang, Kuai Yu, Lean Wang, Lecong Zhang, Liang Zhao, Litong Wang, Liyue Zhang, Lei Xu, Leyi Xia, Mingchuan Zhang, Minghua Zhang, Minghui Tang, Mingxu Zhou, Meng Li, Miaojun Wang, Mingming Li, Ning Tian, Panpan Huang, Peng Zhang, Qiancheng Wang, Qinyu Chen, Qiushi Du, Ruiqi Ge, Ruisong Zhang, Ruizhe Pan, Runji Wang, R. J. Chen, R. L. Jin, Ruyi Chen, Shanghao Lu, Shangyan Zhou, Shanhuang Chen, Shengfeng Ye, Shiyu Wang, Shuiping Yu, Shunfeng Zhou, Shuting Pan, S. S. Li, Shuang Zhou, Shaoqing Wu, Tao Yun, Tian Pei, Tianyu Sun, T. Wang, Wangding Zeng, Wen Liu, Wenfeng Liang, Wenjun Gao, Wenqin Yu, Wentao Zhang, W. L. Xiao, Wei An, Xiaodong Liu, Xiaohan Wang, Xiaokang Chen, Xiaotao Nie, Xin Cheng, Xin Liu, Xin Xie, Xingchao Liu, Xinyu Yang, Xinyuan Li, Xuecheng Su, Xuheng Lin, X. Q. Li, Xiangyue Jin, Xiaojin Shen, Xiaosha Chen, Xiaowen Sun, Xiaoxiang Wang, Xinnan Song, Xinyi Zhou, Xianzu Wang, Xinxia Shan, Y. K. Li, Y. Q. Wang, Y. X. Wei, Yang Zhang, Yanhong Xu, Yao Li, Yao Zhao, Yaofeng Sun, Yaohui Wang, Yi Yu, Yichao Zhang, Yifan Shi, Yiliang Xiong, Ying He, Yishi Piao, Yisong Wang, Yixuan Tan, Yiyang Ma, Yiyuan Liu, Yongqiang Guo, Yuan Ou, Yuduan Wang, Yue Gong, Yuheng Zou, Yujia He, Yunfan Xiong, Yuxiang Luo, Yuxiang You, Yuxuan Liu, Yuyang Zhou, Y. X. Zhu, Yanping Huang, Yaohui Li, Yi Zheng, Yuchen Zhu, Yunxian Ma, Ying Tang, Yukun Zha, Yuting Yan, Z. Z. Ren, Zehui Ren, Zhangli Sha, Zhe Fu, Zhean Xu, Zhenda Xie, Zhengyan Zhang, Zhewen Hao, Zhicheng Ma, Zhigang Yan, Zhiyu Wu, Zihui Gu, Zijia Zhu, Zijun Liu, Zilin Li, Ziwei Xie, Ziyang Song, Zizheng Pan, Zhen Huang, Zhipeng Xu, Zhongyu Zhang, and Zhen Zhang. Deepseek-r1 incentivizes reasoning in llms through reinforcement learning. Nature , 645 (8081):633–638, September 2025a. ISSN 1476-4687. doi: 10.1038/s41586-025-09422-z. URL 
+
+http://dx.doi.org/10.1038/s41586-025-09422-z .Yiran Guo, Lijie Xu, Jie Liu, Dan Ye, and Shuang Qiu. Segment policy optimization: Effective segment-level credit assignment in rl for large language models, 2025b. URL https://arxiv.org/abs/ 2505.23564 .Zixian Huang, Kaichen Yang, Xu Huang, Feiyang Hao, Qiming Ge, Bowen Li, He Du, Kai Chen, and Qipeng Guo. How to fine-tune a reasoning model? a teacher-student cooperation framework to synthesize student-consistent sft data, 2026. URL https://arxiv.org/abs/2604.14164 .
+
+> 14 Successful Trajectories Are Not Enough: Understanding Model-Dependent RL in Compositional Reasoning
+
+Feiyang Kang, Michael Kuchnik, Karthik Padthe, Marin Vlastelica, Ruoxi Jia, Carole-Jean Wu, and Newsha Ardalani. Quagmires in sft-rl post-training: When high sft scores mislead and what to use instead, 2025. URL https://arxiv.org/abs/2510.01624 .Lingjing Kong, Xin Liu, Guangyi Chen, Martin Q. Ma, Xiangchen Song, Yuekai Sun, Mikhail Yurochkin, Taylor W. Killian, Ruslan Salakhutdinov, Kun Zhang, Eric P. Xing, and Zhengzhong Liu. From reasoning traces to reusable modules: Understanding compositional generalization in language model reasoning. In Proceedings of the 43rd International Conference on Machine Learning , volume 306 of Proceedings of Machine Learning Research , pages 60023–60050. PMLR, 2026. URL https: //proceedings.mlr.press/v306/kong26c.html .Junteng Liu, Yuanxiang Fan, Zhuo Jiang, Han Ding, Yongyi Hu, Chi Zhang, Yiqi Shi, Shitong Weng, Aili Chen, Shiqi Chen, Yunan Huang, Mozhi Zhang, Pengyu Zhao, Junjie Yan, and Junxian He. Synlogic: Synthesizing verifiable reasoning data at scale for learning logical reasoning and beyond, 2025. URL https://arxiv.org/abs/2505.19641 .Kohsei Matsutani, Shota Takashiro, Gouki Minegishi, Takeshi Kojima, Yusuke Iwasawa, and Yutaka Matsuo. Rl squeezes, sft expands: A comparative study of reasoning llms, 2026. URL https: //arxiv.org/abs/2509.21128 .Yuxiao Qu, Anikait Singh, Yoonho Lee, Amrith Setlur, Ruslan Salakhutdinov, Chelsea Finn, and Aviral Kumar. Rlad: Training llms to discover abstractions for solving reasoning problems, 2025. URL 
+
+https://arxiv.org/abs/2510.02263 .Constantin Venhoff, Iván Arcuschin, Philip Torr, Arthur Conmy, and Neel Nanda. Base models know how to reason, thinking models learn when, 2026. URL https://arxiv.org/abs/2510.07364 .Zhilin Wang, Yafu Li, Shunkai Zhang, Zhi Wang, Haoran Zhang, Xiaoye Qu, and Yu Cheng. New skills or sharper primitives? a probabilistic perspective on the emergence of reasoning in RLVR, 2026. URL https://arxiv.org/abs/2602.08281 .Xumeng Wen, Zihan Liu, Shun Zheng, Shengyu Ye, Zhirong Wu, Yang Wang, Zhijian Xu, Xiao Liang, Junjie Li, Ziming Miao, Jiang Bian, and Mao Yang. Reinforcement learning with verifiable rewards implicitly incentivizes correct reasoning in base llms, 2025. URL https://arxiv.org/abs/ 2506.14245 .Yuming Yang, Mingyoung Lai, Wanxu Zhao, Xiaoran Fan, Zhiheng Xi, Mingqi Wu, Chiyue Huang, Jun Zhao, Haijun Lv, Jian Tong, Yunhua Zhou, Yicheng Zou, Qipeng Guo, Tao Gui, Qi Zhang, and Xuanjing Huang. Which reasoning trajectories teach students to reason better? a simple metric of informative alignment, 2026. URL https://arxiv.org/abs/2601.14249 .Yang Yue, Zhiqi Chen, Rui Lu, Andrew Zhao, Zhaokai Wang, Yang Yue, Shiji Song, and Gao Huang. Does reinforcement learning really incentivize reasoning capacity in llms beyond the base model?, 2025. URL https://arxiv.org/abs/2504.13837 .Weihao Zeng, Yuzhen Huang, Qian Liu, Wei Liu, Keqing He, Zejun Ma, and Junxian He. Simplerl-zoo: Investigating and taming zero reinforcement learning for open base models in the wild, 2025. URL 
+
+https://arxiv.org/abs/2503.18892 .Charlie Zhang, Graham Neubig, and Xiang Yue. On the interplay of pre-training, mid-training, and RL on reasoning language models. In Proceedings of the 43rd International Conference on Machine Learning , volume 306 of Proceedings of Machine Learning Research , pages 157861–157894. PMLR, 2026. URL https://proceedings.mlr.press/v306/zhang26en.html .
+
+> 15 Successful Trajectories Are Not Enough: Understanding Model-Dependent RL in Compositional Reasoning
+
+Chujie Zheng, Zhenru Zhang, Beichen Zhang, Runji Lin, Keming Lu, Bowen Yu, Dayiheng Liu, Jingren Zhou, and Junyang Lin. ProcessBench: Identifying process errors in mathematical reasoning. In Pro-ceedings of the 63rd Annual Meeting of the Association for Computational Linguistics (Volume 1: Long Papers) , pages 1009–1024, Vienna, Austria, 2025. Association for Computational Linguistics. doi: 10.18653/v1/2025.acl-long.50. URL https://aclanthology.org/2025.acl-long.50/ .
+
+> 16 Successful Trajectories Are Not Enough: Understanding Model-Dependent RL in Compositional Reasoning
+
+A. Task Construction and Generalization Settings 
+
+A.1. Algebraic Rule Templates and Task Generation 
+
+AlgeScope is constructed from 30 executable algebraic rule templates, covering cyclic groups, direct products, vector addition, financial transactions, permutations, affine transformations, and action sequences. Each template specifies a carrier set with valid element representations, an operation signature with executable semantics, and natural-language definitions and computation rules. The same underlying operations are used to generate questions and compute their reference answers. We construct three types of reasoning tasks. For an expression 𝐸 composed of elements and algebraic operations, expression evaluation asks the model to compute 𝐸 (𝑎 1, . . . , 𝑎 𝑑 ). Single-unknown equation solving replaces one operand with an unknown 𝑥 and provides the resulting element 𝑏 , requiring the model to solve 𝐸 (𝑎 1, . . . , 𝑥, . . . , 𝑎 𝑑 ) = 𝑏 . Systems of equations jointly constrain two unknowns through two expressions, typically with one equation involving a single unknown and another involving both. For evaluation tasks, reference answers are obtained by executing the generated expressions. For equation-solving tasks, satisfying assignments are sampled before constructing the corresponding right-hand sides. 
+
+A.2. Deductive and Inductive Prompt Formats 
+
+We construct paired deductive and inductive inputs using the same algebraic template and target question as shown in Figure A.1, while varying how the computation rules are presented. Deductive prompts explicitly describe the algebraic operations and their application rules. Inductive prompts retain the carrier-set definition and operation signature but replace explicit computation rules with ten input–answer demonstrations drawn from the same template and task type. The demonstrations provide final answers without intermediate reasoning traces. 
+
+A.3. Difficulty Extrapolation and Symbolic Remapping Difficulty extrapolation. Task difficulty is parameterized by the number 𝑑 of operand occurrences in an expression, including unknown variables. Expressions are recursively constructed according to  
+
+> 𝐸
+
+:: = 𝑎 | 𝑓 (𝐸 1, 𝐸 2) | inv (𝐸 ), 𝑎 ∈ 𝑆, (9) where 𝑆 is the carrier set and 𝑓 denotes the template’s binary operation. Increasing 𝑑 introduces additional operand occurrences and binary compositions while preserving the underlying algebraic rules. 
+
+Symbolic context shifts. Context-OOD evaluation modifies the symbolic representation of a problem without changing its algebraic semantics or compositional structure. For each template, we apply a bijective element encoding 𝜙 : 𝑆 → e𝑆 and consistently rename its operations, inverse, identity, and variables. The transformed binary operation is defined by 
+
+e𝑓 (𝑢, 𝑣 ) = 𝜙 
+
+
+
+> 𝑓
+
+ 
+
+> 𝜙 −1
+
+(𝑢 ), 𝜙 −1 (𝑣 )
+
+  
+
+> .
+
+(10) Thus, every operation in the remapped representation corresponds to the same computation in the original algebraic system. 
+
+> 17
+
+Successful Trajectories Are Not Enough: Understanding Model-Dependent RL in Compositional Reasoning (a) Deductive prompt 
+
+[system] 
+
+You FIRST think about the reasoning process as an internal monologue and then provide the final answer. The reasoning process MUST BE enclosed within <think> </think> tags. The final answer MUST BE put in \boxed{}. 
+
+[user] [MATHEMATICAL DEFINITION] 
+
+--- Full Algebraic System Definition ---System: A system where an element is a single financial transaction (e.g., 'DEPOSIT_100', 'WITHDRAW_50'). 1. Carrier Set (S): Strings formatted as 'ACTION_AMOUNT', such as 'PAY_25'. 2. Signature (Operations): - '&' (Binary Operation): An operation named 'Combine Transactions'. - 'inv' (Unary Operation): An operation named 'Reverse Transaction'. - 'e' (Constant): An operation named 'Identity (No Transaction)'. ----------------------------------------
+
+[COMPUTATION RULES] 
+
+This system models how financial transactions combine, where the total effect is the net change in balance. - **Core Operation (&)**: `DEPOSIT_100 & WITHDRAW_30` results in anet effect of `DEPOSIT_70`. - **How to solve for an unknown transaction `T_known & x =T_final`**: - **Principle**: `x = inv(T_known) & T_final`. - **Solving**: This allows you to calculate the single transaction `x` needed to get from the net effect of `T_known` to the net effect of `T_final`. For instance, to solve `DEPOSIT_100 & x =DEPOSIT_70`, you calculate `x = inv(DEPOSIT_100) & DEPOSIT_70`, which is `WITHDRAW_100 & DEPOSIT_70`, resulting in `WITHDRAW_30`. ('WITHDRAW_38.01' & 'DEPOSIT_404.80') & ('WITHDRAW_121.85' &'WITHDRAW_234.89') = ?
+
+(b) Inductive prompt 
+
+[system] 
+
+You FIRST think about the reasoning process as an internal monologue and then provide the final answer. The reasoning process MUST BE enclosed within <think> </think> tags. The final answer MUST BE put in \boxed{}. 
+
+[user] [MATHEMATICAL DEFINITION] 
+
+--- Full Algebraic System Definition ---System: A system where an element is a single financial transaction (e.g., 'DEPOSIT_100', 'WITHDRAW_50'). 1. Carrier Set (S): Strings formatted as 'ACTION_AMOUNT', such as 'PAY_25'. 2. Signature (Operations): - '&' (Binary Operation): An operation named 'Combine Transactions'. - 'inv' (Unary Operation): An operation named 'Reverse Transaction'. - 'e' (Constant): An operation named 'Identity (No Transaction)'. ----------------------------------------
+
+[Computation Cases] 
+
+Q: inv(inv((('DEPOSIT_737.48' & 'DEPOSIT_499.74') &'WITHDRAW_797.04'))) = ?A: 'DEPOSIT_440.18' Q: 'WITHDRAW_430.72' & 'WITHDRAW_994.23' = ?A: 'WITHDRAW_1424.95' Q: inv(('DEPOSIT_687.41' & 'DEPOSIT_204.25')) = ?A: 'WITHDRAW_891.66' …-----------------('WITHDRAW_38.01' & 'DEPOSIT_404.80') & ('WITHDRAW_121.85' &'WITHDRAW_234.89') = ?Please analyze the cases, identify the calculation rules, and solve the following problem step by step. Provide the final answer enclosed in \boxed{} 
+
+Figure A.1 | Comparison of deductive and inductive prompt formats for the same algebraic question. 
+
+B. Training and Evaluation Protocols 
+
+B.1. Model Configurations and Evaluation Splits 
+
+We evaluate six pretrained models of comparable total parameter scale: Qwen2.5-32B, Qwen3-30B-A3B, Mistral-Small-24B, GLM-4-32B, Gemma-3-27B, and OLMo-3-32B. All models use their corresponding public Base or pretrained revisions. These models include both dense and mixture-of-experts architectures, and comparable total parameter counts do not imply identical activated parameter counts. We distinguish three training stages: Base , the original pretrained checkpoint; Pre-RL , the checkpoint following task-specific rejection-sampling fine-tuning (RFT); and RL200 , the checkpoint after 200 RL updates. The general reasoning and logic benchmarks evaluate the raw Base models, whereas AlgeScope generalization results compare Pre-RL and RL200. The training pool contains 90,000 problems with difficulties 2–5, while the full validation set contains 3,000 problems spanning difficulties 2–17. We define difficulty-ID as 2–5 and difficulty-OOD as 6–17. The full validation set contains 764 ID and 2,236 OOD problems. Accuracy is computed over individual questions, so the overall score is weighted by the corresponding partition sizes rather than averaging ID and OOD scores equally. 
+
+18 Successful Trajectories Are Not Enough: Understanding Model-Dependent RL in Compositional Reasoning 
+
+B.2. RFT Warm-up and RL Training Configurations RFT warm-up. Before RL, each model undergoes task-specific rejection-sampling fine-tuning using correct trajectories sampled from its own Base checkpoint. The newer RFT collection protocol draws 9,000 difficulty-2 training questions and samples 16 candidate responses per question with temperature 0.6 and a maximum of 2,048 output tokens. At most one valid, correctly answered trajectory is retained per question. The resulting model-specific trajectories are used for full-parameter supervised fine-tuning. The warm-up protocol uses 64 optimizer updates, global batch size 128, AdamW, a peak learning rate of 10 −5, and BF16 precision. 
+
+RL training. All models are evaluated under a common nominal budget of 200 RL steps. Each step samples 128 training questions, generates eight responses per question, and performs one PPO epoch. The PPO mini-batch contains eight questions (64 responses), yielding 16 optimizer updates per RL step. The nominal training budget is therefore 204,800 sampled responses and 3,200 optimizer updates per model. We use outcome-based rewards and group-relative advantages. For a question with rewards {𝑟 𝑖 }8
+
+> 𝑖 =1
+
+,the advantage is 
+
+𝐴 𝑖 = 𝑟 𝑖 − 18
+
+> 8
+
+∑︁ 
+
+> 𝑗 =1
+
+𝑟 𝑗 , (11) without additional division by the group reward standard deviation. The common RL configuration uses AdamW with learning rate 10 −6, one PPO epoch, token-mean loss aggregation, and no explicit KL penalty or entropy bonus. 
+
+Table B.1 | Common nominal RL training configuration on AlgeScope. Historical implementation-specific differences are described in the text. 
+
+Configuration Value RL steps 200 Questions per step 128 Rollouts per question 8PPO mini-batch 8 questions PPO epochs 1Optimizer updates per step 16 Learning rate 1 × 10 −6
+
+Rollout temperature 1.0 Rollout top-𝑝 1.0 Maximum response length 8,192 tokens Advantage normalization Mean centering only Loss aggregation Token mean KL penalty / entropy bonus Disabled 
+
+B.3. General Benchmark Evaluation 
+
+To contextualize AlgeScope performance, we evaluate all six raw Base models on three general reasoning benchmarks (MMLU-Pro, GPQA, and BBH) and three logic benchmarks (GSM-Symbolic, ZebraLogic, and KOR-Bench). The evaluation datasets and few-shot configurations are summarized in Table B.2. All six benchmarks use greedy decoding ( 𝑇 = 0) with up to 4,096 generated tokens 
+
+> 19 Successful Trajectories Are Not Enough: Understanding Model-Dependent RL in Compositional Reasoning
+
+and a maximum context length of 16,384 tokens. We use the same frozen task-specific prompts and scoring procedures across models. 
+
+Table B.2 | General benchmark evaluation settings. All benchmarks use greedy chain-of-thought completion on the raw Base checkpoints. 
+
+Category Benchmark Questions Shots Reasoning MMLU-Pro 12,032 5Reasoning GPQA 448 5Reasoning BBH 6,511 3Logic GSM-Symbolic 5,000 8Logic ZebraLogic 1,000 1Logic KOR-Bench 1,250 3
+
+We report the unweighted mean of the three benchmark-level scores within each category, denoted as Reasoning Avg. and Logic Avg. , respectively. Individual benchmarks retain their native aggregation rules, including task-level macro averaging for BBH and category-level macro averaging for KOR-Bench. 
+
+B.4. Decoding and Sampling Configurations Greedy accuracy. AlgeScope validation uses greedy decoding ( 𝑇 = 0), with one response per question and a maximum of 8,192 generated tokens. We report the proportion of correctly answered questions separately for ID, OOD, and the complete evaluation set. 
+
+Sampling-based metrics. We additionally evaluate average@8 and pass@32 to distinguish average sampled performance from finite-budget solution availability. Both use temperature 0.6 and top-𝑝 
+
+1.0, with a maximum of 8,192 generated tokens per response. For average@8, each question receives exactly eight independent samples. The reported score is the mean correctness across all samples and questions: average@8 = 18𝑁 
+
+> 𝑁
+
+∑︁ 
+
+> 𝑖 =18
+
+∑︁ 
+
+> 𝑗 =1
+
+𝑟 𝑖 𝑗 . (12) For pass@32, each question receives up to 32 samples and is considered covered if at least one response is correct: pass@32 = 1
+
+𝑁 
+
+> 𝑁
+
+∑︁ 
+
+> 𝑖 =1
+
+𝕀 ∃ 𝑗 ≤ 32 : 𝑟 𝑖 𝑗 = 1 . (13) 
+
+> 20 Successful Trajectories Are Not Enough: Understanding Model-Dependent RL in Compositional Reasoning
+
+C. Supplementary RL Generalization Results 
+
+This appendix provides supplementary analyses of model-dependent RL generalization, including inductive evaluation, training rollout statistics, learning dynamics, and model-scale comparisons. These analyses complement the main findings in Section 4. 
+
+C.1. Inductive Generalization 
+
+We extend the deductive evaluation to inductive rule presentation, where explicit computation rules are replaced with input–answer demonstrations. As shown in Table C.1, substantial model-dependent differences in RL gains persist under this setting. Mistral achieves considerably larger improvements than the Qwen models. 
+
+Table C.1 | Inductive generalization before and after RL training. Accuracy is reported in %, and overall RL gains in percentage points (pp).                                       
+
+> Model Stage ID OOD Overall ΔOverall (pp) Mistral-Small-24B Pre-RL 22.25 3.09 7.97 RL200 60.73 29.11 37.17 +29.20 GLM-4-32B Pre-RL 32.33 6.35 12.97 RL200 49.21 14.22 23.13 +10.17 Qwen2.5-32B Pre-RL 26.18 5.86 11.03 RL200 41.49 11.67 19.27 +8.23 Qwen3-30B-A3B Pre-RL 32.98 7.69 14.13 RL200 41.88 11.72 19.40 +5.27
+
+C.2. Sampling Coverage and Training Rollout Statistics 
+
+To examine the availability of effective training signals, we sample eight responses per question on 480 shared training questions before RL. Table C.2 reports the proportions of all-incorrect, mixed-reward, and all-correct rollout groups, along with the mean within-group reward variance. Under binary rewards with group-mean centering, only mixed-reward groups produce nonzero group-relative advantages. Qwen2.5 and Qwen3 exhibit the highest proportions of mixed-reward groups (62.08% and 63.33%), exceeding Mistral’s 52.92%. They also show higher mean reward variances (0.1100 and 0.1167) than Mistral (0.0968), despite achieving substantially smaller RL gains. These results indicate that neither the availability nor the variability of initial reward signals alone can explain the divergent RL improvements across models. 
+
+> 21
+
+Successful Trajectories Are Not Enough: Understanding Model-Dependent RL in Compositional Reasoning 
+
+Table C.2 | Pre-RL reward-group statistics on 480 shared training questions with eight rollouts per question. All Wrong, Mixed, and All Correct denote the percentages of groups with zero, one to seven, and eight successful rollouts, respectively. Mean Variance is the average within-group population variance of binary rewards. 
+
+Model All Wrong (%) Mixed (%) All Correct (%) Mean Variance Mistral-Small-24B 42.92 52.92 4.17 0.096777 Gemma-3-27B 47.50 49.79 2.71 0.089193 OLMo-3-32B 38.54 60.83 0.63 0.107878 GLM-4-32B 35.63 58.33 6.04 0.105762 Qwen2.5-32B 20.63 62.08 17.29 0.110026 Qwen3-30B-A3B 18.13 63.33 18.54 0.116667 
+
+C.3. Learning Curves and Response Length 
+
+Figure C.1 presents the evolution of validation accuracy and response length throughout RL training, complementing the endpoint comparisons in the main text. 0 50 100 150 200                      
+
+> RL step
+> 816 24 32 40
+> Validate set score (%)
+> 2,000 2,400 2,800 3,200
+> Response length (tokens)
+> (a) Mistral-Small-24B 050 100 150 200
+> RL step
+> 30 31 32 33 34 35
+> Validate set score (%)
+> 2,360 2,400 2,440 2,480
+> Response length (tokens)
+> (b) Qwen2.5-32B 050 100 150 200
+> RL step
+> 30 31 32 33
+> Validate set score (%)
+> 3,080 3,120 3,160 3,200 3,240
+> Response length (tokens)
+> (c) Qwen3-30B-A3B 050 100 150 200
+> RL step
+> 12 15 18 21 24
+> Validate set score (%)
+> 2,400 3,200 4,000 4,800
+> Response length (tokens)
+> (d) OLMo-3-32B 050 100 150 200
+> RL step
+> 12 16 20 24
+> Validate set score (%)
+> 3,000 3,150 3,300 3,450
+> Response length (tokens)
+> (e) Gemma-3-27B 050 100 150 200
+> RL step
+> 18 21 24 27
+> Validate set score (%)
+> 1,800 1,900 2,000 2,100
+> Response length (tokens)
+> (f) GLM-4-32B Validate set score (%) Mean response length (tokens)
+
+Figure C.1 | Deductive RL learning dynamics across different models. Blue curves represent validation accuracy (left axes), while orange curves represent response length (right axes). 
+
+C.4. Limited RL Responsiveness Across Qwen Model Scales 
+
+We further examine whether limited RL responsiveness persists across different model scales within the Qwen families. As shown in Table C.3, Qwen2.5 models ranging from 3B to 32B achieve overall RL gains of only 0.09–4.26 percentage points, while Qwen3 models ranging from 4B to 30B-A3B improve by 1.19–3.97 percentage points. Despite substantial differences in initial performance, all evaluated Qwen models exhibit limited RL improvements, particularly on OOD questions, where gains remain below 3.34 percentage points. These findings indicate that increasing model scale alone does not eliminate the limited RL responsiveness observed in the Qwen families. 
+
+22 Successful Trajectories Are Not Enough: Understanding Model-Dependent RL in Compositional Reasoning 
+
+Table C.3 | RL generalization across Qwen2.5 and Qwen3 model scales after warm-up SFT. Accuracy is reported in %, and RL gains in percentage points (pp).                                                                                         
+
+> Accuracy (%) RL gain (pp) Model Stage Overall ID OOD ΔOverall ΔID ΔOOD
+> Qwen2.5-3B Pre-RL 7.97 21.03 3.61 RL200 8.06 22.85 3.13 +0.09 +1.82 -0.48 Qwen2.5-7B Pre-RL 13.30 35.28 5.97 RL200 15.88 39.94 7.86 +2.58 +4.66 +1.89 Qwen2.5-14B Pre-RL 20.74 50.20 10.93 RL200 24.07 54.71 13.86 +3.33 +4.51 +2.93 Qwen2.5-32B Pre-RL 31.42 59.59 21.49 RL200 34.82 66.94 23.50 +3.40 +7.35 +2.01 Qwen3-4B Pre-RL 19.56 47.06 10.40 RL200 21.90 51.96 11.88 +2.34 +4.90 +1.49 Qwen3-8B Pre-RL 23.97 53.75 14.04 RL200 25.16 54.99 15.22 +1.19 +1.23 +1.18 Qwen3-14B Pre-RL 29.09 60.79 18.52 RL200 33.06 66.65 21.86 +3.97 +5.86 +3.34 Qwen3-30B-A3B Pre-RL 32.30 62.04 21.82 RL200 34.43 65.31 23.55 +2.13 +3.27 +1.73
+
+C.5. Additional RL Evaluation on SynLogic 
+
+To examine whether the limited RL responsiveness of Qwen2.5 extends beyond AlgeScope, we conduct additional experiments on SynLogic (Liu et al., 2025). We use a newly synthesized subset of 12 logic task types, including Dyck-language reasoning, spatial reasoning, Sudoku, and cryptarithms. The dataset contains 9,000 warm-up questions, 90,000 RL training questions, and 3,000 independently generated in-domain validation questions, with 250 questions per task. Starting from its base checkpoint, Qwen2.5-32B undergoes rejection-sampling fine-tuning (RFT) for 64 updates, followed by 200 GRPO training steps. As shown in Table C.4, Qwen2.5 improves from 19.70% to only 21.30% after RL (+1.60 pp). The limited RL responsiveness of Qwen2.5 is also observed on a distinct logic reasoning benchmark. 
+
+Table C.4 | RL performance on SynLogic fresh-12. Accuracy (%) is evaluated on the same 3,000 independently generated in-domain validation questions. Pre-RL denotes the model after SynLogic-specific RFT64; gains are in percentage points (pp).        
+
+> Model Pre-RL (%) RL200 (%) Δ(pp) Qwen2.5-32B 19.70 21.30 +1.60
+> 23 Successful Trajectories Are Not Enough: Understanding Model-Dependent RL in Compositional Reasoning
+
+D. Execution Analysis and Trajectory Annotation 
+
+This appendix describes the trajectory annotation criteria and verification procedures underlying the execution analysis in Section 5. We distinguish local computation errors from structural coordination failures and measure verified execution progress before the first adopted error. 
+
+D.1. Trajectory Verification and Annotation 
+
+We analyze the Pre-RL and RL200 reasoning trajectories of Mistral, Qwen2.5, and Qwen3 on the same 400 difficult validation questions. This targeted subset is used to examine execution failures rather than to estimate error frequencies over the full validation distribution. We employ a GPT-6.1-sol agent via Codex CLI to inspect reasoning trajectories and identify the earliest adopted errors. Local computations are checked using executable operations from AlgeScope’s task generator, while structural errors are assessed by examining operand selection, subproblem dependencies, intermediate-state updates, and result reintegration. The verification does not require a predetermined reasoning path. Alternative operation orders and valid algebraic transformations are accepted when consistent with the task rules. In particular, a locally correct computation may still constitute a structural error if it uses an incorrect intermediate result or violates the dependencies of the original problem. 
+
+D.2. First-Error Categories and Verified Execution Progress 
+
+We classify trajectories according to the earliest adopted reasoning error or the terminal failure mode when no earlier error is identified. An error is considered adopted when its result is used in subsequent reasoning or incorporated into the final answer. Tentative errors that are explicitly discarded before use are not counted as adopted errors. Table D.1 summarizes the annotation categories. The distinction between M1 and M2 depends on whether the failure arises from local execution or structural coordination. For example, applying an operation incorrectly to the intended operands is classified as M1, whereas correctly applying an operation to operands from an incorrect subproblem is classified as M2. We define verified execution progress 𝐹 as the number of distinct original problem operations correctly executed and integrated before the first adopted error or response termination. This measure includes unary inversions and counts repeated execution of the same original operation only once. Computations that do not establish verified progress on the original problem are not credited. 
+
+D.3. Paired Pre-RL and Post-RL Analysis 
+
+We compare Pre-RL and RL200 trajectories for the same model and validation question. For each pair, we record the change in first-error category and verified execution progress 𝐹 . The resulting error transition matrices (shown in Figure. D.1) characterize how failure patterns evolve during RL. For each transition type, we also examine the corresponding change in 𝐹 to distinguish limited execution progress from errors encountered after longer successful computation. 
+
+> 24
+
+Successful Trajectories Are Not Enough: Understanding Model-Dependent RL in Compositional Reasoning 
+
+Table D.1 | First-error categories used in the trajectory analysis. M1 and M2 identify computation and structural errors, while M3 and M4 describe terminal failure modes. 
+
+Code Annotation criterion M1 Local computation or rule-application error, including incorrect results from operations applied to the intended operands. M2 Structural coordination error involving subproblem selection, dependencies, intermediate-state tracking, or result reintegration. M3 Response truncation at the maximum token limit without a final answer and without an earlier identified adopted error. M4 Incorrect answer without identifiable problem-solving progress or an earlier identified adopted error. C Correct final answer without identified adopted process errors. M1 M2 M3 M4 CM1 M2 M3 M4 C                                          
+
+> 83
+> (+0.47)
+> 11
+> (+2.18)
+> 8
+> (+4.13) 012
+> (+17.92)
+> 73
+> (+1.56)
+> 34
+> (+5.24)
+> 17
+> (+2.88)
+> 1
+> (-1.00)
+> 29
+> (+18.31)
+> 34
+> (+2.59)
+> 7
+> (+7.43)
+> 9
+> (+3.33) 08
+> (+25.25)
+> 36
+> (+3.64)
+> 17
+> (+8.12)
+> 7
+> (+2.86)
+> 1
+> (+2.00)
+> 8
+> (+20.88)
+> 2
+> (+13.50) 0003
+> (+5.67)
+> M1 M2 M3 M4 CM1 M2 M3 M4 C
+> 167
+> (+0.46)
+> 30
+> (+4.40)
+> 8
+> (-1.88) 010
+> (+13.10)
+> 35
+> (+1.11)
+> 100
+> (+0.76)
+> 6
+> (+1.00)
+> 1
+> (0.00)
+> 14
+> (+8.36)
+> 8
+> (+4.00)
+> 9
+> (-2.44)
+> 9
+> (+0.89) 0001
+> (0.00) 00000002
+> (+1.00)
+> M1 M2 M3 M4 CM1 M2 M3 M4 C
+> 140
+> (+0.33)
+> 45
+> (+2.09)
+> 10
+> (+1.50) 010
+> (+12.10)
+> 28
+> (-0.82)
+> 98
+> (-0.21)
+> 8
+> (+1.75)
+> 1
+> (0.00)
+> 9
+> (+8.00)
+> 10
+> (+0.10)
+> 22
+> (+1.95)
+> 16
+> (+1.44) 01
+> (+3.00)
+> 0000000002
+> (0.00)
+> 050 100 150 200
+> Transition count
+> (a) Mistral-Small-24B (b) Qwen2.5-32B (c) Qwen3-30B-A3B
+> post-RL pre-RL
+
+Figure D.1 | Comparisons of first-error category and verified execution progress 𝐹 before and after RL. 
+
+E. Coordination Ambiguity and RL Reinforcement 
+
+E.1. Additional Coordination Patterns Across Models 
+
+Figure E.1 and Figure E.2 compare pre-RL and post-RL reasoning trajectories of six models on the same compositional algebra problem. We use coordination state to describe the evolving organization of the reasoning process, including subproblem decomposition, intermediate results and their dependencies, and the remaining operations. An explicit coordination-state representation makes this information visible through natural-language descriptions of problem decomposition, intermediate-result inte-gration, and updates to the remaining expression. The red-highlighted passages illustrate selected instances of such representations. Mistral and Gemma3 exhibit explicit coordination-state representations even before RL, despite errors in their local computations. Mistral explicitly combines intermediate results with unresolved subexpressions, while Gemma3 rewrites the remaining computation using previously obtained results. After RL, Mistral adopts a clearer decomposition into two main subproblems before execution, while Gemma3 explicitly combines the results of Steps 1 and 2. These examples illustrate that explicit structural coordination can coexist with incorrect local execution and can be further refined during RL. OLMo3 and GLM4 exhibit different patterns of coordination-state maintenance. OLMo3’s post-RL trajectory explicitly combines the results of earlier subcomputations after a prolonged reasoning 
+
+25 Successful Trajectories Are Not Enough: Understanding Model-Dependent RL in Compositional Reasoning Question inv(inv((('long:-1,stressed:2' ปรั บ 'long:-1') ปรั บ (('short:1,unstressed:-2' ปรั บ 'long:2') ปรั บ 'long:-1,unstressed:-2')))) 
+
+(a) Mistral-Small-24B (b) Gemma-3-27B (c) OLMo-3-32B 
+
+Pre-RL 
+
+Block: Understanding the rule 
+
+Given the question ... Start with the innermost parenthesis: ('long:-1,stressed:2' ปรั บ 'long:-1') This results in 'stressed:2', since ... Next, evaluate the inner parenthesis: ('short:1,unstressed:-2' ปรั บ 'long:2') This results in 'short:1,unstressed:-2,long:2'. Combine these results: ('stressed:2' ปรั บ ('short:1,unstressed:-2,long:2' ปรั บ
+
+'long:-1,unstressed:-2')) This results in 'short:1,unstressed:-4,long:1, stressed:2'. Finally, apply the inverse operations: inv(inv('short:1,unstressed:-4,long:1,stressed:2')) This results in 'short:-1,unstressed:4,long:-1, stressed:-2'. 
+
+Block: final answer 
+
+Pre-RL 
+
+Block: Restating the question 
+
+1. Simplify the innermost expression: ('long:-1,stressed:2' ปรั บ 'long:-1') This simplifies to 'stressed:2' because ... 2. Apply the next operation: 'stressed:2' ปรั บ (('short:1,unstressed:-2' ปรั บ 'long:2') 
+
+ปรั บ 'long:-1,unstressed:-2') This simplifies to 'stressed:2,short:1,unstressed:-4, long:1'. 
+
+3. Block: inv process 1 4. Block: inv process 2 5. Block: inv process 3 Block: final answer 
+
+Pre-RL 
+
+1. The innermost expression is: (short:1, unstressed:-2) ปรั บ long:2 = short:1, unstressed:-2, long:2 2. Next, we have: long:-1 ปรั บ (short:1, unstressed:-2, long:2) = long:-1, short:1, unstressed:-2, long:2 Note: ... 3. Now we have: (long:-1, stressed:2) ปรั บ (long:-1, short:1, unstressed:-2, long:2) = long:-1, stressed:2, short:1, unstressed:-2, long:2 Note: ... 4. Applying inv to this: ... 5. Applying inv again: ... 6. Applying inv one more time: ... 
+
+Block: final answer 
+
+Post-RL 
+
+1. Understand the Problem: ... 2. Break Down the Expression: - The expression is broken down into two main parts: - 'long:-1,stressed:2' ปรั บ 'long:-1' - (('short:1,unstressed:-2' ปรั บ 'long:2') ปรั บ 'long:-1, unstressed:-2') ... 3. Evaluate the First Part: - 'long:-1,stressed:2' ปรั บ 'long:-1' ... = 'long:-2,stressed:2' 4. Evaluate the Second Part: - (('short:1,unstressed:-2' ปรั บ 'long:2') ปรั บ 'long:-1, unstressed:-2') ... = 'long:1,short:1,unstressed:-4' 5. Combine the Two Parts ... 6. Inverse of the Result: ... 7. Inverse of the Inverse: ... 
+
+Block: final answer 
+
+Post-RL 
+
+Block: Restating the question 
+
+1. Calculate ('long:-1,stressed:2' ปรั บ 'long:-1'): ... - The result is 'long:-2,stressed:2' 2. Calculate (('short:1,unstressed:-2' ปรั บ 'long:2') ปรั บ
+
+'long:-1,unstressed:-2'): ... - The result is 'short:1,unstressed:-4,long:1' 3. Combine the results from steps 1 and 2: - ('long:-2,stressed:2' ปรั บ 'short:1,unstressed:-4, long:1') ... - The result is 'long:-1,stressed:2,unstressed:-4,short:1' 4. Apply the first inv: ... 5. Apply the second inv: ... 
+
+Block: final answer 
+
+Post-RL 
+
+Block: Prolonged Trial-and-Error Reasoning 
+
+So the correct steps are: 1. 'long:-1,stressed:2' ปรั บ 'long:-1' → 'long:-2, stressed:2'. 2. 'short:1,unstressed:-2' ปรั บ 'long:2' → 'short:1,long:2, unstressed:-2'. 3. Then, ปรั บ 'long:-1,unstressed:-2' → long:2 + (-1) = 1, unstressed:-2 + (-2) = -4 → 'short:1,long:1, unstressed:-4'. 4. Now, combine the first result 'long:-2,stressed:2' with the second result 'short:1,long:1,unstressed:-4': ... So combined: 'long:-1,stressed:2,short:1, unstressed:-4'. 5. Apply inv: ... 6. Apply inv again: ... 
+
+Block: answer check Block: final answer 
+
+Figure E.1 | Comparisons of coordination patterns for Mistral, Gemma3 and Olmo3. process. GLM4’s post-RL trajectory repeatedly updates the remaining expression using statements such as “Now, we have ...”, explicitly incorporating intermediate results into the remaining problem structure. In contrast, Qwen2.5 and Qwen3 predominantly proceed through successive local computations, with relatively limited explicit updates to the remaining problem structure. Although both models occasionally refer to earlier results, their displayed pre-RL and post-RL trajectories retain broadly similar reasoning organizations. These observations highlight the importance of not only referencing previous results but also maintaining clear structural relationships between subproblems throughout the reasoning process. 
+
+26 Successful Trajectories Are Not Enough: Understanding Model-Dependent RL in Compositional Reasoning Question inv(inv((('long:-1,stressed:2' ปรั บ 'long:-1') ปรั บ (('short:1,unstressed:-2' ปรั บ 'long:2') ปรั บ 'long:-1,unstressed:-2')))) 
+
+(a) GLM-4-32B (b) Qwen2.5-32B (c) Qwen3-30B-A3B 
+
+Pre-RL 
+
+Block: Restating the question 
+
+1. Calculate 'short:1,unstressed:-2' ปรั บ 'long:2': ... - Result: 'short:1,unstressed:-2,long:2'. 2. Calculate 'short:1,unstressed:-2,long:2' ปรั บ 'long:-1, unstressed:-2': ... = unstressed:-4). 3. Calculate 'long:-1,stressed:2' ปรั บ 'long:-1': ... = long:-2). 4. Calculate 'long:-2,stressed:2' ปรั บ 'short:1, unstressed:-4,long:1': ... = long:-1). Now, we need to find the inverse of this combined adjustment: 5. Calculate inv('short:1,unstressed:-4,long:-1, stressed:2'): ... Finally, we need to find the inverse of the inverse: 6. Calculate inv(inv('short:1,unstressed:-4,long:-1, stressed:2')): ... 
+
+Block: final answer 
+
+Pre-RL 
+
+Block: Restating the question 
+
+1. ('long:-1,stressed:2' ปรั บ 'long:-1') = Combine adjustments: ... So, result of the first operation is 'long:-2,stressed:2'. 2. ('short:1,unstressed:-2' ปรั บ 'long:2') = Combine adjustments: ... So, result of the second operation is 'long:2,short:1, unstressed:-2'. 3. ('long:2,short:1,unstressed:-2' ปรั บ 'long:-1, unstressed:-2') = Combine adjustments: ... So, result of the third operation is 'long:1,short:1, unstressed:-4'. Now, combining the results of the first and third operations: ('long:-2,stressed:2' ปรั บ 'long:1,short:1,unstressed:-4') = Combine adjustments: ... So, result of the fourth operation is 'long:-1,short:1, stressed:2,unstressed:-4'. We now have: inv(inv('long:-1,short:1,stressed:2,unstressed:-4')) ... = 'long:-1,short:1,stressed:2,unstressed:-4' 
+
+Block: final answer 
+
+Pre-RL 
+
+Block: Restating the question 
+
+First, simplify the innermost expression: 'short:1,unstressed:-2' ปรั บ 'long:2' ... So, the result is: 'short:1,unstressed:-2,long:2' Now combine this with 'long:-1,unstressed:-2': ... So, the result is: 'short:1,unstressed:-4,long:1' Now combine with 'long:-1,stressed:2' ปรั บ 'long:-1': ... So, the result is: 'long:-2,stressed:2' Now combine this with the previous result: 'long:-2,stressed:2' ปรั บ 'short:1,unstressed:-4,long:1' ... So, the result is: 'short:1,unstressed:-4,long:-1,stressed:2' 
+
+Block: inv process Block: final answer 
+
+Post-RL 
+
+Block: final answer 
+
+1. Simplify 'long:-1,stressed:2' ปรั บ 'long:-1': ... = 'long:-2,stressed:2' 2. Simplify 'short:1,unstressed:-2' ปรั บ 'long:2': ... = 'short:1,long:2,unstressed:-2' 3. Simplify 'short:1,long:2,unstressed:-2' ปรั บ 'long:-1, unstressed:-2': ... ' = 'short:1,long:1,unstressed:-4' Now, we have: inv(inv(('long:-2,stressed:2' ปรั บ 'short:1,long:1, unstressed:-4')))) 4. Simplify 'long:-2,stressed:2' ปรั บ 'short:1,long:1, unstressed:-4': ... = 'short:1,long:-1,stressed:2,unstressed:-4' Now, we have: inv(inv('short:1,long:-1,stressed:2,unstressed:-4'))) 5. Apply the inv operation: ... 6. Apply the inv operation again: ... 
+
+Block: final answer 
+
+Post-RL 
+
+Block: Restating the question 
+
+1. 'long:-1,stressed:2' ปรั บ 'long:-1': ... - So the result is 'long:-2,stressed:2'. 2. 'short:1,unstressed:-2' ปรั บ 'long:2': ... - So the result is 'long:2,short:1,unstressed:-2'. 3. 'long:2,short:1,unstressed:-2' ปรั บ 'long:-1, unstressed:-2': ... - So the result is 'long:1,short:1,unstressed:-4'. Now, combine the two results with the outer " ปรั บ": 'long:-2,stressed:2' ปรั บ 'long:1,short:1,unstressed:-4': ... - So the result is 'long:-1,short:1,stressed:2, unstressed:-4'. 
+
+Block: inv process Block: final answer 
+
+Post-RL 
+
+Block: Restating the question 
+
+1. Simplify 'long:-1,stressed:2' ปรั บ 'long:-1': ... So, the result is 'long:-2,stressed:2' 2. Simplify 'short:1,unstressed:-2' ปรั บ 'long:2': ... So, the result is 'long:2,short:1,unstressed:-2' 3. Simplify 'long:2,short:1,unstressed:-2' ปรั บ 'long:-1, unstressed:-2': ... So, the result is 'long:1,short:1,unstressed:-4' 4. Now combine this result with the earlier result: 'long:-2,stressed:2' ปรั บ 'long:1,short:1,unstressed:-4' ... So, the result is 'long:-1,short:1,stressed:2, unstressed:-4' 
+
+5. Block: inv process Block: final answer 
+
+Figure E.2 | Comparisons of coordination patterns for Glm4, Qwen2.5 and Qwen3. 
+
+E.2. Proof of Coordination-State Aliasing Local dependency non-identifiability. Consider the two equally likely structural contexts 𝐴 and 
+
+𝐵 in Eq. 3. They share identical local computation records 𝐿 𝑡 for 𝑆 1, . . . , 𝑆 𝑡 −1 but require different dependencies: 
+
+𝐷 ( 𝐴 )
+
+𝑡 = 𝑘, 𝐷 (𝐵 )
+
+𝑡 = 𝑠. 
+
+27 Successful Trajectories Are Not Enough: Understanding Model-Dependent RL in Compositional Reasoning 
+
+Any policy relying only on 𝐿 𝑡 must assign the same action probabilities in both contexts. Let 𝑞 = 𝜋 (𝑎 𝑡 =
+
+𝑘 | 𝐿 𝑡 ). Its expected coordination accuracy is 
+
+𝐽 local = 12 𝑞 + 12 (1 − 𝑞 ) = 12 . (14) Thus, local computation records alone cannot distinguish the required dependencies. Correct coordi-nation requires additional structural information. 
+
+Proof of Proposition 1. Under the structural retrieval model in Eq. 4, let 𝜌 = 𝜌 (ℓ). The context-conditional observation distributions are 
+
+𝑃 (𝑂 𝑡 | 𝐴 ) = (1 − 𝜌 )𝑄 + 𝜌𝑃 ret  
+
+> 𝐴
+
+,𝑃 (𝑂 𝑡 | 𝐵 ) = (1 − 𝜌 )𝑄 + 𝜌𝑃 ret  
+
+> 𝐵
+
+. (15) Since the shared distribution 𝑄 cancels, their total variation distance satisfies TV  𝑃 (𝑂 𝑡 | 𝐴 ), 𝑃 (𝑂 𝑡 | 𝐵 )
+
+= 𝜌 TV  𝑃 ret  
+
+> 𝐴
+
+, 𝑃 ret 
+
+> 𝐵
+
+
+
+≤ 𝜌. 
+
+(16) The effective coordination state 𝑍 𝑡 = 𝑓 (𝑂 𝑡 ) is obtained through the same representation mapping in both contexts. By the data-processing inequality for total variation distance, TV (𝑃 𝐴 , 𝑃 𝐵 ) ≤ TV  𝑃 (𝑂 𝑡 | 𝐴 ), 𝑃 (𝑂 𝑡 | 𝐵 ) ≤ 𝜌 (ℓ). (17) Next, consider any coordination policy and define 
+
+ℎ(𝑧 𝑡 ) = 𝜋 (𝑎 𝑡 = 𝑘 | 𝑍 𝑡 = 𝑧 𝑡 ), 0 ≤ ℎ(𝑧 𝑡 ) ≤ 1. (18) Since selecting 𝑘 is correct in context 𝐴 and selecting 𝑠 is correct in context 𝐵 , the expected coordination accuracy is 
+
+𝐽 coord = 12 𝔼 𝑃 𝐴 [ℎ(𝑍 𝑡 )] + 12 𝔼 𝑃 𝐵 [1 − ℎ(𝑍 𝑡 )] 
+
+= 12 + 12
+
+ 𝔼 𝑃 𝐴 [ℎ(𝑍 𝑡 )] − 𝔼 𝑃 𝐵 [ℎ(𝑍 𝑡 )]  .
+
+(19) By the variational characterization of total variation distance, for any 0 ≤ ℎ ≤ 1, 
+
+𝔼 𝑃 𝐴 [ℎ] − 𝔼 𝑃 𝐵 [ℎ] ≤ TV (𝑃 𝐴 , 𝑃 𝐵 ). (20) Combining the inequalities yields 
+
+𝐽 coord ≤ 1 + 𝜌 (ℓ)
+
+2 , 𝑃 error = 1 − 𝐽 coord ≥ 1 − 𝜌 (ℓ)
+
+2 . (21) This completes the proof. 
+
+> 28 Successful Trajectories Are Not Enough: Understanding Model-Dependent RL in Compositional Reasoning
+
+Implication for RL gains. Suppose the effective state distributions 𝑃 𝐴 and 𝑃 𝐵 remain fixed during RL. The coordination accuracy bound then applies to any dependency-selection policy, including the post-RL policy 𝑤 𝑇 :
+
+𝐽 coord (𝑤 𝑇 ) ≤ 1 + 𝜌 (ℓ)
+
+2 . (22) Subtracting the initial accuracy gives 
+
+Δ𝐽 RL ≤ 1 + 𝜌 (ℓ)
+
+2 − 𝐽 coord (𝑤 0). (23) In particular, when 𝐽 coord (𝑤 0) = 1/2, 
+
+Δ𝐽 RL ≤ 𝜌 (ℓ)
+
+2 . (24) Under complete state aliasing, 𝑃 𝐴 = 𝑃 𝐵 , every policy based only on 𝑍 𝑡 has 𝐽 coord = 1/2. Therefore, optimizing the dependency-selection policy alone cannot improve the expected coordination accuracy without changing the underlying state distinguishability. 
+
+E.3. Proof of Cross-Context Gradient Cancellation Expected group-relative policy gradient. Consider a fixed effective coordination state 𝑧 𝑡 and struc-tural context 𝑐 ∈ { 𝐴, 𝐵 }. Let 𝑎 𝑡, 1, . . . , 𝑎 𝑡,𝐺 be independent samples from 𝜋 𝑤 (· | 𝑧 𝑡 ), with corresponding binary rewards 𝑅 1, . . . , 𝑅 𝐺 .Define 
+
+𝑢 𝑖 = ∇𝑤 log 𝜋 𝑤 (𝑎 𝑡,𝑖 | 𝑧 𝑡 ), ¯𝑅 = 1
+
+𝐺 
+
+> 𝐺
+
+∑︁ 
+
+> 𝑗 =1
+
+𝑅 𝑗 . (25) The group-relative gradient estimator is ˆ𝑔 𝑐 (𝑧 𝑡 ) = 1
+
+𝐺 
+
+> 𝐺
+
+∑︁ 
+
+> 𝑖 =1
+
+(𝑅 𝑖 − ¯𝑅 )𝑢 𝑖 . (26) By the score-function identity, 
+
+𝔼 [𝑢 𝑖 | 𝑧 𝑡 , 𝑐 ] = 0, (27) and 
+
+𝔼 [𝑅 𝑖 𝑢 𝑖 | 𝑧 𝑡 , 𝑐 ] = ∇𝑤 𝔼 [𝑅 𝑖 | 𝑧 𝑡 , 𝑐 ]. (28) Since different rollouts are independent, 
+
+𝔼 [ ¯𝑅𝑢 𝑖 | 𝑧 𝑡 , 𝑐 ] = 1
+
+𝐺 𝔼 [𝑅 𝑖 𝑢 𝑖 | 𝑧 𝑡 , 𝑐 ]+ 1
+
+𝐺 ∑︁ 𝑗 ≠𝑖 
+
+𝔼 [𝑅 𝑗 | 𝑧 𝑡 , 𝑐 ]𝔼 [𝑢 𝑖 | 𝑧 𝑡 , 𝑐 ]
+
+= 1
+
+𝐺 𝔼 [𝑅 𝑖 𝑢 𝑖 | 𝑧 𝑡 , 𝑐 ].
+
+(29) 
+
+> 29 Successful Trajectories Are Not Enough: Understanding Model-Dependent RL in Compositional Reasoning
+
+Consequently, 
+
+𝔼 [ˆ𝑔 𝑐 (𝑧 𝑡 )] = 1
+
+𝐺 
+
+> 𝐺
+
+∑︁ 
+
+> 𝑖 =1
+
+𝔼 [( 𝑅 𝑖 − ¯𝑅 )𝑢 𝑖 | 𝑧 𝑡 , 𝑐 ]
+
+= 𝐺 − 1
+
+𝐺 ∇𝑤 𝔼 [𝑅 | 𝑧 𝑡 , 𝑐 ].
+
+(30) Thus, under the stated assumptions, group-mean centering scales the expected single-decision policy gradient by (𝐺 − 1)/ 𝐺 .
+
+Proof of Proposition 2. Recall the binary coordination policy 
+
+𝑞 𝑤 (𝑧 𝑡 ) = 𝜋 𝑤 (𝑎 𝑡 = 𝑘 | 𝑍 𝑡 = 𝑧 𝑡 ). (31) In context 𝐴 , selecting 𝑘 is correct, whereas in context 𝐵 , selecting 𝑠 is correct. Therefore, 
+
+𝔼 [𝑅 | 𝑧 𝑡 , 𝐴 ] = 𝑞 𝑤 (𝑧 𝑡 ),
+
+𝔼 [𝑅 | 𝑧 𝑡 , 𝐵 ] = 1 − 𝑞 𝑤 (𝑧 𝑡 ). (32) Applying Eq. 30, we obtain 
+
+𝔼 [ˆ𝑔 𝐴 (𝑧 𝑡 )] = 𝐺 − 1
+
+𝐺 ∇𝑤 𝑞 𝑤 (𝑧 𝑡 ),
+
+𝔼 [ˆ𝑔 𝐵 (𝑧 𝑡 )] = −𝐺 − 1
+
+𝐺 ∇𝑤 𝑞 𝑤 (𝑧 𝑡 ).
+
+(33) Taking expectations over the effective coordination states gives 
+
+𝔼 [ˆ𝑔 𝐴 ] = 𝐺 − 1
+
+𝐺 𝔼 𝑃 𝐴 [∇ 𝑤 𝑞 𝑤 (𝑍 𝑡 )] ,
+
+𝔼 [ˆ𝑔 𝐵 ] = −𝐺 − 1
+
+𝐺 𝔼 𝑃 𝐵 [∇ 𝑤 𝑞 𝑤 (𝑍 𝑡 )] .
+
+(34) Under complete state aliasing, 𝑃 𝐴 = 𝑃 𝐵 , so both contexts induce identical distributions of effective coordination states. Hence, 
+
+𝔼 [ˆ𝑔 𝐴 ] = −𝔼 [ˆ𝑔 𝐵 ]. (35) Since contexts 𝐴 and 𝐵 occur with equal probability, 
+
+𝔼 [ˆ𝑔 ] = 12 𝔼 [ˆ𝑔 𝐴 ] + 12 𝔼 [ˆ𝑔 𝐵 ] = 0. (36) This proves the cross-context gradient cancellation result. 
+
+Nonzero within-group reinforcement signals. Complete state aliasing does not imply that individual rollout groups have zero advantages. For a fixed state 𝑧 𝑡 , let 𝑞 = 𝑞 𝑤 (𝑧 𝑡 ). A group contains both successful and unsuccessful dependency selections with probability 
+
+𝑃 (mixed reward | 𝑧 𝑡 ) = 1 − 𝑞 𝐺 − ( 1 − 𝑞 )𝐺 . (37) For 𝐺 ≥ 2 and 0 < 𝑞 < 1, this probability is strictly positive. Therefore, individual questions can provide nonzero group-relative advantages even when their expected gradients cancel across structural contexts. 
+
+> 30 Successful Trajectories Are Not Enough: Understanding Model-Dependent RL in Compositional Reasoning
+
+Extension to partial state aliasing. We additionally consider partially distinguishable state distri-butions 𝑃 𝐴 and 𝑃 𝐵 . Assume fixed features 𝜙 (𝑧 𝑡 ) satisfying ∥𝜙 (𝑧 𝑡 )∥ ≤ 𝐾 and a logistic coordination policy 
+
+𝑞 𝑤 (𝑧 𝑡 ) = 𝜎 (𝑤 ⊤𝜙 (𝑧 𝑡 )) . (38) The expected coordination accuracy is 
+
+𝐽 coord (𝑤 ) = 12 𝔼 𝑃 𝐴 [𝑞 𝑤 (𝑍 𝑡 )] + 12 𝔼 𝑃 𝐵 [1 − 𝑞 𝑤 (𝑍 𝑡 )] . (39) Since the state distributions are fixed, 
+
+∇𝑤 𝐽 coord (𝑤 ) = 12
+
+ 𝔼 𝑃 𝐴 [∇ 𝑤 𝑞 𝑤 (𝑍 𝑡 )] − 𝔼 𝑃 𝐵 [∇ 𝑤 𝑞 𝑤 (𝑍 𝑡 )]  . (40) For the logistic policy, 
+
+∇𝑤 𝑞 𝑤 (𝑧 𝑡 ) = 𝑞 𝑤 (𝑧 𝑡 )( 1 − 𝑞 𝑤 (𝑧 𝑡 )) 𝜙 (𝑧 𝑡 ),
+
+∥∇ 𝑤 𝑞 𝑤 (𝑧 𝑡 )∥ ≤ 𝐾 
+
+4 . (41) For any vector-valued function 𝑓 satisfying ∥ 𝑓 (𝑧 𝑡 )∥ ≤ 𝑀 , the total variation inequality gives 
+
+𝔼 𝑃 𝐴 [ 𝑓 (𝑍 𝑡 )] − 𝔼 𝑃 𝐵 [ 𝑓 (𝑍 𝑡 )] ≤ 2𝑀 TV (𝑃 𝐴 , 𝑃 𝐵 ). (42) Applying this inequality to 𝑓 (𝑧 𝑡 ) = ∇𝑤 𝑞 𝑤 (𝑧 𝑡 ) yields 
+
+∥∇ 𝑤 𝐽 coord (𝑤 )∥ ≤ 𝐾 
+
+4 TV (𝑃 𝐴 , 𝑃 𝐵 )≤ 𝐾𝜌 (ℓ)
+
+4 .
+
+(43) Finally, applying the group-relative gradient identity in Eq. 30, 
+
+∥𝔼 [ˆ𝑔 ] ∥ ≤ 𝐺 − 1
+
+𝐺 𝐾𝜌 (ℓ)
+
+4 . (44) This bound characterizes the magnitude of the expected coordination gradient under partial aliasing. It does not imply that nonzero gradients cannot improve the policy; the coordination accuracy ceiling provides the stronger limitation on achievable performance. 
+
+> 31 Successful Trajectories Are Not Enough: Understanding Model-Dependent RL in Compositional Reasoning
+
+F. Structural Intervention Protocols 
+
+This appendix describes the two structural interventions examined in Section 6: oracle-routed execution and structured reasoning supervision. The former evaluates atomic execution under externally specified dependencies, while the latter examines whether explicit intermediate-state supervision improves autonomous compositional reasoning. 
+
+F.1. Atomic and Oracle-Routed Evaluation 
+
+We compare three evaluation settings to distinguish autonomous compositional reasoning from atomic execution under externally provided coordination. Reference execution routes are constructed from AlgeScope’s algebraic rules and problem structure, specifying the required operations and their operands. In oracle-routed evaluation, the model executes individual operations following the reference route, with the required operands supplied externally. A question is considered correct only if all required operations are completed correctly. Atomic-all-steps evaluation instead measures accuracy across individual operations, independently of the outcomes of other steps. These settings distinguish the ability to execute specified operations from the ability to autonomously coordinate them. However, oracle routing also changes the inference procedure and computation budget, so differences from end-to-end accuracy cannot be attributed exclusively to coordination ability. 
+
+F.2. Ordinary and Structured SFT 
+
+We compare ordinary and structured reasoning supervision to examine the effect of explicit intermediate-state representations on compositional reasoning. The paired dataset contains 7,164 training questions with corresponding ordinary and structured reasoning trajectories. Ordinary supervision provides step-by-step computations, whereas structured supervision additionally makes intermediate-state updates and the remaining problem structure explicit. Both conditions use the same training questions and target answers. 
+
+Table F.1 | Validation accuracy (%) across difficulty bands. Each entry reports Pre-RL 
+
+→ RL200.                    
+
+> Difficulty Ordinary Structured
+> Qwen2.5-32B
+> ID 2–5 62.83 →63.35 65.58 →67.02 OOD 6–9 33.91 →38.74 50.27 →53.08 OOD 10–13 17.22 →20.43 39.79 →41.39 OOD 14–17 11.88 →12.01 34.55 →36.03
+> Qwen3-30B-A3B
+> ID 2–5 61.78 →63.48 63.35 →65.58 OOD 6–9 30.56 →28.02 48.66 →48.39 OOD 10–13 12.68 →10.68 34.18 →33.91 OOD 14–17 7.02 →7.83 23.62 →25.10
+
+We conduct the intervention on Qwen2.5-32B and Qwen3-30B-A3B. For each model, both conditions are initialized from the same Base checkpoint and trained for 560 SFT up-dates. The resulting checkpoints are subsequently trained for 200 RL steps using outcome-based rewards. This setup allows us to compare the performance obtained after SFT with the additional gains achieved during RL. Since ordinary and structured trajectories differ in their su-pervised content and token lengths, the comparison does not isolate the effect of any single formatting component. Table F.1 provides additional results across difficulty bands. For Qwen2.5, structured supervision substantially improves performance on difficult OOD questions. At dif-ficulties 14–17, Pre-RL accuracy increases from 11.88% under ordinary supervision to 34.55% under structured supervision. However, subsequent RL increases the struc-tured model’s accuracy only to 36.03%, indicating limited additional improvement.

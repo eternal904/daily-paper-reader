@@ -48,17 +48,17 @@
 <section class="dpr-home-dashboard-card dpr-home-report-card">
   <div class="dpr-home-dashboard-header">
     <div>
-      <span class="dpr-home-dashboard-kicker">2026-12-09</span>
+      <span class="dpr-home-dashboard-kicker">2026-12-10</span>
       <h3 class="dpr-home-dashboard-title">今日汇总</h3>
     </div>
-    <strong class="dpr-home-dashboard-count">共 19 篇</strong>
+    <strong class="dpr-home-dashboard-count">共 17 篇</strong>
   </div>
   <dl class="dpr-home-dashboard-stats">
     <div class="dpr-home-dashboard-stat"><dt>累计更新</dt><dd>1 次</dd></div>
-    <div class="dpr-home-dashboard-stat"><dt>精读</dt><dd>8</dd></div>
+    <div class="dpr-home-dashboard-stat"><dt>精读</dt><dd>6</dd></div>
     <div class="dpr-home-dashboard-stat"><dt>速读</dt><dd>11</dd></div>
   </dl>
-  <p class="dpr-home-dashboard-body">最近更新：2026-12-09 04:29:36 UTC<br>状态：成功</p>
+  <p class="dpr-home-dashboard-body">最近更新：2026-12-10 08:34:55 UTC<br>状态：成功</p>
 </section>
 <section class="dpr-home-dashboard-card dpr-home-brief-card">
   <div class="dpr-home-dashboard-header">
@@ -69,7 +69,7 @@
     <strong class="dpr-home-dashboard-count">AI</strong>
   </div>
   <div class="dpr-home-dashboard-body">
-<p>今日精读8篇、速读11篇，共筛出19篇AI论文，重点集中在深度研究智能体与终端智能体的规模化训练。最值得关注的是《DR Tulu 2》用可扩展模拟环境推进深度研究智能体，以及《TMin》以学术算力高效后训练终端智能体并揭示奖励作弊问题。普通读者可优先从这两篇精读入手，再结合RLOps综述补充后训练流程的整体认识。</p>
+<p>今日筛选17篇论文并精读6篇，重点聚焦大模型强化学习微调的稳定性与采样侧正则化。最值得看的是两篇9分工作：CaPPO通过感知策略收缩来稳定语言模型微调，Transport KL则提出采样侧正则化以优化离策略强化学习。普通读者可优先阅读这两篇精读，把握强化学习微调中稳定训练与离策略优化的核心思路。</p>
   </div>
 </section>
 <section class="dpr-home-dashboard-card dpr-home-deep-card">
@@ -78,12 +78,12 @@
       <span class="dpr-home-dashboard-kicker">今日累计</span>
       <h3 class="dpr-home-dashboard-title">精读推荐</h3>
     </div>
-    <strong class="dpr-home-dashboard-count">8 篇</strong>
+    <strong class="dpr-home-dashboard-count">6 篇</strong>
   </div>
   <div class="dpr-home-dashboard-body">
-<ul class="dpr-home-dashboard-paper-list"><li><span class="dpr-home-dashboard-paper-title" title="DR Tulu 2: Scaling Simulated Environments for Deep Research Agents">DR Tulu 2: Scaling Simulated Environments for Deep Research Agents</span></li><li><span class="dpr-home-dashboard-paper-title" title="TMin: Efficiently Post-Training Terminal Agents Enables Studying Reward Hacking with Academic Compute">TMin: Efficiently Post-Training Terminal Agents Enables Studying Reward Hacking with Academic Compute</span></li><li><span class="dpr-home-dashboard-paper-title" title="See, Plan, Act: Aligning Task Progress and Action Execution in GUI Reinforcement Learning">See, Plan, Act: Aligning Task Progress and Action Execution in GUI Reinforcement Learning</span></li></ul>
+<ul class="dpr-home-dashboard-paper-list"><li><span class="dpr-home-dashboard-paper-title" title="Escaping Policy Contraction: Contraction-Aware PPO (CaPPO) for Stable Language Model Fine-Tuning">Escaping Policy Contraction: Contraction-Aware PPO (CaPPO) for Stable Language Model Fine-Tuning</span></li><li><span class="dpr-home-dashboard-paper-title" title="Transport KL: Sampler-Side Regularization for Off-Policy Language Model Reinforcement Learning">Transport KL: Sampler-Side Regularization for Off-Policy Language Model Reinforcement Learning</span></li><li><span class="dpr-home-dashboard-paper-title" title="Successful Trajectories Are Not Enough: Understanding Model-Dependent RL in Compositional Reasoning">Successful Trajectories Are Not Enough: Understanding Model-Dependent RL in Compositional Reasoning</span></li></ul>
   </div>
-  <div class="dpr-home-dashboard-tags"><span class="dpr-home-dashboard-tag">rl-posttrain <strong>8</strong></span></div>
+  <div class="dpr-home-dashboard-tags"><span class="dpr-home-dashboard-tag">rl-posttrain <strong>6</strong></span></div>
 </section>
 <section class="dpr-home-dashboard-card dpr-home-skim-card">
   <div class="dpr-home-dashboard-header">
@@ -94,7 +94,7 @@
     <strong class="dpr-home-dashboard-count">11 篇</strong>
   </div>
   <div class="dpr-home-dashboard-body">
-<ul class="dpr-home-dashboard-paper-list"><li><span class="dpr-home-dashboard-paper-title" title="A Survey on RLOps for Large Language Models">A Survey on RLOps for Large Language Models</span></li><li><span class="dpr-home-dashboard-paper-title" title="Decision-Focused Reinforcement Learning for LLM Post-Training">Decision-Focused Reinforcement Learning for LLM Post-Training</span></li><li><span class="dpr-home-dashboard-paper-title" title="Population-Based Post-Training for Large Language Models">Population-Based Post-Training for Large Language Models</span></li></ul>
+<ul class="dpr-home-dashboard-paper-list"><li><span class="dpr-home-dashboard-paper-title" title="CO-GRAFT: Attributing Reinforcement Learning Gains in Search Agents via Role-Level Policy Grafting">CO-GRAFT: Attributing Reinforcement Learning Gains in Search Agents via Role-Level Policy Grafting</span></li><li><span class="dpr-home-dashboard-paper-title" title="RoboHarness-RL: Agentic Reinforcement Learning for VLM-Based Robot Manipulation">RoboHarness-RL: Agentic Reinforcement Learning for VLM-Based Robot Manipulation</span></li><li><span class="dpr-home-dashboard-paper-title" title="Rethinking Reasoning Effort Training in Large Language Models: On-Policy Distillation or Reinforcement Learning?">Rethinking Reasoning Effort Training in Large Language Models: On-Policy Distillation or Reinforcement Learning?</span></li></ul>
   </div>
   <div class="dpr-home-dashboard-tags"><span class="dpr-home-dashboard-tag">rl-posttrain <strong>11</strong></span></div>
 </section>

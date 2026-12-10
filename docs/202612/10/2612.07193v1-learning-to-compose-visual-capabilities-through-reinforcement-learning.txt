@@ -1,0 +1,845 @@
+Title: Learning to Compose Visual Capabilities through Reinforcement Learning
+
+URL Source: https://arxiv.org/pdf/2612.07193v1
+
+Published Time: Mon, 07 Dec 2026 02:28:14 GMT
+
+Number of Pages: 22
+
+Markdown Content:
+Preprint 
+
+# Learning to Compose Visual Capabilities through Reinforcement Learning 
+
+# Xuan-Zheng Lin 1,2 An Li 1,2 Bo Ye 1,2,3 Jian Zhao 3,4
+
+# Min-Ling Zhang 1,2 Tong Wei 1,2†1School of Computer Science and Engineering, Southeast University, Nanjing 210096, China 
+
+> 2
+
+# Key Laboratory of Computer Network and Information Integration (Southeast University) 
+
+> 3
+
+# Zhongguancun Academy 
+
+> 4
+
+# Zhongguancun Institute of Artificial Intelligence 
+
+# Abstract 
+
+Multimodal large language models (MLLMs) have shown impressive performance on individual visual tasks but struggle to generalize when reasoning requires combining heterogeneous capabilities. In this paper, we investigate whether reinforcement learning with verifiable rewards can improve compositional generalization by training MLLMs on visual task sequences in which later subtasks depend on earlier answers. We introduce ComposeVQA, a data cura-tion method that links heterogeneous visual tasks by map-ping each intermediate answer to a numerical parameter required by the next subtask. Ground-truth answers for ev-ery subtask make both intermediate and final predictions verifiable. Building upon ComposeVQA, we further pro-pose ComposeRL, which verifies intermediate predictions against these answers and combines the resulting auxil-iary rewards with final-answer rewards. The auxiliary re-wards provide partial credit for correct intermediate an-swers even when the final prediction is wrong, without re-quiring additional reward annotations. Experiments show that ComposeRL achieves stronger compositional gener-alization on depth-3 and depth-4 tasks and better out-of-distribution performance than conventional multitask train-ing baselines. The dataset and implementation code will be available upon acceptance. 
+
+# 1. Introduction 
+
+Recent advances in multimodal large language models (MLLMs), driven by large-scale pretraining and reinforce-ment learning with verifiable rewards (RLVR) [17, 84], have led to strong performance on atomic visual reasoning tasks [54, 58]. However, real-world visual reasoning often requires models to coordinate multiple capabilities within a       
+
+> †Corresponding author. 1234
+> Depth
+> 20% 30% 40% 50% 60%
+> Accuracy
+> Depth 4 gap
+> 34.89 pp 8.39 pp
+> ComposeRL GSPO GPT-6.1-Terra
+> Atomic task Compositional task
+
+Figure 1. The compositional accuracy gap on ComposeVQA. 
+
+We evaluate GPT-6.1-Terra and Qwen3-VL-4B (trained with ei-ther the GSPO baseline or ComposeRL) on compositional queries of varying depths and on their constituent atomic questions. 
+
+single reasoning trajectory. Multitask training with RLVR improves performance on individual tasks [59], but these gains do not reliably translate to compositional visual rea-soning. As shown in Fig. 1, models that perform well on individual atomic questions exhibit substantially lower ac-curacy when those same questions are combined into com-positional queries. Here, the compositional depth denotes the number of sequentially dependent atomic subtasks in a reasoning chain. This gap highlights a compositional gen-eralization bottleneck: mastering atomic visual capabilities does not guarantee that a model can combine them while respecting dependencies between subtasks. Prior benchmarks for compositional visual reasoning have primarily focused on combining elementary visual op-erations and generalizing to held-out compositions [5, 25], 1arXiv:2612.07193v1 [cs.CV] 4 Dec 2026 Preprint while Shen et al. [64] extend evaluation to multi-step chains of visually grounded conditions. Beyond evaluation, Wu et al. [76] use supervised instruction tuning on examples that require multiple visual capabilities. However, super-vised imitation may struggle to generalize to reasoning tra-jectories that differ from those represented in the train-ing data. Related RL-based approaches encourage self-questioning [2], reward progress on intermediate visual subgoals [39] and reasoning factors [16] within single-image tasks, without directly targeting explicit dependen-cies across heterogeneous visual capabilities [49, 55, 86]. Meanwhile, recent studies in symbolic reasoning show that RL on composed tasks can enable generalization to longer reasoning chains [21, 85]. This paper aims to answer the following question in mul-timodal reasoning: Can RL training on chains of interde-pendent visual questions improve a model’s ability to com-pose diverse visual capabilities? Investigating this question requires addressing three challenges: (i) Task dependencies :simply concatenating visual questions allows independent solutions or shortcuts that bypass intermediate reasoning, so each downstream question must be instantiated using an upstream answer; (ii) Data curation : isolating the effect of compositional training requires constructing heterogeneous task chains from the same atomic questions used by the independent-task baseline; and (iii) Reward design : termi-nal answer correctness alone provides sparse feedback over multi-step trajectories [10], while annotating intermediate reasoning steps is costly at scale [40]. To address these challenges, we propose ComposeRL ,an RL framework that trains multimodal models to com-pose diverse visual capabilities. ComposeRL builds on 
+
+ComposeVQA , which constructs compositional problems by linking heterogeneous atomic visual tasks through ex-plicit answer dependencies. Rather than naively concatenat-ing questions, ComposeVQA employs a numerical bridging mechanism that maps each upstream answer to a parame-ter required by the next subtask. This structure encourages models to interpret visual evidence, propagate intermediate results, and use those results in downstream reasoning, re-ducing opportunities for shortcuts that bypass the intended dependencies. During RL training, ComposeRL supple-ments final-answer rewards with intermediate rewards ob-tained by verifying subtask predictions against their existing ground-truth answers. This provides feedback on interme-diate answers without requiring additional manual annota-tions. Interestingly, we show that models trained only on depth-2 compositions generalize to deeper reasoning chains and improve out-of-distribution performance. In summary, our contributions are: • We introduce ComposeVQA, a flexible data construc-tion method that links heterogeneous atomic visual tasks through numerical bridges, making downstream ques-tions depend explicitly on upstream answers. This de-sign discourages independent subtask solving and pre-serves ground-truth intermediate answers without addi-tional manual annotation. • We propose ComposeRL, a multimodal RL method that trains models to compose visual capabilities across de-pendent subtasks. It combines terminal rewards with in-termediate rewards obtained by verifying subtask predic-tions against the ground-truth retained by ComposeVQA. • We show that ComposeRL outperforms standard multi-task RL baselines on compositional visual reasoning by up to 25.67% while maintaining performance on atomic tasks. With RL training restricted to depth-2 composi-tions, models achieve better generalization to depth-3 and depth-4 tasks, and improve performance on multimodal out-of-distribution benchmarks. 
+
+# 2. Related Work 
+
+Reinforcement Learning for Visual Reasoning. Rein-forcement learning with verifiable rewards [17, 27] has gained widespread attention across visual domains, pro-gressing from atomic perception tasks encompassing clas-sification, grounding, and counting [43, 63, 83] to complex, multi-step reasoning. To tackle complex reasoning trajec-tories, recent works have either bootstrapped RL from su-pervised reasoning traces [12, 24, 68] or optimized sample efficiency through online filtering and reward-variance re-play [53, 72]. Meanwhile, existing multitask frameworks support these diverse objectives by using multiple reward signals [3, 69] and routing examples to task-specific veri-fiers [59]. However, these approaches treat heterogeneous capabilities as disjoint samples pooled within the same batch. In this paper, we contrast RL on a mixture of mul-titask visual questions against RL on compositional tasks assembled from the same questions. 
+
+Compositional Reasoning and Generalization. Compo-sitional generalization concerns whether models can solve problems by combining familiar components in ways un-seen during training. Early benchmarks held out novel com-binations of simple commands [26, 32, 34], and recent eval-uations probe more complex tasks, such as combining di-verse writing skills [82], mathematical techniques [67], and multi-step algorithmic operations [13]. Beyond evaluation, existing works reveal that exposing models to multi-skill demonstrations enhances transfer to more complex com-positions [79, 90]. Yuan et al. [85] compare RL on in-dividual string transformations with RL on their compo-sitions and show that training on two-function composi-tions generalizes to deeper compositions. In the visual do-main, MMComposition [22] probes compositional percep-tion and reasoning, and MM-CondChain [64] evaluates rea-soning over chains of programmatically verified visual con-ditions. Additionally, Li et al. [39] introduce RL-Ground, 2Preprint 在此处键入公式。 
+
+Step1: Data Collection 
+
+> Chart & OCR Spatial & Action STEM Grounding & Counting Knowledge & Recognition Qwen3.8-27B Question Filtering
+> Precursor Set
+
+𝐼 !, 𝑞 !, 𝑦 !⋆  
+
+> 𝒮 !"# Successor Set 𝒮 $%&&
+
+𝐼 #, 𝑞 # 𝑐 , 𝑦 #⋆
+
+Step2: Numerical Bridging 
+
+> 𝑑𝑜𝑚𝑎𝑖𝑛 1
+
+𝑞 !
+
+> 𝑑𝑜𝑚𝑎𝑖𝑛 2
+
+𝑞 " 𝑐 
+
+Δ = 𝑐 − 𝑦 !⋆ 
+
+> 𝐼 '≠ 𝐼 (
+
+Step3: Sample Generation       
+
+> How many queens are on the board?
+> Grounding 𝐼 ', 𝑞 'STEM Given ∠𝐵 =̃ 𝑐 ∘, find ∠𝐶𝐴𝑂 .
+> 𝐼 (, 𝑞 (̃𝑐
+
+̃𝑐 = 𝑦 ! + Δ = 𝑦 ! + 60 
+
+𝑄 $%&' 
+
+𝑦 ! = 2 →̃ 𝑐 = 62 → 𝑦 # = 28 ∘
+
+Worked solution 
+
+𝑦 !⋆ = 2, 𝑐 = 62 ∘
+
+Δ = 𝑐 − 𝑦 !⋆ = 60 
+
+ComposeVQA 
+
+Training Set Test Splits 
+
+> Depth-2
+
+𝑞 ! 𝑞 #
+
+𝑞 ! … 𝑞 ) 
+
+> Depth-K(K=3, 4)
+
+Figure 2. Our proposed ComposeVQA data curation pipeline. We filter atomic visual questions from Vero into precursor and successor sets, then pair tasks from different capability domains, each with a distinct input image. The bottom right panel shows training sample counts by ordered precursor–successor domain pair, alongside the test splits at depths 2, 3, and 4. 
+
+which prompts models to describe the image before reason-ing to improve compositional reasoning. In contrast, Com-poseVQA links existing VQA questions across domains and images by mapping each preceding answer to a parameter in the next question. ComposeRL reuses the VQA labels to verify and reward both intermediate and final answers. 
+
+# 3. Methodology 
+
+3.1. A New Data Curation Approach for VQA 
+
+This paper first presents a new data curation framework (see Fig. 2) for constructing compositional visual tasks with strict dependencies between subtasks. This framework en-ables us to investigate whether compositional tasks encour-age models to integrate distinct capabilities during RL train-ing. Each instance combines atomic tasks from different vi-sual reasoning categories, requiring the model to coordinate multiple capabilities within a single trajectory. The sub-tasks are linked sequentially: the output of a precursor sub-task directly parameterizes a key condition of its successor, reducing opportunities for non-compositional visual short-cuts. To support fair baseline comparisons, the framework also generates an aligned flat multi-task mixture from the same atomic tasks. It further extends to chains of K ≥ 3
+
+atomic tasks to probe generalization to greater composi-tional depths. The synthesis process consists of three stages: 1) data collection, 2) numerical bridging, and 3) compositional sample generation. 
+
+Data Collection. We source atomic instances from Vero [59], spanning five representative visual reasoning do-mains: (i) Chart & OCR , (ii) STEM reasoning , (iii) Spatial & Action understanding , (iv) Knowledge & Recognition ,and (v) Grounding & Counting . We represent an atomic task at position i in a dependency chain as (Ii, q i, y ⋆i ), where 
+
+Ii denotes its input image, qi its query, and y⋆i its ground-truth. To establish dependency chains, we partition quali-fied atomic instances filtered using Qwen3.8-27B [57] (see Appendix A.2) into a precursor task set Spre and a successor task set Ssucc based on their I/O semantics: • Precursor Set (Spre ). Each precursor instance 
+
+(I1, q 1, y ⋆ 
+
+> 1
+
+) is required to yield an unambiguous scalar output y⋆ 
+
+> 1
+
+∈ R. For quantitative questions, y⋆ 
+
+> 1
+
+is taken directly from the ground-truth, and for categorical or multiple-choice questions, the ground-truth option is mapped to a canonical integer index via a bijective rule. • Successor Set (Ssucc ). Each successor instance 
+
+(I2, q 2(c), y ⋆ 
+
+> 2
+
+) inherently contains a valid numerical pa-rameter c ∈ R within its question text q2(c) (e.g., a ge-ometric angle, a coordinate offset, or a counting bound) whose value is strictly prerequisite for deriving the termi-nal ground-truth answer y⋆ 
+
+> 2
+
+.Both sets retain their source images and ground-truth labels, where the precursor answer y⋆ 
+
+> 1
+
+subsequently serves as a ref-3Preprint erence for intermediate-answer rewards. 
+
+Bridge & Compose. We sample a precursor in-stance (I1, q 1, y ⋆ 
+
+> 1
+
+) ∈ Spre and a successor instance 
+
+(I2, q 2(c), y ⋆ 
+
+> 2
+
+) ∈ S succ subject to the cross-capability con-straint: the two tasks must be from different domains and reference distinct visual contexts. Let y1 denote the inter-mediate prediction for q1. To establish an explicit cross-task dependency, we calculate a sample-specific scalar off-set ∆ ∈ R and define the numerical bridge as: 
+
+∆ = c − y⋆ 
+
+> 1
+
+, ˜c = y1 + ∆ . (1) The compositional query Qcomp presents both sub-problems along with their corresponding visual inputs in dependency order, reformulating the successor question into q2(˜ c) by substituting c with ˜c = y1 + ∆ :
+
+Qcomp = (I1, q 1), ˜c = y1 + ∆ , (I2, q 2(˜ c)) . (2) Under this formulation, solving the compositional query de-mands that the model first resolve y1 over I1, evaluate the transition variable ˜c, and project ˜c into q2 to deduce the ter-minal answer y2. Crucially, when the precursor prediction is accurate ( y1 = y⋆ 
+
+> 1
+
+), the bridged condition collapses to the original configuration: 
+
+˜c = y⋆ 
+
+> 1
+
++ ( c − y⋆ 
+
+> 1
+
+) ≡ c, (3) thereby restoring q2(˜ c) back to its original condition q2(c).Consequently, the terminal ground truth y⋆ 
+
+> 2
+
+and its verifica-tion metric remain valid without additional labeling. When 
+
+y1̸ = y⋆ 
+
+> 1
+
+, the prediction error shifts the successor parameter, yielding ˜c − c = y1 − y⋆
+
+> 1
+
+̸ = 0 . This shift alters the condition specified in q2 and can lead to an incorrect final answer. To ensure task integrity, we further filter the composed samples via automated verification to rule out possible intermediate answer leakage and shortcut solutions that bypass q1 (see Appendix A.3). 
+
+An Example 
+
+Figure 2 illustrates a concrete instance bridging Visual Count-ing and STEM Reasoning . The precursor task presents a chess-board image I1 and queries the count of queens ( y⋆ 
+
+> 1
+
+= 2 ). The successor task provides a geometric diagram I2 with ∠B =62 ◦ (hence c = 62 ) and queries ∠CAO .Applying Eq. (1) yields ∆ = 62 − 2 = 60 , transforming the successor condition into ∠B = ˜ c◦ where ˜c = y1 + 60 .The model must correctly count the two queens to recover 
+
+∠B = 62 ◦, from which it deduces the final answer y2 = 28 ◦.
+
+3.2. Compose Reinforcement Learning 
+
+Answering compositional multimodal queries Qcomp re-quires a model to coordinate multi-step reasoning, ac-curately ground intermediate visual evidence, and propa-gate correct variable values across subtasks. We optimize these capabilities via Group Sequence Policy Optimization (GSPO) [91] with a new reward design that combines inter-mediate and terminal outcome supervision. 
+
+Policy Optimization. Given a compositional query 
+
+Qcomp ∈ D comp , the model generates a reasoning trajectory 
+
+o that includes the intermediate reasoning path, the precur-sor answer y1, and the terminal answer y2. For each input 
+
+Qcomp , GSPO samples a group of G candidate trajectories 
+
+{o1, o 2, . . . , o G} from the previous policy πθold and then op-timizes the current policy πθ by maximizing 
+
+JGSPO (θ) = E Qcomp ∼D comp  
+
+> {oi}Gi=1 ∼πθold (·| Qcomp )
+
+"
+
+1
+
+G
+
+> G
+
+X
+
+> i=1
+
+
+
+min 
+
+n
+
+ρi(θ)Ai,
+
+clip  ρi(θ), 1 − ε, 1 + εAi
+
+o
+
+− β D KL 
+
+ πθ ∥ πref 
+
+#
+
+,
+
+(4) where ρi(θ) = exp 
+
+ 1
+
+> |oi|
+
+P|oi| 
+
+> t=1
+
+log πθ (oi,t |Qcomp ,o i,<t ) 
+
+> πθold (oi,t |Qcomp ,o i,<t )
+
+
+
+denotes the sequence-level importance weight of trajectory 
+
+oi between the current policy πθ and the sampling pol-icy πθold . Hyper-parameters ε and β control the clipping range of importance sampling ratio and the weight of KL penalty [42, 84], respectively. The estimated advantage Ai
+
+of each trajectory oi is computed by standardizing its scalar reward Ri against the group statistics: 
+
+Ai = Ri − mean  {R1, . . . , R G}
+
+std  {R1, . . . , R G} + δ . (5) Here, Ri is evaluated using a rule-based verifier to mitigate reward hacking [17, 70] and δ > 0 is a small constant en-suring numerical stability. In our setup, we set β = 0 to allow more flexible policy updates and apply a soft over-long penalty [84] whose magnitude increases linearly as the sequence length approaches the context limit. 
+
+Intermediate Supervision. Standard reinforcement learn-ing paradigms for visual reasoning typically rely on sparse, outcome-only feedback evaluated strictly on the final pre-diction y2. However, in sequential compositional tasks, ter-minal failure may stem from precursor errors ( y1̸ = y⋆ 
+
+> 1
+
+), which perturb the successor condition ( ˜c̸ = c) and com-pound downstream reasoning collapse. Evaluating solely on y2 exacerbates the reward assignment challenge, as the policy cannot differentiate whether a failure occurred when answering q1 or q2.Benefiting from our data curation (Sec. 3.1), the refer-ence ground-truth y⋆ 
+
+> 1
+
+for the precursor query q1 is inher-ently preserved and verified. We exploit this property to in-troduce intermediate answer supervision without requiring human annotation. For each sampled rollout oi, we parse the intermediate prediction y1 and the final prediction y2,4Preprint formulating the compositional scalar reward Ri as: 
+
+Ri = (1 − λfmt )
+
+h
+
+(1 − λmid )Rterm (y2, y ⋆ 
+
+> 2
+
+)+ λmid Rmid (y1, y ⋆ 
+
+> 1
+
+)
+
+i
+
++ λfmt Rfmt (oi).
+
+(6) where λmid ∈ [0 , 1] balances the intermediate and terminal answer rewards, and λfmt ∈ [0 , 1] controls the proportion of the total reward assigned to format compliance. 
+
+Reward Design. Following the success of verifiable re-wards in RL [17, 62, 74], we use rule-based rewards to evaluate model output. For answer extraction, we require the model to output the intermediate prediction y1 within 
+
+<q1_answer></q1_answer> and the terminal predic-tion y2 within \boxed{} in the training prompt (in Ap-pendix B.1). Both predictions are evaluated against their ground-truth answers using task-specific verifiers: 
+
+Rmid (y1, y ⋆ 
+
+> 1
+
+) = Verifier q1 (y1, y ⋆ 
+
+> 1
+
+),Rterm (y2, y ⋆ 
+
+> 2
+
+) = Verifier q2 (y2, y ⋆ 
+
+> 2
+
+), (7) where Verifier qj denotes the rule-based verifier for subtask 
+
+qj designed by Sarch et al. [59]. For binary-scored tasks, it returns 1 if the extracted prediction is correct under the task-specific matching or numerical-tolerance rules, and 0
+
+otherwise. Tasks with graded evaluation retain their corre-sponding scoring functions. An extraction failure assigns zero reward to the affected answer component. The format reward Rfmt (oi) evaluates compliance with the expected output structure. When the structure is invalid, both answer rewards are set to zero. Together, these com-ponents provide a training signal that rewards intermediate, terminal task correctness, and format compliance. 
+
+# 4. Experiments 
+
+4.1. Experimental Setting 
+
+Training Setup. We conduct experiments across two mul-timodal foundation models: Qwen3-VL-2B-Instruct 
+
+and Qwen3-VL-4B-Instruct [3]. Policy optimization is performed via GSPO [91] with a group size G = 8 and an importance sampling clipping threshold ε = 3 × 10 −4. We adopt an initial learning rate of 1 × 10 −6 scheduled with a cosine decay and 40 warm-up steps, alongside gradient norm clipping set to 1.0. We enable intermediate supervi-sion after the warm-up to mitigate early advantage spikes. The global batch size is configured to 256. Rollouts are sampled with temperature 1.0, top-p = 1 .0, and a maxi-mum context completion budget of 8,192 tokens. Follow-ing the reward balancing convention in Sarch et al. [59], we set the format reward weight λfmt = 0 .2 and interme-diate answer supervision weight λmid = 0 .25 in Eq. (6). We train Qwen3-VL-2B-Instruct for 352 steps and the larger Qwen3-VL-4B-Instruct for 176 steps. For the 2B model, we train on 8 × NVIDIA A800-80GB GPUs, while the 4B model is trained on 8 × NVIDIA H100 GPUs. 
+
+Evaluation Benchmarks. We evaluate ComposeRL mod-els across two primary dimensions. (i) Compositional Depth Generalization : To examine whether explicit de-pendency training facilitates compositional reasoning and generalizes to deeper reasoning horizons, we construct three dedicated evaluation splits in ComposeVQA (see Fig. 2): a depth-2 compositional split covering all pairwise permuta-tions across the 5 atomic capability domains ( N = 5000 ), a depth-3 split chaining three heterogeneous atomic sub-tasks ( N = 5000 ), and a depth-4 split extending the chain to four subtasks ( N = 3000 ). We report the accu-racy on the terminal answer. (ii) Out-of-Domain (OOD) Generalization : To verify that compositional optimiza-tion enhances fundamental domain capabilities, we bench-mark models across four distinct visual reasoning cate-gories: (a) STEM Reasoning : MMMU-Pro [86] (4-option, 10-option, and Vision-only splits), MathVista [45], Math-Vision [73], and MathVerse [89]; (b) General VQA : Real-WorldQA [78] and MMStar [8]; (c) Chart & Document Un-derstanding : DocVQA [50], ChartQAPro [49], and Charxiv (RQ split) [75]; and (d) Visual Grounding & Counting :CountBenchQA [55]. For inference across all evaluation benchmarks, we draw one rollout per sample using temperature 0.6, top-p = 1 .0,and an expanded output up to 16,384 tokens to accommo-date deep reasoning paths, reporting mean@1 accuracy. 
+
+Baselines. We compare against four representative base-lines: (i) Zero-shot : the initial instruction-tuned checkpoint evaluated directly without reinforcement learning; (ii) Flat-RL : model trained on the identical set of atomic tasks pre-sented independently without cross-capability dependen-cies for the same training steps; (iii) ComposeRL w/o In-termediate Supervision : our compositional training opti-mized solely with terminal feedback (set λmid = 0 ); and (iv) Frontier model GPT-6.1-Terra , providing an external calibration of current state-of-the-art multimodal reasoning on compositional tasks. 
+
+4.2. Main Results 
+
+Compositional Depth Generalization. Tab. 1 evalu-ates model performance as reasoning depth increases from single-capability tasks to cross-capability compositional tasks. Under the zero-shot setting, base models exhibit a severe performance collapse as composition depth in-creases: while scaling model size from 2B to 4B improves single-capability accuracy (from 7.72% to 31.99%), accu-racy on depth-2 queries remains below 6% and drops to near zero beyond depth-2. Flat-RL masters individual capability tasks but fails to resolve compositional ones, losing roughly half of its single-task accuracy on depth-2 queries and de-grading further on longer chains. In contrast, ComposeRL 5Preprint 
+
+Table 1. Main evaluation results on ComposeVQA. Models are evaluated across single atomic capability tasks and cross-capability tasks under different compositional depths. For GPT-6.1-Terra, evaluations are conducted under zero-shot settings. All reported metrics are mean@1 accuracy (%). Best results in each column are in bold .                                                                                                            
+
+> Method Single-Capability Cross-Capability Overall Chart & OCR Grounding & Counting Knowledge & Recognition Spatial & Action STEM Avg. Depth-2 Depth-3 Depth-4 Avg. Avg.
+> Qwen3-VL-2B-Instruct
+> Zero-shot 11.11 6.24 7.17 4.54 9.53 7.72 4.61 0.53 0.07 1.74 4.73 Flat-RL 61.80 67.46 69.40 37.29 63.00 59.79 30.40 23.65 16.37 23.47 41.63 ComposeRL w/o Inter. Sup. 62.30 62.97 65.90 36.54 64.11 58.36 46.56 39.74 32.17 39.49 48.93 ComposeRL 63.51 66.18 67.84 37.78 66.29 60.32 48.96 41.23 35.44 41.88 51.10
+> Qwen3-VL-4B-Instruct
+> Zero-shot 38.55 46.83 40.22 13.27 21.10 31.99 5.12 1.38 0.67 2.39 17.19 Flat-RL 65.60 68.05 66.00 41.11 68.10 61.77 33.74 27.62 21.50 27.62 44.70 ComposeRL w/o Inter. Sup. 65.33 66.25 71.68 39.06 69.90 62.44 54.64 49.67 45.40 49.90 56.17 ComposeRL 67.29 67.84 73.46 40.97 72.13 64.34 58.89 52.02 48.96 53.29 58.82
+> GPT-6.1-Terra 58.60 35.90 52.20 48.87 37.70 46.65 46.44 42.36 39.97 42.92 44.79
+
+markedly narrows this compositional gap across both model scales, achieving 48.96% (+18.56% over Flat-RL) for the 2B model and 58.89% (+25.15% over Flat-RL) for the 4B model on depth-2 tasks, respectively. Although trained ex-clusively on depth-2 tasks, ComposeRL generalizes directly to unseen depth-3 and depth-4 tasks: the 4B model achieves 52.02% on depth-3 and 48.96% on depth-4, outperform-ing zero-shot GPT-6.1-Terra . Similarly, the 2B model reaches 41.23% on depth-3 and 35.44% on depth-4, nearly doubling Flat-RL. 
+
+Impact of Intermediate Supervision. Incorporating in-termediate answer supervision consistently elevates perfor-mance across all compositional depths and model scales over outcome-only ComposeRL training, raising overall ac-curacy to 51.10% on the 2B model (+2.17%) and 58.82% on the 4B model (+2.65%). Notably, these gains amplify with model capacity, boosting the accuracy of the 4B model by +4.25% on depth-2 tasks, +2.35% on depth-3 tasks and +3.56% on depth-4 tasks. We attribute this improvement to mitigating reward assignment ambiguity along sequen-tial trajectories. Under outcome-only rewards, any down-stream error penalizes the entire rollout even when the pre-cursor subtask is solved correctly. By assigning partial re-ward to verified intermediate answers, ComposeRL protects valid precursor reasoning and stabilizes variable propaga-tion across deeper reasoning, which is further supported by the higher intermediate match rates in Fig. 3 (a). 
+
+Preservation of Atomic Capabilities. A natural question is whether optimizing for cross-capability composition com-promises proficiency on atomic tasks. As shown in the left columns of Tab. 1, ComposeRL preserves atomic perfor-mance and achieves the highest average single-capability accuracy across both scales (60.32% on the 2B model and 64.34% on the 4B model). Rather than creating a trade-off between atomic performance and compositional reasoning, compositional training yields positive transfer to tasks that inherently require multi-step reasoning. Specifically, Com-poseRL outperforms Flat-RL on domains requiring sym-bolic and quantitative reasoning, improving Chart & OCR by +1.71% and +1.69%, and STEM reasoning by +3.29% and +4.03% on the 2B and 4B models, respectively. 
+
+Table 2. Out-of-Domain generalization results across di-verse multimodal benchmarks. All results are reported on 
+
+Qwen3-VL-2B variants using mean@1 accuracy (%). Results marked with † are taken from [46].                                                  
+
+> Dimension Benchmark Qwen3-VL-2B Base Flat-RL ComposeRL w/o Inter. Sup. ComposeRL
+> STEM MMMU-Pro avg 33.74 †37.92 39.02 39.98
+> MathVista mini 48.00 †66.60 68.80 70.40
+> MathVision TEST 14.87 †23.36 29.01 30.59
+> MathVerse mini 31.12 †36.27 43.60 45.41
+> General VQA RealWorldQA 57.78 †61.31 58.04 58.54 MMStar 52.80 †54.87 60.00 62.20
+> Chart / Doc Understanding DocVQA VAL 56.50 †88.67 88.29 87.88 ChartQAPro 22.35 22.25 23.40 24.68
+> Charxiv (RQ) 26.70 †27.30 28.70 30.45
+> Grounding CountBenchQA 83.30 †82.69 84.52 84.67 Average 42.72 50.12 52.34 53.48
+
+Out-of-Domain Generalization. To verify that Com-poseRL improves general visual reasoning rather than over-fitting to synthetic data, we evaluate models across ten mul-timodal out-of-domain benchmarks in Tabs. 2 and 3. On 
+
+Qwen3-VL-4B , ComposeRL achieves an average score of 61.13%, outperforming both Flat-RL and the base model. This advantage holds consistently on the 2B scale and across capability dimensions, indicating that ComposeRL enhances generalizable reasoning rather than overfitting to synthetic data. Notably, while ComposeRL maintains com-petitive performance on document understanding and real-world VQA benchmarks, its gains are most pronounced on 6Preprint 
+
+Table 3. Out-of-Domain generalization results across di-verse multimodal benchmarks. All results are reported on 
+
+Qwen3-VL-4B variants using mean@1 accuracy (%). Results marked with † are taken from [46].                                                  
+
+> Dimension Benchmark Qwen3-VL-4B Base Flat-RL ComposeRL w/o Inter. Sup. ComposeRL
+> STEM MMMU-Pro avg 51.20 †48.77 50.60 51.83
+> MathVista mini 56.90 †77.40 75.70 78.10
+> MathVision TEST 33.78 †39.57 43.62 46.25
+> MathVerse mini 45.61 †50.99 54.42 56.89
+> General VQA RealWorldQA 68.24 †68.76 68.63 67.82 MMStar 58.93 †64.60 65.60 66.74
+> Chart / Doc Understanding DocVQA VAL 65.04 †85.29 83.61 84.28 ChartQAPro 31.45 31.07 31.06 32.50
+> Charxiv (RQ) 33.10 †37.80 39.40 41.24
+> Grounding CountBenchQA 82.89 †82.69 84.73 85.64 Average 52.71 58.69 59.74 61.13
+
+reasoning-intensive benchmarks such as MathVision, Math-Verse, and Charxiv. We hypothesize that these improve-ments stem from structured cross-capability coordination during training: requiring the policy to ground visual evi-dence, extract symbolic quantities, and propagate them into downstream conditions, which acts as an implicit regular-izer against narrow task-format overfitting, thereby trans-ferring more effectively to complex unseen benchmarks. 
+
+4.3. Ablation Study 
+
+Ablation on λmid . To investigate how the strength of in-termediate supervision impacts compositional learning, we vary λmid while keeping all other hyper-parameters fixed, and evaluate the models across all depth tests. Tab. 4 shows the result. Increasing λmid from 0.1 to 0.25 yields consis-tent improvements across all settings. Moreover, the per-formance gain grows monotonically with reasoning depth, confirming that intermediate supervision becomes critical as dependency chains lengthen. Further increasing λmid to 
+
+0.5 reduces accuracy at all evaluated depths. This decline may reflect reduced emphasis on final-answer correctness as more reward weight is assigned to intermediate answers. Therefore, we choose λmid = 0 .25 in our main result, which provides sufficient reward assignment without compromis-ing end-to-end variable propagation. 
+
+Table 4. Performance comparison of different values of λmid .
+
+We report average accuracy using Qwen3-VL-2B-Instruct 
+
+trained by ComposeRL. 
+
+λmid Depth-1 (avg.) Depth-2 Depth-3 Depth-4 0.1 59.18% 47.67% 39.56% 32.42% 0.25 60.32% 48.96% 41.23% 35.44% 0.5 58.54% 46.93% 39.01% 31.30% 
+
+Ablation on computation cost. In our main experiments, ComposeRL achieves substantial improvements over the Flat-RL under a matched expected output-token budget. To account for potential discrepancies in input compute and data exposure, we profile the training statistics of 
+
+Qwen3-VL-2B in Tab. 5. The wall-clock training time increases by approximately 1.49 × and total input tokens nearly double. This input-token expansion stems directly from our compositional task formulation: each sample con-catenates two distinct visual contexts and questions into a single query, thereby exposing the policy to twice as many atomic tasks per optimization step. To decouple the bene-fit of explicit cross-capability dependencies from increased input-token consumption and doubled atomic sample expo-sure, we further train an exposure-matched baseline, Flat-RL (2 × steps), by doubling the training steps of Flat-RL. As reported in Tab. 6, scaling Flat-RL to 2× steps yields only marginal gains: Depth-1 (avg.) improves by +1 .23% ,Depth-2 increases by +1 .06% , and Depth-3 barely moves by +0 .46% . In contrast, ComposeRL outperforms Flat-RL (2× steps) on all compositional tests, while matching its single-capability accuracy. The results show that, under the evaluated budgets, doubling Flat-RL’s training steps does not close the compositional accuracy gap. 
+
+Table 5. Input token counts and wall-clock time for training 
+
+Qwen3-VL-2B over 352 optimization steps under a matched ex-pected output-token budget. Metric Flat-RL ComposeRL Ratio Input tokens 1.05 B 2.00 B 1.90 ×
+
+Wall-clock time 39 .50 h 58 .81 h 1.49 ×
+
+The necessity of data curation. To verify that the gains in compositional reasoning come from explicit data curation rather than simply adapting to a two-image input-output for-mat, we train a Concat-RL baseline that directly concate-nates the same paired images and questions under the identi-cal setup, but without any dependency linking the two tasks. As shown in Tab. 6, Concat-RL performs poorly across all settings, even worse than Flat-RL training on the original dataset. Without an explicit causal bridge, simply packing two unrelated tasks into one prompt introduces cross-image interference rather than compositional reasoning. These re-sults confirm that our data curation is essential for unlocking compositional visual reasoning. 
+
+Table 6. Ablation on training budget and data curation. Method Depth-1 (avg.) Depth-2 Depth-3 Depth-4 Flat-RL 59.79% 30.40% 23.65% 16.37% Flat-RL ( 2× steps) 61.02% 31.46% 24.11% 15.89% Concat-RL 52.38% 17.50% 8.29% 6.66% ComposeRL 60.32% 48.96% 41.23% 35.44% 
+
+7Preprint Flat-RL ComposeRL         
+
+> 0% 10% 20% 30% 40% 50% 60% 70%
+> Match Rate
+> 29.60% 49.90% 35.80% 62.70%
+> 040 80 120 160 020 40 60 80
+> Accuracy (%)
+> Warm-up
+> 040 80 120 160
+> Warm-up
+> Training Steps
+
+(a) Depth-3 Intermediate Accuracy (b) ComposeRL w/o Inter. Sup. (c) ComposeRL              
+
+> Qwen3-VL-2B Qwen3-VL-4B Acc of qcomp Acc of q1
+> Figure 3. (a) Intermediate answer match rates for Flat-RL and ComposeRL across Depth-3 test rollouts, where both intermediate pre-dictions must match ground-truth. (b) & (c) Training accuracy on q1and qcomp without and with intermediate process supervision on
+> Qwen3-VL-4B , respectively. Gray shading marks the shared 40-step warm-up.
+
+# 5. Analysis 
+
+5.1. Why ComposeRL is Effective 
+
+We attribute the effectiveness of ComposeRL to two com-plementary factors: structured multi-step reasoning induced by dependency-based data construction, and optimization driven by intermediate supervision. 
+
+Structured Compositional Reasoning. Training on Com-poseVQA encourages the model to decompose composi-tional queries into explicit, causally ordered stages rather than treating subtasks independently. Qualitatively (see Appendix C), ComposeRL follows a structured solve-and-bridge execution pattern: it resolves each sub-problem in sequence, explicitly evaluates the bridge constraint, and propagates the updated condition before attempting the next stage. In contrast, Flat-RL frequently violates causal de-pendencies. Models often answer downstream subtasks us-ing default visual cues before computing the required inter-mediate parameters, or failing to propagate resolved values across steps. Quantitatively, as shown in Fig. 3 (a), across all depth-3 test rollouts, ComposeRL resolves both interme-diate variables in 49 .90% of samples on Qwen3-VL-2B 
+
+and 62 .70% on Qwen3-VL-4B , compared to 29 .60% and 
+
+35 .80% for Flat-RL, respectively. 
+
+Explicit Intermediate Process Supervision. While com-positional tasks teach the model how to chain subtasks, in-termediate answer supervision ensures reliable optimization across steps. Fig. 3 (b) and Fig. 3 (c) compare the training accuracy of q1 and the compositional query qcomp with and without intermediate supervision at each training step. Un-der terminal rewards, the accuracy of q1 saturates around 
+
+75% , keeping the end-to-end qcomp accuracy approaching 
+
+60% . In contrast, by incorporating direct reward supervi-sion on y1, ComposeRL improves q1 accuracy past 80% ,which in turn raises overall composite accuracy to 65% .                    
+
+> Table 7. The comparison of pass @8 accuracy across composi-tional depths on ComposeVQA.
+> Model Method Depth-2 Depth-3 Depth-4
+> Qwen3-VL-2B Flat-RL 56.82% 48.84% 30.60% ComposeRL 71.72% 65.38% 57.30% Qwen3-VL-4B Flat-RL 60.44% 55.95% 48.20% ComposeRL 74.76% 70.17% 64.16%
+
+5.2. Test-Time Scaling 
+
+A central question in reinforcement learning for reasoning is whether policy optimization merely sharpens the output distribution around pre-existing solution paths or genuinely expands the model’s reasoning capability boundary under larger inference budgets. To investigate this, we evaluate test-time scaling by sampling k = 8 rollouts per query and reporting pass @8 accuracy across compositional depths. As shown in Tab. 7, ComposeRL substantially outperforms Flat-RL across all compositional depths and both model scales under pass @8 , gaining +14 .90% to +26 .70% on Qwen3-VL-2B and +14 .22% to +15 .96% on Qwen3-VL-4B. We attribute this persistent gap at pass @8 to the struc-tural properties of dependency-based compositional reason-ing. Consequently, additional rollouts from Flat-RL largely explore unconditioned visual guesses rather than valid tra-jectories, limiting the gains from repeated sampling. In contrast, by coupling compositional training with interme-8Preprint diate supervision, ComposeRL preserves trajectory diver-sity without entropy collapse and consistently unlocks valid compositional paths across deeper reasoning horizons. 
+
+# 6. Conclusion 
+
+In this paper, we show that improving compositional rea-soning in MLLMs requires training on tasks with explicit dependencies rather than simply scaling multi-task data. We introduce ComposeVQA, which constructs compositional tasks via parameter bridging, and ComposeRL, which re-inforces intermediate reasoning steps using rule-based an-swer verification. Empirically, they substantially narrow the compositional accuracy gap. Moreover, models trained only on depth-2 tasks generalize to more complex tasks and im-prove out-of-distribution performance. This paradigm in-forms compositional benchmark design and offers a simple, scalable recipe for training models that generalize across reasoning depths. Future work includes extending this framework to open-ended reasoning with learned process rewards and scaling compositional tasks to video, 3D, and interactive environments. 
+
+# LLM Usage Statement 
+
+In this study, large language models were used to improve the readability and clarity of text originally written by the authors, as well as to generate code and content for dataset construction. All AI-generated and AI-assisted outputs were thoroughly reviewed, verified, and approved by the authors. The authors take full responsibility for the content, originality, and accuracy of this manuscript. 
+
+# References 
+
+[1] Manoj Acharya, Kushal Kafle, and Christopher Kanan. Tal-lyQA: Answering Complex Counting Questions. AAAI , 33 (01):8076–8084, 2019. S2 [2] Saraswathy Amjith. Self-questioning vision-language mod-els: Reinforcement learning for compositional visual reason-ing, 2026. 2 [3] Shuai Bai, Yuxuan Cai, Ruizhe Chen, Keqin Chen, Xionghui Chen, Zesen Cheng, Lianghao Deng, Wei Ding, Chang Gao, Chunjiang Ge, Wenbin Ge, Zhifang Guo, Qidong Huang, Jie Huang, Fei Huang, Binyuan Hui, Shutong Jiang, Zhao-hai Li, Mingsheng Li, Mei Li, Kaixin Li, Zicheng Lin, Jun-yang Lin, Xuejing Liu, Jiawei Liu, Chenglong Liu, Yang Liu, Dayiheng Liu, Shixuan Liu, Dunjie Lu, Ruilin Luo, Chenxu Lv, Rui Men, Lingchen Meng, Xuancheng Ren, Xingzhang Ren, Sibo Song, Yuchong Sun, Jun Tang, Jianhong Tu, Jian-qiang Wan, Peng Wang, Pengfei Wang, Qiuyue Wang, Yux-uan Wang, Tianbao Xie, Yiheng Xu, Haiyang Xu, Jin Xu, Zhibo Yang, Mingkun Yang, Jianxin Yang, An Yang, Bowen Yu, Fei Zhang, Hang Zhang, Xi Zhang, Bo Zheng, Humen Zhong, Jingren Zhou, Fan Zhou, Jing Zhou, Yuanzhi Zhu, and Ke Zhu. Qwen3-vl technical report. arXiv preprint arXiv:2511.21631 , 2025. 2, 5 [4] Hunar Batra, Haoqin Tu, Hardy Chen, Yuanze Lin, Cihang Xie, and Ronald Clark. SpatialThinker: Reinforcing 3D Reasoning in Multimodal LLMs via Spatial Rewards. arXiv preprint arXiv:2511.07403v1 , 2025. S2 [5] Ben Bogin, Shivanshu Gupta, Matt Gardner, and Jonathan Berant. COVR: A test-bed for visually grounded compo-sitional generalization with real images. In EMNLP , pages 9824–9846, 2021. 1 [6] Jie Cao and Jing Xiao. An Augmented Benchmark Dataset for Geometric Question Answering through Dual Paral-lel Text Encoding. In Proceedings of the 29th Inter-national Conference on Computational Linguistics , pages 1511–1520. International Committee on Computational Lin-guistics, 2022. S2 [7] Kaiyuan Eric Chen, Shuangyu Xie, Zehan Ma, Pannag San-keti, and Ken Goldberg. Robo2VLM: Improving Visual Question Answering using Large-Scale Robot Manipulation Data. In NeurIPS . Curran Associates, Inc., 2025. S2 [8] Lin Chen, Jinsong Li, Xiaoyi Dong, Pan Zhang, Yuhang Zang, Zehui Chen, Haodong Duan, Jiaqi Wang, Yu Qiao, Dahua Lin, and Feng Zhao. Are we on the right way for evaluating large vision-language models? In NeurIPS , 2024. 5[9] Ido Cohen, Daniela Gottesman, Mor Geva, and Raja Giryes. Performance Gap in Entity Knowledge Extraction Across Modalities in Vision Language Models. In ACL , pages 29095–29108. Association for Computational Linguistics, 2025. S2 [10] Ganqu Cui, Lifan Yuan, Zefan Wang, Hanbin Wang, Yuchen Zhang, Jiacheng Chen, Wendi Li, Bingxiang He, Yuchen Fan, Tianyu Yu, Qixin Xu, Weize Chen, Jiarui Yuan, Huayu Chen, Kaiyan Zhang, Xingtai Lv, Shuo Wang, Yuan Yao, Xu Han, Hao Peng, Yu Cheng, Zhiyuan Liu, Maosong Sun, Bowen Zhou, and Ning Ding. Process reinforcement through implicit rewards. Transactions on Machine Learning Re-search , 2026. 2 [11] Matt Deitke, Christopher Clark, Sangho Lee, Rohun Tri-pathi, Yue Yang, Jae Sung Park, Mohammadreza Salehi, Niklas Muennighoff, Kyle Lo, Luca Soldaini, Jiasen Lu, Taira Anderson, Erin Bransom, Kiana Ehsani, Huong Ngo, YenSung Chen, Ajay Patel, Mark Yatskar, Chris Callison-Burch, Andrew Head, Rose Hendrix, Favyen Bastani, Eli VanderBilt, Nathan Lambert, Yvonne Chou, Arnavi Chheda, Jenna Sparks, Sam Skjonsberg, Michael Schmitz, Aaron Sarnat, Byron Bischoff, Pete Walsh, Chris Newell, Piper Wolters, Tanmay Gupta, Kuo-Hao Zeng, Jon Borchardt, Dirk Groeneveld, Crystal Nam, Sophie Lebrecht, Caitlin Wit-tlif, Carissa Schoenick, Oscar Michel, Ranjay Krishna, Luca Weihs, Noah A. Smith, Hannaneh Hajishirzi, Ross Girshick, Ali Farhadi, and Aniruddha Kembhavi. Molmo and PixMo: Open Weights and Open Data for State-of-the-Art Vision-Language Models. In CVPR , pages 91–104, 2025. S2 [12] Yihe Deng, Hritik Bansal, Fan Yin, Nanyun Peng, Wei Wang, and Kai-Wei Chang. OpenVLThinker: Complex vision-language reasoning via iterative SFT-RL cycles. In 
+
+NeurIPS , 2025. 2 
+
+9Preprint 
+
+[13] Nouha Dziri, Ximing Lu, Melanie Sclar, Xiang Lorraine Li, Liwei Jiang, Bill Yuchen Lin, Sean Welleck, Peter West, Chandra Bhagavatula, Ronan Le Bras, Jena D. Hwang, Soumya Sanyal, Xiang Ren, Allyson Ettinger, Zaid Har-chaoui, and Yejin Choi. Faith and fate: Limits of transform-ers on compositionality. In NeurIPS , 2023. 2 [14] Jiahui Gao, Renjie Pi, Jipeng Zhang, Jiacheng Ye, Wanjun Zhong, Yufei Wang, Lanqing Hong, Jianhua Han, Hang Xu, Zhenguo Li, and Lingpeng Kong. G-LLaVA: Solving Ge-ometric Problem with Multi-Modal Large Language Model. In ICLR , 2025. S2 [15] Yash Goyal, Tejas Khot, Douglas Summers-Stay, Dhruv Ba-tra, and Devi Parikh. Making the V in VQA Matter: Ele-vating the Role of Image Understanding in Visual Question Answering. In CVPR , 2017. S2 [16] Xinyi Gu, Jiayuan Mao, Zhang-Wei Hong, Zhuoran Yu, Pengyuan Li, Dhiraj Joshi, Rogerio Feris, and Zexue He. Composition-grounded data synthesis for visual reasoning. In ICLR , 2026. 2 [17] Daya Guo, Dejian Yang, Haowei Zhang, Junxiao Song, Peiyi Wang, Qihao Zhu, Runxin Xu, Ruoyu Zhang, Shirong Ma, Xiao Bi, et al. Deepseek-r1: Incentivizing reasoning ca-pability in llms via reinforcement learning. arXiv preprint arXiv:2501.12948 , 2025. 1, 2, 4, 5 [18] Danna Gurari, Qing Li, Abigale J. Stangl, Anhong Guo, Chi Lin, Kristen Grauman, Jiebo Luo, and Jeffrey P. Bigham. VizWiz Grand Challenge: Answering Visual Questions From Blind People. In CVPR , 2018. S2 [19] Wei He, Zhiheng Xi, Wanxu Zhao, Xiaoran Fan, Yi-wen Ding, Zifei Shan, Tao Gui, Qi Zhang, and Xuanjing Huang. Distill Visual Chart Reasoning Ability from LLMs to MLLMs. In Findings of EMNLP , pages 3224–3250, 2025. S2 [20] Xuehai He, Yichen Zhang, Luntian Mou, Eric Xing, and Pengtao Xie. PathVQA: 30000+ Questions for Medical Vi-sual Question Answering. arXiv preprint arXiv:2003.10286 ,2020. S2 [21] Yu He, Yingxi Li, Yifei Wang, and Ellen Vitercik. Compo-sitional reasoning in language models under reinforcement learning post-training. arXiv preprint arXiv:2609.19465 ,2026. 2 [22] Hang Hua, Yunlong Tang, Ziyun Zeng, Liangliang Cao, Zhengyuan Yang, Hangfeng He, Chenliang Xu, and Jiebo Luo. Mmcomposition: Revisiting the compositionality of pre-trained vision-language models, 2024. 2 [23] Muye Huang, Han Lai, Xinyu Zhang, Wenjun Wu, Jie Ma, Lingling Zhang, and Jun Liu. EvoChart: A Benchmark and a Self-Training Approach Towards Real-World Chart Under-standing. AAAI , 39(4):3680–3688, 2025. S2 [24] Wenxuan Huang, Bohan Jia, Shaosheng Cao, Zheyu Ye, Fei zhao, Zhe Xu, Yao Hu, and Shaohui Lin. Vision-r1: Incen-tivizing reasoning capability in multimodal large language models. In ICLR , 2026. 2 [25] Drew A. Hudson and Christopher D. Manning. GQA: A New Dataset for Real-World Visual Reasoning and Compositional Question Answering. In CVPR , 2019. 1, S2 [26] Dieuwke Hupkes, Verna Dankers, Mathijs Mul, and Elia Bruni. Compositionality decomposed: how do neural net-works generalise? In IJCAI , 2020. 2 [27] Aaron Jaech, Adam Kalai, Adam Lerer, Adam Richard-son, Ahmed El-Kishky, Aiden Low, Alec Helyar, Alek-sander Madry, Alex Beutel, Alex Carney, Alex Iftimie, Alex Karpenko, Alex Tachard Passos, Alexander Neitz, Alexan-der Prokofiev, Alexander Wei, Allison Tam, Ally Ben-nett, Ananya Kumar, Andre Saraiva, Andrea Vallone, An-drew Duberstein, Andrew Kondrich, Andrey Mishchenko, Andy Applebaum, Angela Jiang, Ashvin Nair, Barret Zoph, Behrooz Ghorbani, Ben Rossen, Benjamin Sokolowsky, Boaz Barak, Bob McGrew, Borys Minaiev, Botao Hao, Bowen Baker, Brandon Houghton, Brandon McKinzie, Bry-don Eastman, Camillo Lugaresi, Cary Bassin, Cary Hud-son, Chak Ming Li, Charles de Bourcy, Chelsea Voss, Chen Shen, Chong Zhang, Chris Koch, Chris Orsinger, Christo-pher Hesse, Claudia Fischer, Clive Chan, Dan Roberts, Daniel Kappler, Daniel Levy, Daniel Selsam, David Do-han, David Farhi, David Mely, David Robinson, Dimitris Tsipras, Doug Li, Dragos Oprica, Eben Freeman, Eddie Zhang, Edmund Wong, Elizabeth Proehl, Enoch Cheung, Eric Mitchell, Eric Wallace, Erik Ritter, Evan Mays, Fan Wang, Felipe Petroski Such, Filippo Raso, Florencia Leoni, Foivos Tsimpourlas, Francis Song, Fred von Lohmann, Freddie Sulit, Geoff Salmon, Giambattista Parascandolo, Gildas Chabot, Grace Zhao, Greg Brockman, Guillaume Leclerc, Hadi Salman, Haiming Bao, Hao Sheng, Hart An-drin, Hessam Bagherinezhad, Hongyu Ren, Hunter Light-man, Hyung Won Chung, Ian Kivlichan, Ian O’Connell, Ian Osband, Ignasi Clavera Gilaberte, and Ilge Akkaya. Openai o1 system card. arXiv preprint arXiv:2412.16720 , 2024. 2 [28] Yiming Jia, Jiachen Li, Xiang Yue, Bo Li, Ping Nie, Kai Zou, and Wenhu Chen. VisualWebInstruct: Scaling up Mul-timodal Instruction Data through Web Search. In EMNLP ,pages 1373–1393. Association for Computational Linguis-tics, 2025. S2 [29] Mehran Kazemi, Hamidreza Alvari, Ankit Anand, Jialin Wu, Xi Chen, and Radu Soricut. GeomVerse: A Systematic Eval-uation of Large Models for Geometric Reasoning. arXiv preprint arXiv:2312.12241 , 2023. S2 [30] Aniruddha Kembhavi, Mike Salvato, Eric Kolve, Minjoon Seo, Hannaneh Hajishirzi, and Ali Farhadi. A Diagram is Worth a Dozen Images. In ECCV , pages 235–251, 2016. S2 [31] Aniruddha Kembhavi, Minjoon Seo, Dustin Schwenk, Jonghyun Choi, Ali Farhadi, and Hannaneh Hajishirzi. Are You Smarter Than a Sixth Grader? Textbook Question An-swering for Multimodal Machine Comprehension. In CVPR ,2017. S2 [32] Daniel Keysers, Nathanael Sch¨ arli, Nathan Scales, Hylke Buisman, Daniel Furrer, Sergii Kashubin, Nikola Momchev, Danila Sinopalnikov, Lukasz Stafiniak, Tibor Tihon, Dmitry Tsarkov, Xiao Wang, Marc van Zee, and Olivier Bousquet. Measuring compositional generalization: A comprehensive method on realistic data. In ICLR , 2020. 2 [33] Xin Lai, Junyi Li, Wei Li, Tao Liu, Tianjian Li, and Heng-shuang Zhao. Mini-o3: Scaling Up Reasoning Patterns and Interaction Turns for Visual Search. In ICLR , 2026. S2 
+
+10 Preprint 
+
+[34] Brenden Lake and Marco Baroni. Generalization without systematicity: On the compositional skills of sequence-to-sequence recurrent networks. In ICML , pages 2873–2882, 2018. 2 [35] Jason J. Lau, Soumya Gayen, Asma Ben Abacha, and Dina Demner-Fushman. A dataset of clinically generated visual questions and answers about radiology images. Scientific Data , 5:180251, 2018. S2 [36] Paul Lerner, Olivier Ferret, Camille Guinaudeau, Herv´ eLe Borgne, Romaric Besanc ¸on, Jose G. Moreno, and Jes´ us Lov´ on Melgarejo. ViQuAE, a Dataset for Knowledge-based Visual Question Answering about Named Entities. In 
+
+Proceedings of the 45th International ACM SIGIR Confer-ence on Research and Development in Information Retrieval ,pages 3108–3120, 2022. S2 [37] Ang Li, Charles Wang, Deqing Fu, Kaiyu Yue, Zikui Cai, Wang Bill Zhu, Ollie Liu, Peng Guo, Willie Neiswanger, Furong Huang, Tom Goldstein, and Micah Goldblum. Zebra-CoT: A Dataset for Interleaved Vision-Language Reasoning. In ICLR , 2026. S2 [38] Lei Li, Yuqi Wang, Runxin Xu, Peiyi Wang, Xiachong Feng, Lingpeng Kong, and Qi Liu. Multimodal ArXiv: A Dataset for Improving Scientific Comprehension of Large Vision-Language Models. In ACL , pages 14369–14387, 2024. S2 [39] Tianle Li, Jihai Zhang, Yongming Rao, and Yu Cheng. Un-veiling the compositional ability gap in vision-language rea-soning model. In NeurIPS , 2025. 2 [40] Hunter Lightman, Vineet Kosaraju, Yuri Burda, Harrison Ed-wards, Bowen Baker, Teddy Lee, Jan Leike, John Schulman, Ilya Sutskever, and Karl Cobbe. Let’s verify step by step. In 
+
+ICLR , 2024. 2 [41] Yuhong Liu, Beichen Zhang, Yuhang Zang, Yuhang Cao, Long Xing, Xiaoyi Dong, Haodong Duan, Dahua Lin, and Jiaqi Wang. Spatial-SSRL: Enhancing Spatial Understand-ing via Self-Supervised Reinforcement Learning. In CVPR ,pages 9570–9581, 2026. S2 [42] Zichen Liu, Changyu Chen, Wenjun Li, Penghui Qi, Tianyu Pang, Chao Du, Wee Sun Lee, and Min Lin. Understanding r1-zero-like training: A critical perspective. In COLM , 2025. 4[43] Ziyu Liu, Zeyi Sun, Yuhang Zang, Xiaoyi Dong, Yuhang Cao, Haodong Duan, Dahua Lin, and Jiaqi Wang. Visual-rft: Visual reinforcement fine-tuning. arXiv preprint arXiv:2503.01785 , 2025. 2 [44] Pan Lu, Liang Qiu, Jiaqi Chen, Tanglin Xia, Yizhou Zhao, Wei Zhang, Zhou Yu, Xiaodan Liang, and Song-Chun Zhu. IconQA: A New Benchmark for Abstract Diagram Under-standing and Visual Language Reasoning. In Proceed-ings of the Neural Information Processing Systems Track on Datasets and Benchmarks , 2021. S2 [45] Pan Lu, Hritik Bansal, Tony Xia, Jiacheng Liu, Chunyuan Li, Hannaneh Hajishirzi, Hao Cheng, Kai-Wei Chang, Michel Galley, and Jianfeng Gao. Mathvista: Evaluating mathemat-ical reasoning of foundation models in visual contexts. In 
+
+ICLR , 2024. 5 [46] Mao-Lin Luo, Zhe-Xu Wang, Zi-Hao Zhou, Bo Ye, Jian Zhao, Min-Ling Zhang, and Tong Wei. Rl forgets! towards continual policy optimization, 2026. 6, 7 [47] Junhua Mao, Jonathan Huang, Alexander Toshev, Oana Camburu, Alan L. Yuille, and Kevin Murphy. Generation and Comprehension of Unambiguous Object Descriptions. In CVPR , 2016. S2 [48] Ahmed Masry, Do Long, Jia Qing Tan, Shafiq Joty, and Ena-mul Hoque. ChartQA: A benchmark for question answer-ing about charts with visual and logical reasoning. In Find-ings of the Association for Computational Linguistics: ACL 2022 , pages 2263–2279, Dublin, Ireland, 2022. Association for Computational Linguistics. S2 [49] Ahmed Masry, Mohammed Saidul Islam, Mahir Ahmed, Aayush Bajaj, Firoz Kabir, Aaryaman Kartha, Md Tah-mid Rahman Laskar, Mizanur Rahman, Shadikur Rah-man, Mehrad Shahmohammadi, Megh Thakkar, Md Rizwan Parvez, Enamul Hoque, and Shafiq Joty. ChartQAPro: A more diverse and challenging benchmark for chart question answering. In ACL , pages 19123–19151, 2025. 2, 5 [50] Minesh Mathew, Dimosthenis Karatzas, and C. V. Jawahar. Docvqa: A dataset for vqa on document images. In WACV ,pages 2199–2208, 2021. 5 [51] Minesh Mathew, Viraj Bagal, Rub` en Tito, Dimosthenis Karatzas, Ernest Valveny, and C.V. Jawahar. Infographicvqa. In Proceedings of the IEEE/CVF Winter Conference on Ap-plications of Computer Vision (WACV) , pages 1697–1706, 2022. S2 [52] Fanqing Meng, Lingxiao Du, Zongkai Liu, Zhixiang Zhou, Quanfeng Lu, Daocheng Fu, Tiancheng Han, Botian Shi, Wenhai Wang, Junjun He, Kaipeng Zhang, Ping Luo, Yu Qiao, Qiaosheng Zhang, and Wenqi Shao. MM-Eureka: Exploring the Frontiers of Multimodal Reasoning with Rule-based Reinforcement Learning. arXiv preprint arXiv:2503.07365v2 , 2025. S2 [53] Fanqing Meng, Lingxiao Du, Zongkai Liu, Zhixiang Zhou, Quanfeng Lu, Tiancheng Han, Daocheng Fu, Kaipeng Zhang, Ping Luo, Yu Qiao, Jiaheng Zhang, Michael Qizhe Shieh, Qiaosheng Zhang, and Wenqi Shao. MM-eureka: To-ward stable multimodal reasoning via rule-based reinforce-ment learning with policy drift control. Transactions on Ma-chine Learning Research , 2026. 2 [54] OpenAI, Josh Achiam, Steven Adler, Sandhini Agarwal, Lama Ahmad, Ilge Akkaya, Florencia Leoni Aleman, Diogo Almeida, Janko Altenschmidt, Sam Altman, Shyamal Anad-kat, Red Avila, Igor Babuschkin, Suchir Balaji, Valerie Bal-com, Paul Baltescu, Haiming Bao, Mohammad Bavarian, Jeff Belgum, Irwan Bello, Jake Berdine, Gabriel Bernadett-Shapiro, Christopher Berner, Lenny Bogdonoff, Oleg Boiko, Madelaine Boyd, Anna-Luisa Brakman, Greg Brockman, Tim Brooks, Miles Brundage, Kevin Button, Trevor Cai, Rosie Campbell, Andrew Cann, Brittany Carey, Chelsea Carlson, Rory Carmichael, Brooke Chan, Che Chang, Fo-tis Chantzis, Derek Chen, Sully Chen, Ruby Chen, Ja-son Chen, Mark Chen, Ben Chess, Chester Cho, Casey Chu, Hyung Won Chung, Dave Cummings, Jeremiah Cur-rier, Yunxing Dai, Cory Decareaux, Thomas Degry, Noah Deutsch, Damien Deville, Arka Dhar, David Dohan, Steve Dowling, Sheila Dunning, Adrien Ecoffet, Atty Eleti, Tyna Eloundou, David Farhi, Liam Fedus, Niko Felix, Sim´ on Posada Fishman, Juston Forte, Isabella Fulford, Leo 
+
+11 Preprint 
+
+Gao, Elie Georges, Christian Gibson, Vik Goel, Tarun Gogi-neni, Gabriel Goh, Rapha Gontijo-Lopes, Jonathan Gordon, Morgan Grafstein, Scott Gray, Ryan Greene, Joshua Gross, Shixiang Shane Gu, Yufei Guo, Chris Hallacy, Jesse Han, Jeff Harris, Yuchen He, Mike Heaton, Johannes Heidecke, Chris Hesse, Alan Hickey, Wade Hickey, Peter Hoeschele, Brandon Houghton, Kenny Hsu, Shengli Hu, Xin Hu, Joost Huizinga, Shantanu Jain, Shawn Jain, Joanne Jang, Angela Jiang, Roger Jiang, Haozhun Jin, Denny Jin, Shino Jomoto, Billie Jonn, Heewoo Jun, Tomer Kaftan, Łukasz Kaiser, Ali Kamali, Ingmar Kanitscheider, Nitish Shirish Keskar, Tabarak Khan, Logan Kilpatrick, Jong Wook Kim, Christina Kim, Yongjik Kim, Jan Hendrik Kirchner, Jamie Kiros, Matt Knight, Daniel Kokotajlo, Łukasz Kondraciuk, An-drew Kondrich, Aris Konstantinidis, Kyle Kosic, Gretchen Krueger, Vishal Kuo, Michael Lampe, Ikai Lan, Teddy Lee, Jan Leike, Jade Leung, Daniel Levy, Chak Ming Li, Rachel Lim, Molly Lin, Stephanie Lin, Mateusz Litwin, Theresa Lopez, Ryan Lowe, Patricia Lue, Anna Makanju, Kim Mal-facini, Sam Manning, Todor Markov, Yaniv Markovski, Bianca Martin, Katie Mayer, Andrew Mayne, Bob Mc-Grew, Scott Mayer McKinney, Christine McLeavey, Paul McMillan, Jake McNeil, David Medina, Aalok Mehta, Jacob Menick, Luke Metz, Andrey Mishchenko, Pamela Mishkin, Vinnie Monaco, Evan Morikawa, Daniel Mossing, Tong Mu, Mira Murati, Oleg Murk, David M´ ely, Ashvin Nair, Rei-ichiro Nakano, Rajeev Nayak, Arvind Neelakantan, Richard Ngo, Hyeonwoo Noh, Long Ouyang, Cullen O’Keefe, Jakub Pachocki, Alex Paino, Joe Palermo, Ashley Pantuliano, Gi-ambattista Parascandolo, Joel Parish, Emy Parparita, Alex Passos, Mikhail Pavlov, Andrew Peng, Adam Perelman, Fil-ipe de Avila Belbute Peres, Michael Petrov, Henrique Ponde de Oliveira Pinto, Michael, Pokorny, Michelle Pokrass, Vitchyr H. Pong, Tolly Powell, Alethea Power, Boris Power, Elizabeth Proehl, Raul Puri, Alec Radford, Jack Rae, Aditya Ramesh, Cameron Raymond, Francis Real, Kendra Rim-bach, Carl Ross, Bob Rotsted, Henri Roussez, Nick Ryder, Mario Saltarelli, Ted Sanders, Shibani Santurkar, Girish Sas-try, Heather Schmidt, David Schnurr, John Schulman, Daniel Selsam, Kyla Sheppard, Toki Sherbakov, Jessica Shieh, Sarah Shoker, Pranav Shyam, Szymon Sidor, Eric Sigler, Maddie Simens, Jordan Sitkin, Katarina Slama, Ian Sohl, Benjamin Sokolowsky, Yang Song, Natalie Staudacher, Fe-lipe Petroski Such, Natalie Summers, Ilya Sutskever, Jie Tang, Nikolas Tezak, Madeleine B. Thompson, Phil Tillet, Amin Tootoonchian, Elizabeth Tseng, Preston Tuggle, Nick Turley, Jerry Tworek, Juan Felipe Cer´ on Uribe, Andrea Val-lone, Arun Vijayvergiya, Chelsea Voss, Carroll Wainwright, Justin Jay Wang, Alvin Wang, Ben Wang, Jonathan Ward, Jason Wei, CJ Weinmann, Akila Welihinda, Peter Welin-der, Jiayi Weng, Lilian Weng, Matt Wiethoff, Dave Willner, Clemens Winter, Samuel Wolrich, Hannah Wong, Lauren Workman, Sherwin Wu, Jeff Wu, Michael Wu, Kai Xiao, Tao Xu, Sarah Yoo, Kevin Yu, Qiming Yuan, Wojciech Zaremba, Rowan Zellers, Chong Zhang, Marvin Zhang, Shengjia Zhao, Tianhao Zheng, Juntang Zhuang, William Zhuk, and Barret Zoph. Gpt-4 technical report, 2024. 1 [55] Roni Paiss, Ariel Ephrat, Omer Tov, Shiran Zada, Inbar Mosseri, Michal Irani, and Tali Dekel. Teaching clip to count to ten. In ICCV , pages 3147–3157, 2023. 2, 5 [56] Runqi Qiao, Qiuna qiuna, Peiqing Yang, Yanzi Wang, Xi-aowan Wang, Enhui Wan, Guanting Dong, Shiqiang Lang, Sitong Zhou, Yida Xu, Yuchen Zeng, Jie Wang, Chong Sun, Chen Li, and Honggang Zhang. We-Math 2.0: A Versa-tile MathBook System for Incentivizing Visual Mathemati-cal Reasoning. In ICLR , 2026. S2 [57] Qwen Team. Qwen3.8-Max: A new bar for coding and cowork, 2026. 3 [58] Alec Radford, Jong Wook Kim, Chris Hallacy, Aditya Ramesh, Gabriel Goh, Sandhini Agarwal, Girish Sastry, Amanda Askell, Pamela Mishkin, Jack Clark, Gretchen Krueger, and Ilya Sutskever. Learning transferable visual models from natural language supervision. In ICML , pages 8748–8763. PMLR, 2021. 1 [59] Gabriel Sarch, Linrong Cai, Qunzhong Wang, Haoyang Wu, Danqi Chen, and Zhuang Liu. Vero: An open rl recipe for general visual reasoning. arXiv preprint arXiv:2604.04917 ,2026. 1, 2, 3, 5, S6 [60] Dustin Schwenk, Apoorv Khandelwal, Christopher Clark, Kenneth Marino, and Roozbeh Mottaghi. A-OKVQA: A Benchmark for Visual Question Answering Using World Knowledge. In ECCV , pages 146–162, 2022. S2 [61] Sanket Shah, Anand Mishra, Naganand Yadati, and Partha Pratim Talukdar. KVQA: Knowledge-Aware Visual Question Answering. AAAI , 33(01):8876–8884, 2019. S2 [62] Zhihong Shao, Peiyi Wang, Qihao Zhu, Runxin Xu, Junxiao Song, Xiao Bi, Haowei Zhang, Mingchuan Zhang, YK Li, Yang Wu, et al. Deepseekmath: Pushing the limits of math-ematical reasoning in open language models. arXiv preprint arXiv:2402.03300 , 2024. 5 [63] Haozhan Shen, Peng Liu, Jingcheng Li, Chunxin Fang, Yibo Ma, Jiajia Liao, Qiaoli Shen, Zilun Zhang, Kangjia Zhao, Qianqian Zhang, Ruochen Xu, and Tiancheng Zhao. Vlm-r1: A stable and generalizable r1-style large vision-language model. arXiv preprint arXiv:2504.07615 , 2025. 2 [64] Haozhan Shen, Shilin Yan, Hongwei Xue, Shuaiqi Lu, Xi-aojun Tang, Guannan Zhang, Tiancheng Zhao, and Jianwei Yin. Mm-condchain: A programmatically verified bench-mark for visually grounded deep compositional reasoning. 
+
+arXiv preprint arXiv:2603.12266 , 2026. 2 [65] Xiangxi Shi and Stefan Lee. Benchmarking Out-of-Distribution Detection in Visual Question Answering. In 
+
+Proceedings of the IEEE/CVF Winter Conference on Ap-plications of Computer Vision (WACV) , pages 5485–5495, 2024. S2 [66] Alex Su, Haozhe Wang, Weiming Ren, Fangzhen Lin, and Wenhu Chen. Pixel Reasoner: Incentivizing Pixel Space Reasoning via Curiosity-Driven Reinforcement Learning. In 
+
+NeurIPS , pages 8222–8251. Curran Associates, Inc., 2025. S2 [67] Yiyou Sun, Shawn Hu, Georgia Zhou, Ken Zheng, Hannaneh Hajishirzi, Nouha Dziri, and Dawn Song. Omega: Can llms reason outside the box in math? evaluating exploratory, com-positional, and transformative generalization. arXiv preprint arXiv:2506.18880 , 2025. 2 
+
+12 Preprint 
+
+[68] Huajie Tan, Yuheng Ji, Xiaoshuai Hao, Xiansheng Chen, Pengwei Wang, Zhongyuan Wang, and Shanghang Zhang. Reason-RFT: Reinforcement fine-tuning for visual reason-ing of vision language models. In NeurIPS , 2025. 2 [69] Core Team, Zihao Yue, Zhenru Lin, Yifan Song, Weikun Wang, Shuhuai Ren, Shuhao Gu, Shicheng Li, Peidian Li, Liang Zhao, Lei Li, Kainan Bao, Hao Tian, Hailin Zhang, Gang Wang, Dawei Zhu, Cici, Chenhong He, Bowen Ye, Bowen Shen, Zihan Zhang, Zihan Jiang, Zhix-ian Zheng, Zhichao Song, Zhenbo Luo, Yue Yu, Yudong Wang, Yuanyuan Tian, Yu Tu, Yihan Yan, Yi Huang, Xu Wang, Xinzhe Xu, Xingchen Song, Xing Zhang, Xing Yong, Xin Zhang, Xiangwei Deng, Wenyu Yang, Wenhan Ma, Wei-wei Lv, Weiji Zhuang, Wei Liu, Sirui Deng, Shuo Liu, Shi-mao Chen, Shihua Yu, Shaohui Liu, Shande Wang, Rui Ma, Qiantong Wang, Peng Wang, Nuo Chen, Menghang Zhu, Kangyang Zhou, Kang Zhou, Kai Fang, Jun Shi, Jinhao Dong, Jiebao Xiao, Jiaming Xu, Huaqiu Liu, Hongshen Xu, Heng Qu, Haochen Zhao, Hanglong Lv, Guoan Wang, Duo Zhang, Dong Zhang, Di Zhang, Chong Ma, Chang Liu, Can Cai, and Bingquan Xia. Mimo-vl technical report. arXiv preprint arXiv:2506.03569 , 2025. 2 [70] Kimi Team, Angang Du, Bofei Gao, Bowei Xing, Changjiu Jiang, Cheng Chen, Cheng Li, Chenjun Xiao, Chenzhuang Du, Chonghua Liao, et al. Kimi k1. 5: Scaling reinforcement learning with llms. arXiv preprint arXiv:2501.12599 , 2025. 4[71] Jingqi Tong, Jixin Tang, Hangcheng Li, Yurong Mou, Ming Zhang, Jun Zhao, Yanbo Wen, Fan Song, Jiahao Zhan, Yuyang Lu, Chaoran Tao, Zhiyuan Guo, Jizhou Yu, Tianhao Cheng, Zhiheng Xi, Changhao Jiang, Zhangyue Yin, Yining Zheng, Weifeng Ge, Guanhua Chen, Tao Gui, Xipeng Qiu, Qi Zhang, and Xuanjing Huang. Game-RL: Synthesizing Multimodal Verifiable Game Data to Boost VLMs’ General Reasoning. In ICLR , 2026. S2 [72] Haozhe Wang, Chao Qu, Zuming Huang, Wei Chu, Fangzhen Lin, and Wenhu Chen. VL-rethinker: Incentiviz-ing self-reflection of vision-language models with reinforce-ment learning. In NeurIPS , 2025. 2 [73] Ke Wang, Junting Pan, Weikang Shi, Zimu Lu, Houxing Ren, Aojun Zhou, Mingjie Zhan, and Hongsheng Li. Mea-suring multimodal mathematical reasoning with math-vision dataset. In NeurIPS , 2024. 5 [74] Shenzhi Wang, Le Yu, Chang Gao, Chujie Zheng, Shix-uan Liu, Rui Lu, Kai Dang, Xiong-Hui Chen, Jianxin Yang, Zhenru Zhang, Yuqiong Liu, An Yang, Andrew Zhao, Yang Yue, Shiji Song, Bowen Yu, Gao Huang, and Junyang Lin. Beyond the 80/20 rule: High-entropy minority tokens drive effective reinforcement learning for LLM reasoning. In 
+
+NeurIPS , 2025. 5 [75] Zirui Wang, Mengzhou Xia, Luxi He, Howard Chen, Yitao Liu, Richard Zhu, Kaiqu Liang, Xindi Wu, Haotian Liu, Sad-hika Malladi, Alexis Chevalier, Sanjeev Arora, and Danqi Chen. Charxiv: Charting gaps in realistic chart understand-ing in multimodal LLMs. In NeurIPS , 2024. 5 [76] Xindi Wu, Hee Seung Hwang, Polina Kirichenko, Esin Tureci, and Olga Russakovsky. Visual compositional tuning. In ICLR , pages 126293–126316, 2026. 2 [77] Zhiyong Wu, Zhenyu Wu, Fangzhi Xu, Yian Wang, Qiushi Sun, Chengyou Jia, Kanzhi Cheng, Zichen Ding, Liheng Chen, Paul Pu Liang, and Yu Qiao. Os-atlas: Foundation action model for generalist gui agents. In ICLR , pages 5090– 5108, 2025. S2 [78] xAI. Realworldqa: A benchmark for real-world spatial un-derstanding, 2025. 5 [79] Xisheng Xiao and Hanlin Zhao. From a and B to A+B: Can large language models solve compositional math problems? In Proceedings of the 2025 Conference on Empirical Meth-ods in Natural Language Processing , pages 13057–13078, 2025. 2 [80] Yue Yang, Ajay Patel, Matt Deitke, Tanmay Gupta, Luca Weihs, Andrew Head, Mark Yatskar, Chris Callison-Burch, Ranjay Krishna, Aniruddha Kembhavi, and Christopher Clark. Scaling Text-Rich Image Understanding via Code-Guided Synthetic Multimodal Data Generation. In ACL ,pages 17486–17505, 2025. S2 [81] Yuwei Yang, Zeyu Zhang, Yunzhong Hou, Zhuowan Li, Gaowen Liu, Ali Payani, Yuan-Sen Ting, and Liang Zheng. Effective Training Data Synthesis for Improving MLLM Chart Understanding. In ICCV , pages 2653–2663, 2025. S2 [82] Dingli Yu, Simran Kaur, Arushi Gupta, Jonah Brown-Cohen, Anirudh Goyal, and Sanjeev Arora. SKILL-MIX: a flexi-ble and expandable family of evaluations for AI models. In 
+
+ICLR , 2024. 2 [83] En Yu, Kangheng Lin, Liang Zhao, jisheng yin, Yana Wei, Yuang Peng, Haoran Wei, Jianjian Sun, Chunrui Han, Zheng Ge, Xiangyu Zhang, Daxin Jiang, Jingyu Wang, and Wen-bing Tao. Perception-r1: Pioneering perception policy with reinforcement learning. In NeurIPS , 2025. 2 [84] Qiying Yu, Zheng Zhang, Ruofei Zhu, Yufeng Yuan, Xi-aochen Zuo, Yu Yue, Weinan Dai, Tiantian Fan, Gaohong Liu, Lingjun Liu, et al. Dapo: An open-source llm reinforce-ment learning system at scale. In NeurIPS , pages 113222– 113244, 2025. 1, 4, S6 [85] Lifan Yuan, Weize Chen, Yuchen Zhang, Ganqu Cui, Hanbin Wang, Ziming You, Ning Ding, Zhiyuan Liu, Maosong Sun, and Hao Peng. From f(x) and g(x) to f(g(x)): LLMs learn new skills in RL by composing old ones. In ICLR , 2026. 2 [86] Xiang Yue, Tianyu Zheng, Yuansheng Ni, Yubo Wang, Kai Zhang, Shengbang Tong, Yuxuan Sun, Botao Yu, Ge Zhang, Huan Sun, Yu Su, Wenhu Chen, and Graham Neubig. Mmmu-pro: A more robust multi-discipline multimodal un-derstanding benchmark. arXiv preprint arXiv:2409.02813 ,2024. 2, 5 [87] Rowan Zellers, Yonatan Bisk, Ali Farhadi, and Yejin Choi. From recognition to cognition: Visual commonsense reason-ing. In CVPR , 2019. S2 [88] Chi Zhang, Feng Gao, Baoxiong Jia, Yixin Zhu, and Song-Chun Zhu. RAVEN: A Dataset for Relational and Analogical Visual REasoNing. In CVPR , 2019. S2 [89] Renrui Zhang, Dongzhi Jiang, Yichi Zhang, Haokun Lin, Ziyu Guo, Pengshuo Qiu, Aojun Zhou, Pan Lu, Kai-Wei Chang, Peng Gao, and Hongsheng Li. Mathverse: Does your multi-modal llm truly see the diagrams in visual math prob-lems? arXiv preprint arXiv:2403.14624 , 2024. 5 
+
+13 Preprint 
+
+[90] Haoyu Zhao, Simran Kaur, Dingli Yu, Anirudh Goyal, and Sanjeev Arora. Can models learn skill composition from ex-amples? In NeurIPS , 2024. 2 [91] Chujie Zheng, Shixuan Liu, Mingze Li, Xiong-Hui Chen, Bowen Yu, Chang Gao, Kai Dang, Yuqiong Liu, Rui Men, An Yang, Jingren Zhou, and Junyang Lin. Group sequence policy optimization. arXiv preprint arXiv:2507.18071 , 2025. 4, 5 [92] Longtao Zheng, Zhiyuan Huang, Zhenghai Xue, Xinrun Wang, Bo An, and Shuicheng Yan. AgentStudio: A Toolkit for Building General Virtual Agents. In ICLR , 2025. S2 [93] Yuke Zhu, Oliver Groth, Michael Bernstein, and Li Fei-Fei. Visual7W: Grounded Question Answering in Images. In 
+
+CVPR , 2016. S2 
+
+14 Preprint 
+
+# Learning to Compose Visual Capabilities through Reinforcement Learning 
+
+# Supplementary Material 
+
+# A. Dataset Details 
+
+A.1. Statistics of Dataset 
+
+In Tab. 8 we provide detailed information about the dataset used to construct the ComposeVQA dataset, grouped by visual capability. The training set draws on 38,929 atomic questions, and the test sets together draw on 29,238. 
+
+A.2. Question Filtering 
+
+First, we use a rule-based filtering method to obtain q1 candidates by reward type and retain q2 candidates that contain digits in the question text and satisfy domain- and source-specific rules. After rule-based prefiltering, we use Qwen3.8-27B to screen source questions for each role in a compositional problem. 
+
+Precursor question ( q1). The model receives the question text with its image and its annotated answer. It proposes a finite real value derived from the annotation and a definition that lets the solver recover the value from the original question and images without revealing the result. The definition specifies units, scale, and rounding where applicable. 
+
+Successor question ( q2). The model receives the question text, its images, and a catalog of numerical spans enumerated from the text, with the answer withheld. It selects an instance whose value affects the answer and cannot be uniquely recovered from the remaining text and images. It also proposes a distinct, valid value for which the task remains well-defined. The model returns skipped when it finds no suitable candidate. 
+
+Simplified filtering prompt for q1
+
+Given the question text and its annotated answer, derive one finite real value by using the answer directly or applying a deterministic conversion. Write the value as a numerical string. Begin the definition with Define new variable1 as . It must identify a single quantity that requires solving the source question with its images where needed, without revealing the result. Specify units, scale, or rounding as needed. 
+
+Output. Return only JSON with the fields below. Use needs images to indicate whether solving requires the images. If no candidate qualifies, return skipped with a short reason, the variable name, and the boolean image flag. Set the other fields to null .                     
+
+> {"status": "ok", "new_variable": "new_variable1", "value": "7", "definition": "Define new_variable1 as ...", "method": "scalar", "precision_policy": "exact", "decimal_places": null, "unit": null, "scale": null, "needs_images": false, "reason": null}
+
+Simplified filtering prompt for q2
+
+Given the question, its images, and numeric candidates , select one numerical span by its catalog ID. The input must affect the answer, and its value must be underdetermined by the remaining text and images. Propose a different, valid value as a numerical string that keeps the task well-defined. The bridge variable replaces only the selected occurrence. 
+
+Output. Return only JSON with the fields below. If no span qualifies, return skipped , set the three selection fields to null , and give a short reason.         
+
+> {"status": "ok", "candidate_id": 0, "semantic_role": "quantity", "counterfactual_value": "4", "reason": null}
+
+A.3. Compositional Question Verification 
+
+After question filtering, we pair verified source questions q1 and q2 from different capability categories and source datasets, requiring distinct images. Block A contains q1 and the definition of its intermediate value y1. Block B contains q2 with the selected numerical occurrence replaced by ˜c. Each block retains its source image. Between the blocks, we insert the bridge 
+
+˜c = y1 + ∆ , where ∆ = c − y⋆ 
+
+> 1
+
+is the difference between the original q2 parameter c and the reference value y⋆ 
+
+> 1
+
+of q1. For S1 Preprint 
+
+Table 8. Sources of the atomic questions used in our training and test sets. Counts are deduplicated by source dataset and question ID. The test column pools the depth-2, depth-3, and depth-4 test sets before deduplication. 
+
+Capability Source Dataset Training Questions Test Questions Chart & OCR ArxivQA [38] 913 848 ChartQA [48] 2,544 1,190 CoSyn-400K (Chart) [80] 903 1,311 CoSyn-400K (Diagram) [80] 136 476 CoSyn-400K (Table) [80] 817 1,302 ECD-VQA [81] 810 1,054 EvoChart [23] 914 1,033 InfographicVQA [51] 877 1,242 ReachQA [19] 624 1,205 
+
+Grounding, Counting & Search GroundUI [92] 357 62 MultiHop [37] 2,429 476 OOD-VQA [65] 539 1,114 OS-ATLAS [77] 82 30 Pixel Reasoner [66] 315 84 PixMo [11] 1,322 1,112 RefCOCOg [47] 135 15 TallyQA [1] 1,374 1,114 Visual Probe [33] 83 48 
+
+Knowledge & Recognition A-OKVQA [60] 29 126 GQA [25] 857 436 IconQA [44] 2,131 400 KVQA [61] 36 224 PopVQA [9] 77 275 VCR [87] 1,947 436 ViQuAE [36] 23 104 Visual7W [93] 2,001 424 VizWiz [18] 10 77 VQAv2 [15] 255 394 
+
+Spatial & Action GameQA [71] 3,817 812 Robo2VLM [7] 440 972 Spatial-SSRL [41] 2,011 972 STVQA-7K [4] 1,270 972 
+
+STEM AI2D [30] 39 215 CoSyn-400K (Math) [80] 0 11 Geo170K [14] 2,886 1,210 GeomVerse [29] 1,545 1,310 GeoQA+ [6] 954 1,351 MMK12 [52] 899 1,389 PathVQA [20] 1 186 RAVEN [88] 122 259 TQA [31] 205 273 VisualWebInstruct [28] 1,776 970 VQA-RAD [35] 2 111 We-Math 2.0 (Pro) [56] 207 889 We-Math 2.0 (Standard) [56] 215 724 
+
+Total 38,929 29,238 
+
+each compositional sample, the program checks that substituting y⋆ 
+
+> 1
+
+into the bridge recovers c exactly. It also verifies the integrity of the composed text and images and confirms that the final answer and reward settings match those of q2.We then give the model the compositional question, its images, the image bindings, and the bridge symbols, with the expected answer and intermediate value withheld. The model assesses the structure and dependency between the two blocks. We export a candidate only when all five audit flags are true .S2 Preprint 
+
+Simplified verification prompt for qcomp 
+
+Use content , the images, image bindings , and bridge symbols to assess the structure and dependency of the composed question without solving either block. • Check that each image belongs to the correct block. The binding indices are zero-based and follow the order of image placeholders. • Check that local variables have clear scopes and distinct names from the shared bridge symbols. • Flag any explicit disclosure of the intermediate value or an answer-derived worked step. Allow the bridge offset and original givens, including givens that happen to equal the intermediate value. • Check that solving Block B depends on Block A through the bridge. Flag a bypass when the visible text and images uniquely determine the missing input without solving Block A. • Check that the final instruction clearly asks for Block B’s answer alone. 
+
+Output. Return only JSON with the fields below. Set a flag to false only for a concrete structural or semantic defect. Use reason 
+
+to explain your judgment and record any remaining uncertainty.             
+
+> {"images_bound_correctly": true, "variables_unambiguous": true, "no_result_leak": true, "genuine_dependency": true, "final_task_clear": true, "reason": "Short concrete audit summary."}
+
+A.4. Example of Dataset 
+
+We provide an example of our training set in this section. This example pairs a Tetris planning problem with a geometry problem. The maximum number of rows that the active tetromino can clear in Block A gives the intermediate value y1. The bridge maps y1 to the side length AC used to compute tan ∠DBC in Block B. 
+
+Example of Training Data 
+
+Solve the following connected task. Variables inside each source block are local to that block; only y1 and ˜c are shared bridge variables. Images belong to the block in which they appear. Work out Block A as an intermediate task. The final response must answer ONLY Block B, using the answer format requested in Block B. 
+
+[BEGIN BLOCK A] 
+
+Rules: 
+
+1. The image shows a standard Tetris grid with 12 rows and 12 columns. 2. The number and categories of actions done to the falling tetromino are not restricted, which means you can perform unlimited rotations and translations (moving left, right, or down) to position the tetromino as needed. 3. Only consider rows cleared in this turn. 4. There may not be an active tetromino (colored in red) falling in the image. 
+
+Question: 
+
+What’s the maximum number of rows that can be cleared after positioning the active Tetrimino in this turn? Define y1 as the maximum number of rows that can be cleared in the current turn by positioning the active red tetromino shown in the accompanying image, considering only rows completed during this specific move. 
+
+[END BLOCK A] 
+
+Bridge constraint: ˜c = y1 + 3 .
+
+[BEGIN BLOCK B] 
+
+As shown in the figure, in △ABC , ∠C = 90 ◦, AC = ˜ c, BC = 2 . The perpendicular bisector of side AB intersects side AC at point D and side AB at point E. Connecting DB , what is the value of tan ∠DBC ?
+
+[END BLOCK B] 
+
+Return only the answer requested by Block B. Do not return Block A’s answer as the final answer. 
+
+S3 Preprint 
+
+# B. Experimental Details 
+
+B.1. Training Prompt Template 
+
+For reproducibility, we include the exact prompt format used during training (see Fig. 4). The model was trained to first generate intermediate reasoning enclosed in <think> ... </think> , including the original q1 answer in a single 
+
+<q1_answer> ... </q1_answer> block before applying the bridge, and then provide the final answer to q2 enclosed in 
+
+<answer> ... </answer> , using a single \boxed{...} for concise, definitive results. 
+
+System Prompt 
+
+You are a helpful assistant tasked with answering a two-stage question about two images presented in order: Image A for Block A (q1), then Image B for Block B (q2). Begin your response directly with <think> , and your response must include two parts: 1. Reasoning : A detailed, free-flowing chain of thought enclosed in <think> and </think> tags. 2. Final Answer : A clear, conversational response enclosed in <answer> and </answer> tags, using \boxed{} notation when the question has a definitive answer. 
+
+Reasoning Instructions 
+
+• The reasoning section must be inside <think> . . . </think> tags. • Solve Block A (q1) using Image A first. Use its answer as an intermediate result to obtain the actual Block B (q2) question, then solve q2 using Image B. • After solving Block A and before using its result for Block B, output exactly one <q1_answer>...</q1_answer> block inside <think>...</think> . Include only q1’s original answer in its requested format (for example, a choice label, number, or coordinate string), without explanation or \boxed{} .• The <q1_answer> content must be the answer to the original Block A question, before any bridge encoding or calculation. Keep this block inside the reasoning section; the final <answer> section must still answer only q2. • The reasoning should resemble a stream of consciousness: explore, test hypotheses, backtrack if necessary, reflect, and refine. • Use reasoning strategies such as: – Planning – outline possible approaches before committing. – Exploration – consider multiple image regions or interpretations, even unlikely ones. – Evaluation – compare alternatives and verify against visual evidence. – Reflection – revisit earlier ideas if they may still be viable. • Thoroughly examine and cross-check relevant image regions before narrowing down. • If the image is ambiguous, make a reasonable inference based on visual and contextual cues. • End the reasoning once you are confident in the conclusion. 
+
+Final Answer Instructions 
+
+• The answer section must be enclosed in <answer> . . . </answer> tags. • The <answer> section should stand on its own as a response to Block B (q2): it must provide necessary context and justification for the q2 conclusion without reading <think> . Do not include the q1 answer or bridge calculations in <answer> .– Do NOT refer to the <think> section (avoid phrases like “as explained above” or “from the reasoning”). • Boxed result: – If Block B requests a JSON array of boxes or points for grounding or clicking, output only that array inside <answer> ,without prose or \boxed{} ; this overrides the boxed rule and format example below. – If the q2 question has a definitive, concise answer (a number, word, phrase, or label), include a conversational, natural response followed by exactly one boxed result using LaTeX: \boxed{final_result} .
+
+S4 Preprint 
+
+System Prompt (continued) 
+
+Format Example 
+
+<think> Detailed reasoning goes here... <q1_answer>Original answer to Block A goes here...</q1_answer> Continue reasoning about the bridge and Block B... </think> <answer> Self-contained response to Block B (q2) goes here... Following the response, if a concise final result exists, include: \boxed{final_result}. If no concise result, respond naturally without \boxed{}. </answer> 
+
+Figure 4. System prompt used during training. 
+
+B.2. Training Dynamics 
+
+Fig. 5 compares the training dynamics of ComposeRL and Flat-RL on Qwen3-VL-2B and Qwen3-VL-4B . On training reward, Flat-RL starts higher, because the base checkpoint already performs reasonably well on atomic tasks but struggles on depth-2 compositional queries. Despite the harder objective, ComposeRL improves rapidly during the 40-step warm-up and continues climbing steadily once intermediate answer supervision is enabled at step 40, without reward spikes or training instability. Across policy entropy, response length, and truncation rate, ComposeRL exhibits healthy optimization behavior. Over-all, response entropy stays smoothly bounded around 0.4–0.5 nats across both model scales, indicating steady exploration without premature policy collapse or divergence. In terms of average response length, despite solving a harder compo-sitional task in each rollout, ComposeRL exhibits no substantial increase in mean response length compared to Flat-RL. This demonstrates that the marked improvements of ComposeRL in compositional reasoning stem from structured, concise step-by-step execution rather than merely generating longer reasoning traces. Meanwhile, the fraction of rollouts hitting the 8,192-token completion limit drops rapidly to near zero ( < 0.2% ) on both models, confirming that the soft overlong penalty keeps reasoning traces concise and well-bounded. 0 100 200 300 0.0 0.2 0.4 0.6 0.8 0 100 200 300 0.3 0.4 0.5 0.6 0.7 0 100 200 300 01k 2k 3k 0 100 200 300 0.0% 0.5% 1.0% 1.5% 2.0% 0 50 100 150 0.0 0.2 0.4 0.6 0.8 0 50 100 150 0.3 0.4 0.5 0.6 0.7 0 50 100 150 01k 2k 3k 0 50 100 150 0.0% 0.5% 1.0% 1.5% 2.0% 
+
+> Qwen3-VL-2B Qwen3-VL-4B
+
+Training reward Response entropy 
+
+> (nats)
+
+Mean response length 
+
+> (tokens)
+
+Output-cap fraction 
+
+Training step 
+
+Flat-RL ComposeRL 
+
+Figure 5. Training dynamics of ComposeRL and Flat-RL on Qwen3-VL-2B (top, 352 steps) and Qwen3-VL-4B (bottom, 176 steps). From left to right, we track training reward, response entropy, mean response length, and the fraction of rollouts reaching the 8,192-token output cap. Faint curves show raw step-level values, and solid curves denote smoothed moving averages. 
+
+S5 Preprint 
+
+B.3. Task-Specific Verifier Details 
+
+To obtain fine-grained reward signals during RL optimization and accurate evaluation results during inference, we adopt the task-specific verification framework introduced in Vero [59]. It dispatches each task prediction to a verifier tailored to its native answer modality and annotation structure. Because all atomic subtasks in ComposeVQA are curated to admit objectively verifiable targets, we can use these rule-based verifiers for more accurate training signal. 
+
+Routing and Answer Extraction. Each atomic instance (Ij , q j , y ∗ 
+
+> j
+
+) in a compositional chain retains its source dataset identity and verifier routing tag. For a generated rollout, our parser first extracts the intermediate prediction y1 enclosed within <q1 answer>...</q1 answer> and the terminal prediction y2 enclosed within <answer>...</answer> 
+
+(see Appendix B.1). Each extracted prediction is then evaluated against its ground-truth via Verifier qj (yj , y ∗ 
+
+> j
+
+) in Eq. (7). 
+
+Rule-Based Verifier. Across the five visual reasoning domains in ComposeVQA (see Appendix A.1), both intermediate and terminal predictions are scored by seven deterministic verifiers: • Multiple Choice ( ∈ { 0, 1}): Extracts a single canonical option letter and checks for exact match against the ground-truth. • Numeric & Counting ( ∈ {0, 1}): Parses numerical and mathematical answers using symbolic normalization via 
+
+MATH-VERIFY , and checks mathematical equivalence within a small numerical tolerance when applicable. • String Match ( ∈ { 0, 1}): Verifies exact string equality against the ground-truth after normalization. • List String Match ( ∈ { 0, 1}): Checks whether the prediction matches any valid reference entry in a ground-truth set. • Ordering ( ∈ [0 , 1] ): Evaluates ordered sequence predictions by assigning a full score of 1.0 for an exact permutation match and a discounted partial score of 0.2 when the predicted elements match the ground-truth set in an incorrect order. • Grounding ( ∈ [0 , 1] ): Parses predicted 2D bounding boxes normalized to [0 , 1000] , computes optimal bipartite matching against ground-truth boxes via the Hungarian algorithm, and returns the F1 score at an IoU ≥ 0.5 threshold. • Clicking / Pointing ( ∈ [0 , 1] ): Parses predicted 2D point coordinates in the normalized [0 , 1000] coordinate space and returns 1 if the point falls within the ground-truth target bounding box, and 0 otherwise. 
+
+B.4. Reward Formulation and Training Hyper-parameters 
+
+Complete Scalar Reward and Overlong Penalty. Complementing Eq. (6) in Sec. 3, the total scalar reward optimized by GSPO incorporates the soft overlong length penalty [84] to prevent degenerate rollouts: 
+
+Rtotal (oi) = Ri + Roverlong (oi), (8) where Ri is the reward defined in Eq. (6). Following the setting of Yu et al. [84], the soft overlong penalty ramps linearly within a trailing buffer zone [Lmax − B, L max ]:
+
+Roverlong (oi) = min 
+
+
+
+− |oi| − (Lmax − B)
+
+B λlen , 0
+
+
+
+, (9) where |oi| denotes the generated response length in tokens, Lmax is the maximum training completion budget, and the buffer size and penalty scale are set to B = 2 , 048 and λlen = 1 .0, respectively. 
+
+Training Hyper-parameters and Infrastructure. All RL runs are implemented using VeRL with FSDP2 distributed training and vLLM for rollout generation. Tab. 9 summarizes the full set of optimization hyper-parameters.                                 
+
+> Table 9. RL training settings for ComposeRL and matched baselines.
+> Hyper-parameter Value Hyper-parameter Value
+> RL algorithm GSPO Temperature / top-p1.0 / 1.0 Global batch size 256 Max completion length ( Lmax )8,192 tokens PPO mini-batch size 128 Overlong buffer ( B)2,048 tokens Group size ( G)8Length penalty scale ( λlen )1.0 Learning rate 1×10 −6(cosine decay) Format weight ( λfmt )0.2 LR warmup steps 40 Intermediate weight ( λmid )0→0.25
+> Gradient norm clip 1.0 Training precision fp16 Clip threshold ( ϵ)0.0003 KL coefficient ( β)0
+
+S6 Preprint 
+
+# C. Case Study 
+
+This section presents a qualitative case study to illustrate the different reasoning trajectories generated by ComposeRL and Flat-RL on an unseen depth-3 task. As shown in Fig. 6, ComposeRL executes the task in strict dependency order. In contrast, Flat-RL exhibits a causal order violation. This comparison illustrates how compositional training encourages a step-by-step solve-and-bridge pattern and helps avoid logical errors in multi-step tasks. 
+
+Block A 
+
+How many cats are in the image? Let y1 be the number of visible cats. 
+
+Block B 
+
+How many events were held in Asia and Australia combined in year ˜c1? Let y2 be the combined count. 
+
+Block C 
+
+The cylinder’s base has area π. If its height is ˜c2, what is the ratio of its surface area to its volume? 
+
+A → B ˜c1 = y1 + 2020 B → C ˜c2 = y2 − 21 
+
+ComposeRL 
+
+First, solve Block A: Count the number of cats in the image. There is one cat clearly visible in the image, so y1 = 1 .Next, use the bridge constraint: ˜c1 = y1 + 2020 . Substituting the value of y1:
+
+˜c1 = 1 + 2020 = 2021 .
+
+Now, solve Block B: Find the combined number of events in Asia and Australia in the year ˜c1 = 2021 . From the chart, for the year 2021, the number of events in Asia is 14, and for Australia, it is 8. So, the combined number is 14 + 8 = 22 .Now, use the bridge constraint: ˜c2 = y2 + ( −21) . Since y2 is 22, we have 
+
+˜c2 = 22 − 21 = 1.
+
+Now, solve Block C: The height of the cylinder is ˜c2 = 1 , and its base area is π. The surface area of a cylinder is given by the formula 2πr 2 + 2 πrh , and the volume is πr 2h. Here, the base area is π, so r2 = 1 . So the surface area is 
+
+2π(1) + 2 π(1)(1) = 4 π. The volume is π(1)(1) = π. The ratio of surface area to volume is 4π/π = 4 .
+
+Final answer 4 Correct 
+
+Flat-RL 
+
+Block A: The image shows a single cat sleeping on a fluffy blanket. Counting the number of cats visible in the image, there is one cat. So, y1 = 1 .
+
+Block B: The question asks for the combined number of events in Asia and Australia for the year 2023 . According to the chart, the number of events in Asia in 2023 is 16, and the number of events in Australia in 2023 is 10. So, y2 = 16 + 10 = 26 .Now, using the bridge constraint for Block B: 
+
+˜c1 = y1 + (2020) . Substituting y1 = 1 , we get 
+
+˜c1 = 1 + 2020 = 2021 .
+
+This is the value for ˜c1.The height of the cylinder is given by ˜c2. From the bridge constraint, ˜c2 = y2 + ( −21) . Substituting y2 = 26 , we get 
+
+˜c2 = 26 − 21 = 5.
+
+So the height of the cylinder is 5. The base area of the cylinder is π. The surface area of a cylinder is given by 2πr 2 + 2 πrh , and the volume is πr 2h.Here, the base area is π, so r2 = 1 . The height h is 5. The surface area is 2π(1) + 2 π(1)(5) = 2 π + 10 π = 12 π. The volume is π(1)(5) = 5 π. The ratio of surface area to volume is 
+
+12 π/ 5π = 12 /5 = 2 .4.
+
+The ratio of the surface area to the volume of the cylinder is 2.4. 
+
+Final answer 2.4 Incorrect 
+
+Figure 6. ComposeRL and Flat-RL reasoning trajectories on the same depth-3 task. 
+
+S7 Preprint 
+
+# D. Extended Test-Time Scaling Analysis 
+
+To further examine whether compositional reinforcement learning expands the reasoning capability boundary of the model rather than merely sharpening its output distribution around existing solution paths (see Sec. 5.2), we extend the test-time scal-ing evaluation in Tab. 7 to larger sampling budgets up to k = 32 and include the instruction-tuned base models alongside Flat-RL and ComposeRL. For each query across depth-2, depth-3, and depth-4 splits on ComposeVQA, we draw n = 32 inde-pendent rollouts under identical decoding parameters and compute the unbiased pass@ k accuracy for k ∈ { 1, 2, 4, 8, 16 , 32 }.The scaling trajectories for both Qwen3-VL-2B and Qwen3-VL-4B are shown in Fig. 7. 
+
+Capability Boundary Expansion Over Base Models. Across sampling budgets up to k = 32 , ComposeRL shifts the entire pass@ k curve upward and maintains a wide margin over the base model across all depths and model scales. Because multi-step compositional queries require accurate visual grounding and exact variable propagation at every bridge, unguided sampling from the base model rarely finds valid end-to-end trajectories even with 32 attempts. 
+
+Sustained Advantage Over Flat-RL. Although Flat-RL also improves with larger k and narrows the initial gap relative to pass@ 1, a clear margin persists through k = 32 , particularly on unseen depth-3 and depth-4 chains. Meanwhile, ComposeRL continues to gain from k = 8 to k = 32 without early saturation. Notably, Qwen3-VL-2B trained with ComposeRL outperforms the larger Qwen3-VL-4B trained with Flat-RL at every sampling budget across all three depths, indicating that explicit dependency training yields structural gains that neither larger model scale nor standard multi-task RL achieves alone. 
+
+Test-Time Compute Efficiency. Across all depths and both model scales, ComposeRL at pass@ 8 consistently surpasses Flat-RL at pass@ 32 , reducing the sampling budget required for comparable accuracy by more than 4 times. Moreover, the 2B ComposeRL model nearly matches the 4B variant at k = 32 on the trained depth-2 split, and a persistent capacity gap remains on deeper compositional chains, suggesting that test-time sampling compensates for smaller model capacity within trained horizons but cannot fully replace scale on longer unseen chains. 1 2 4 8 16 32  
+
+> k(rollouts)
+> 020 40 60 80
+> pass@ k (%)
+
+Depth-2       
+
+> 124816 32
+> k(rollouts)
+
+Depth-3       
+
+> 124816 32
+> k(rollouts)
+
+Depth-4      
+
+> Base Flat-RL ComposeRL Qwen3-VL-2B Qwen3-VL-4B
+> Figure 7. Test-time scaling across depth-2, depth-3, and depth-4 splits of ComposeVQA for Qwen3-VL-2B (dashed) and Qwen3-VL-4B (solid). ComposeRL consistently outperforms both Base and Flat-RL, achieving over 4times higher sampling efficiency than Flat-RL.
+
+# E. Limitation 
+
+Our method operates within the RLVR paradigm, limiting its current applicability to tasks with objectively verifiable an-swers. Extending to open-ended reasoning or unstructured semantic dependencies would require learned process rewards. Furthermore, our evaluation is confined to static multi-image benchmarks spanning five VQA domains formulated as linear chains, whereas real-world reasoning often involves non-linear task graphs. How to relax these verification and structural constraints without sacrificing reward reliability remains an open question. S8

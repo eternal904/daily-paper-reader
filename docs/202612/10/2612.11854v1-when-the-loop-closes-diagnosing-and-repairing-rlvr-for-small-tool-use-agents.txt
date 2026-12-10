@@ -1,0 +1,208 @@
+Title: When the Loop Closes: Diagnosing and Repairing RLVR for Small Tool-Use Agents
+
+URL Source: https://arxiv.org/pdf/2612.11854v1
+
+Published Time: Wed, 09 Dec 2026 01:08:00 GMT
+
+Number of Pages: 9
+
+Markdown Content:
+# When the Loop Closes: Diagnosing and Repairing RLVR for Small Tool-Use Agents 
+
+Ajitabh Kumar 
+
+IntelCast Mumbai, India 
+
+## Abstract 
+
+Single-turn reinforcement learning with verifiable rewards (RLVR) is the default recipe for post-training small tool-use agents after supervised fine-tuning on dis-tilled trajectories. We report a controlled null result: across seven RLVR objective formulations—spanning token-, sequence-, chunk-, and multi-objective-level ratio construction—sharing one anchor checkpoint, reward stack, and training budget, no formulation improves over its SFT initialization beyond seed noise. Training telemetry reveals why. On-policy importance ratios degenerate to unity, within-group reward variance collapses early on every run, and the dominant evaluation failures—multi-turn trajectory pathologies such as redundant-reload loops that exhaust the turn budget—never occur inside single-turn rollouts, leaving the reward blind to them. Deliberately raising rollout entropy extends gradient-alive windows yet moves outcomes by nothing: the bottleneck is information, not exploration. We close the causal loop by executing the tool loop during rollout , letting the same rewards observe whole trajectories. This repairs the smallest model’s collapse outright: the 2B SFT anchor, which completes only 4.3% of evaluation trajectories, reaches 58 .7% under multi-turn GRPO ( p=4 .5×10 −129 , n=3 seeds), matching a 4B SFT agent at half the parameters; and grounded finals (answers numerically traceable to tool payloads) rise in lockstep, 3.7% → 56 .0% . Checkpoint-level analysis traces the gain to the pre-saturation training window: 48 of 52 points land by step 25; post-saturation steps neither help nor preserve the peak. Whether credit is assigned per trajectory or per turn is secondary in this regime (p=.086 , consistent direction across seeds): once outcome rewards saturate at structural correctness, per-turn signal is largely redundant and the binding constraint shifts to reward informativeness . Separately, two infrastructure masquerades each moved scores 10 –14 points before trace forensics exposed them. We contribute the diagnosis, the repair, and the forensic protocol that made both measurable. 
+
+## 1 Introduction 
+
+Small language models are increasingly positioned as the execution layer of agentic systems: cheap, local, and sufficient for the narrowly scoped tool-use sub-tasks that dominate real pipelines [7]. The dominant post-training recipe (supervised fine-tuning on distilled expert trajectories, followed by reinforcement learning with verifiable rewards, RLVR) inherits its design from mathematical-reasoning settings, where GRPO-family objectives demonstrably sharpen chain-of-thought policies [6, 1], and a growing catalogue of variants promises further gains at sequence, chunk, or multi-objective level [11, 3]. This paper reports a fully instrumented test of that assumption in a realistic financial tool-use environment, and reaches an unwelcome but reproducible conclusion: under controlled conditions, none of seven single-turn RLVR formulations moves a small agent’s evaluation performance above 
+
+> 40th Conference on Neural Information Processing Systems (NeurIPS 2026). Workshop: SLMs for Agentic Systems, Paris, France, 2026. arXiv:2612.11854v1 [cs.LG] 7 Dec 2026
+
+its SFT initialization beyond seed noise . We treat this as the primary result rather than a failed experiment, and then test its explanation directly. The null is mechanistically structured: importance ratios degenerate at μ=1 ; reward variance collapses within ∼60 steps everywhere; and the failure classes that dominate evaluation never occur inside single-turn rollouts, leaving the reward stack blind to them. Variance injection extends gradient-alive windows exactly as predicted yet moves outcomes by nothing: the bottleneck is information available to the objective. That diagnosis makes a falsifiable prediction, which we confirm: executing the tool loop during rollout repairs the smallest model’s collapse, lifting multi-turn evaluation from 4.3% to 
+
+58 .7% and matching a model twice its size (§5). Twice, apparent algorithmic signal dissolved under trace-level forensics into an infrastructure mas-querade: a skill-document rewrite teaching malformed closing-tag conventions, and an API migration interleaving healthy and broken trajectories within single evaluation files . These environmental effects ( ±10 –14 pp, p ≈ 3 × 10 −6) exceed every algorithm-vs-anchor gap in the single-turn sweep by an order of magnitude; only the multi-turn repair of §5 dwarfs them. Our contributions: (i) a fair scaling study locating the procedural floor and plateau for tool-loop competence in small models (§3); (ii) a controlled, seven-formulation single-turn RLVR sweep yielding a well-powered null with saturation telemetry and a variance-injection dissociation (§4); (iii) two documented measurement hazards with quantified magnitudes (§6); (iv) a compact reporting protocol (fingerprinting, strict completion taxonomy, multi-seed pooling) as baseline hygiene for small-model agent benchmarks (§6); and (v) the causal test: executing the tool loop during rollout 
+
+repairs the collapse (structural completion 4.3% → 58 .7% , grounded finals 3.7% → 56 .0% , 3 seeds, 
+
+p=4 .5 × 10 −129 ), matching a 2×-larger SFT sibling, while turn- vs. trajectory-level credit shows only a consistent, non-significant direction (§5). 
+
+Positioning. Our SFT corpus follows the audit-driven curation line of OT-Agent [5]; Qwen-AgentWorld [13] argues for rollout substrates with the multi-turn capability our diagnosis shows is missing; GDPO [3] and Fin-PRM [12] motivate our objective and process terms; and our forensic methodology extends evaluation-integrity work [2]. 
+
+## 2 Experimental System and Evaluation Protocol 
+
+We describe the environment, training pipeline, and evaluation harness; throughout, we report the 
+
+post-correction configuration—every component below reflects fixes identified by an internal audit chain (Section 6), and all results in §3–4 were produced under this corrected, controlled footing. 
+
+Agent environment. Tasks are drawn from a realistic financial-analysis domain: portfolio com-putations over price histories, technical-indicator calculations, company fundamentals, forecasting, and web research. Each task is served to the model as a multi-turn conversation in which a <think> 
+
+reasoning block may be followed by an XML tool call ( <call:name>{json}</call> ); the envi-ronment executes the call against one of six locally hosted skills and returns an observation until the model emits a final answer or the interaction terminates. 
+
+Benchmark and metric. Evaluation uses a fixed held-out suite of n=100 tasks stratified into four tiers of increasing difficulty (atomic lookups; multi-ticker compositions; platform/deep-research orchestration; adversarial market-shock recovery). The primary metric is the TRUE ANSWER rate :the fraction of tasks whose final assistant message contains no tool-call opening tag— loop closure , not answer correctness. Every headline cell is therefore also scored by a frozen numeric-grounding grader: a final is grounded when every number it asserts is an echo of, or simple arithmetic on, numbers observed in tool payloads ( 1% tolerance); grounding is necessary but not sufficient for correctness, upper-bounding hallucinated numerics. A strict failure taxonomy classifies everything else as turn-cap 
+
+(budget exhausted while still calling tools), unclosed-call failure (a truncated or malformed emission), or abort ; an earlier harness version silently miscounted truncations as completions, inflating apparent success by tens of points, so all numbers here use a corrected scorer applied deterministically from raw transcripts. 
+
+SFT stage. Each backbone (Q WEN -3.5-2B, Q WEN -3.5-4B, Q WEN -3.5-9B) is fine-tuned with LoRA ( r=32 ) on 1,671 sanitized multi-teacher trajectories (audit-driven quality pipeline; median 
+
+∼13 .6K tokens, chunked cross-entropy at 32K context on one 96 GB accelerator). The Q WEN -2Table 1: Small-model scaling under a strict completion metric (F IN AGENT -E VAL -100, n=100 , temp 
+
+0.2). Token accuracy: held-out next-token accuracy after SFT. Condition records which service-level corrections were active during evaluation ( †: before the backend-statement fix of §6, an upper-noise-perturbed regime). The corrected-services 9B cell is a single run ( n=1 ).                                           
+
+> Model Stage TRUE ANSWER Turn-caps Unclosed fails Cond. QWEN -3.5-2B SFT 4.3% ±1.5(4/3/6, n=3 )86–90 –all fixes QWEN -3.5-4B SFT 39 .3% ±2.5(37–42, n=3 )24–31 ∼28–33 skill fix only †
+> QWEN -3.5-4B SFT 53 .7±6.5(54/47/60, n=3 )––all fixes QWEN -3.5-9B SFT 39 .0% ––skill fix only †
+> QWEN -3.5-9B SFT 56 .0% 29 –all fixes
+
+3.5-4B anchor reaches 93 .3% token-level accuracy yet completes only roughly half of evaluation trajectories, the knowledge-fit/agency decoupling motivating §3. 
+
+RLVR stage. Post-training anchors on the frozen SFT checkpoint and optimizes a six-term verifiable reward 
+
+Rtotal = Rfmt + 2 Rtool + Rnum + 2 Rprm + 2 Rintg + Rhyg , (1) where Rfmt checks think/call structure, Rtool validates registry membership and payload schema, 
+
+Rnum penalizes non-finite or out-of-range numerics, Rprm is a lightweight step-level process heuristic, 
+
+Rintg penalizes unclosed tool calls and empty turns, and Rhyg penalizes redundant skill reloads within a rollout. Three engineering hazards recur widely: chat templates that pre-open the <think> block (structure rewards must key on closing tags), legitimate JSON "null" literals that naive precision penalties punish, and rollout completion caps shorter than evaluation’s. Rollouts use temperature 0.7
+
+with group size G=4 ; micro-batches always contain whole groups for algorithms with group-level statistics (enforced programmatically). Training uses TRL’s GRPOTrainer [8, 6] with the algorithm selected as a configuration switch spanning seven objective formulations: vanilla token-level GRPO (and DAPO-style defaults) [9], sequence-level geometric-mean ratios via GSPO [11] with the paper’s narrow clipping band (ϵ=3 ×10 −4, ϵhigh =4 ×10 −4), chunk-level importance sampling (whole-completion chunks), GEPO-style expectation-reweighted likelihoods, length-normalized LUSPO, order-statistic min-gated Ω-Pure, and GDPO’s decoupled multi-objective normalization [1]. All runs share identical prompts, reward stack, anchor checkpoint, optimizer settings ( 100 steps, effective batch of eight completions), and hardware; unless noted, importance-sampling iterations are μ=1 (fully on-policy). The 100 -task benchmark is never trained on. 
+
+Controlled-condition reporting protocol. Because two infrastructure incidents (Section 6) domi-nated every algorithmic effect we measured, each headline cell carries its eval-seed count, a per-run environment fingerprint counting backend-error observations, and exact-McNemar paired statistics against same-condition anchors [4], pooled across seed pairings; effects below ten percentage points are never interpreted without pooling. 
+
+## 3 A Fair Scaling Study 
+
+We first establish what post-training alone does without RL, holding harness, prompts, and scoring fixed across scales. One structural note: the study spanned an environmental regime change (§6), so QWEN -3.5-4B carries two rows, one per service-health condition—the resulting ∼14-point gap is itself a measured quantity, not noise. Three findings structure everything that follows. 
+
+(1) A hard procedural floor below 2B-scale. The Q WEN -3.5-2B agent completes almost nothing: 
+
+87 /100 trajectories exhaust the turn budget and 70 .9% of skill invocations are redundant reloads of already-active skills—the loop burns its budget on state-tracking it cannot perform. This failure mode is visible in training (it appears inside single completions as degenerate bursts), yet neither SFT nor any subsequent single-turn reward shaping lifts it: under single-turn rollouts the bottleneck is capacity, not objective—a picture §5 revises once the rollout itself executes the loop. 3Table 2: Controlled-condition single-turn sweep on the Q WEN -3.5-4B anchor (F IN AGENT -E VAL -100, n=100 per eval; full per-seed cells and environment fingerprints in Appendix A). p: pooled exact McNemar vs. the same-condition anchor. †Nominally significant below the anchor; does not survive Bonferroni correction ( ×7); reported as directional only.                            
+
+> Formulation Mean Pooled McNemar SFT anchor (no RL) 53.7 —LUSPO 54.3 p=.89
+> Token-level GRPO 53.3 p= 1 .00 Ω-Pure 52.7 p=.80
+> GDPO 51.7 p=.52
+> GEPO / Chunk-IS / GSPO 52.5 / 51.0 / 50.0 p=.58 /.14 /.04 †
+
+(2) Quality parity of 4B and 9B. At matched conditions (the two 39% rows, both under skill-fixed, statement-outage-era services), Q WEN -3.5-4B and Q WEN -3.5-9B are statistically indistinguishable (p=1 .0). A corrected-services re-evaluation of 9B ( 56 .0% , n=1 ) confirms the plateau: pooled against the Q WEN -3.5-4B anchor’s three-seed cell, +13 /−12 discordant pairs ( p=1 .0), while the regime movement itself replicates the environmental-dominance pattern of §6 ( 39 .0% → 56 .0% , +27 /−10 ,
+
+p=.0076 ). Whatever separates the two scales manifests in token-level fit (next-token accuracy rises monotonically across the family, 92 .2% → 93 .3% → 93 .6% ) but not in the ability to conduct a tool loop to a final answer. Added parameters buy knowledge already possessed, not agency. For practitioners this localizes the frontier: QWEN -3.5-4B is the smallest model tested that reliably closes the agentic loop , at roughly half the cost of 9B—the natural anchor for further optimization work. 
+
+(3) The healthy anchor cell carries 13 points of spread. Across three evaluation seeds the QWEN -3.5-4B anchor spans 47 –60% , single-cell variance comparable to several effects published as algorithmic wins. Every claim below therefore rests on multi-seed cells and pooled paired tests (§2). 
+
+## 4 Seven Formulations, One Null Result 
+
+Seven formulations (identical anchor, prompts, reward stack (1), budget) span the granularity spec-trum of ratio construction: token-level (GRPO [6]), sequence-level (GSPO [11]; LUSPO, ours ,length-unbiased), chunk-level (Chunk-IS, ours ), group-expectation (GEPO [10]), multi-objective (GDPO [3]), order-statistic prefix min-gating ( Ω-Pure, ours ). 
+
+The null result. Every formulation lands inside the anchor’s own within-cell spread, none improves over initialization: pooled statistics are indistinguishable from chance for every three-seed cell (p ∈ [.52 , 1.0] ), and the nominal below-anchor readings at n=2 vanish under correction. Single-turn RLVR post-training provides no measurable improvement over its SFT initialization , uniformly across token-, sequence-, chunk-, and multi-objective objectives. At μ=1 part of this null is an algebraic necessity—and that is the finding: on-policy, the published variants reduce to rescalings of one signal (mechanism (i)), and the sweep confirms the reduction holds end-to-end under real training noise. 
+
+Why the null is structural. Three mechanisms compose (Appendix B): 
+
+(i) On-policy degeneracy. At μ=1 every importance ratio is identically 1, reducing token-GRPO, GSPO, chunk-IS, and LUSPO to constant gradient rescalings whose clipping never activates; the IS-side variants occupy the bottom of the table, consistent with the algebra’s prediction that they cannot differentiate fully on-policy, only perturb downward. 
+
+(ii) Reward-variance collapse. By roughly step 60, most rollout groups produce identical rewards on every run ( frac _reward _zero _std → 0.85 –1.0; Figure 2(a)): group-normalized advantages vanish, gradients go silent, and the optimization problem is exhausted before the training budget is spent, invisibly to headline loss curves. 
+
+(iii) Failure-mode invisibility. The dominant evaluation failures are cross-turn behaviors (budget exhaustion via legitimate calls, truncated calls under context pressure). Single-turn rollouts contain neither, so the integrity channel is inert from step one: nothing in the objective can reward trajectory economy the rollouts never exhibit. 4Table 3: Multi-turn RL on the Q WEN -3.5-2B anchor (F IN AGENT -E VAL -100, n=100 , temp 0.2,three evaluation seeds per cell; p values are pooled exact McNemar over all seed pairings, 3×3
+
+where both cells have three seeds). M EAN : T RUE ANSWER % (loop closure); G ROUNDED : grounded finals as a % of all tasks (§2; per-seed cells in Appendix C). Environment fingerprints (backend 5xx observations per run): 0–6 across these cells, arms and anchor alike. Reference row: Q WEN -3.5-4B SFT (Table 1).                                       
+
+> Arm Seeds Mean Cells Grounded vs. anchor ( p)QWEN -3.5-2B SFT (no RL) n=3 4.34/3/6 3.7—QWEN -3.5-2B + outcome GRPO n=3 58 .756/61/59 56 .04.5×10 −129
+> QWEN -3.5-2B + turn-level credit n=3 53.7 54/53/54 49 .7p=3 .6×10 −115
+> QWEN -3.5-2B + LUSPO n=3 55.3 57/49/60 53 .3p< 10 −15
+> QWEN -3.5-2B + Ω-Pure n=3 57.3 56/60/56 53 .71.2×10 −129
+> QWEN -3.5-4B SFT (no RL) n=3 53.7 54/47/60 52 .0—
+
+The variance-injection dissociation. A direct test of mechanism (ii): widening rollout diversity (temperature 0.9, effective batch 16) sustains 35% higher entropy over a 3× longer horizon, yet its checkpoint evaluates at 53 .0% , null against anchor and defaults ( p ≈ .89 ; Figure 2(c)): an information problem, not a compute or exploration problem. 
+
+## 5 When the Loop Closes: Multi-Turn Repair 
+
+The diagnosis of §4 makes a falsifiable claim: single-turn RLVR fails because the objective cannot see trajectory-level failure classes. If that account is correct, granting the reward direct access to whole trajectories (executing the tool loop during rollout) should repair exactly the failure classes it was blind to. This section reports that experiment; the only change is that the policy now acts inside the loop during training. 
+
+Setup. Same anchor, reward stack (1), harness, and scoring; the tool loop now executes during rollout (skills executed mid-generation, observations appended, ≤8 turns). Training: 100 steps over the same 2,205-prompt pool as the single-turn sweep (contamination-cleared Phase-5 GRPO prompts, disjoint from the 1,671-trajectory SFT corpus and the 100-task benchmark; “held-out” = never seen in SFT), ∼36% of prompts visited, no replay; LoRA r=32 /α =64 , batch 8×4, three seeds per arm. 
+
+The repair is real and large. Outcome-level GRPO lifts the collapsing 2B agent from 4.3% 
+
+to 58 .7% (pooled exact McNemar +503 / − 14 across all seed pairings, p=4 .5 × 10 −129 ); the redundant-reload signature that consumed the anchor’s turn budget ( 70 .9% of calls) falls to 1–7% ,and turn-budget exhaustion from 86 –90 /100 trajectories to 18 –27 . The gain is not answer-free loop closure: grounded finals rise from 3.7 to 56 .0 (90 –98% of each arm run’s finals grounded)—the model mostly stops calling tools because it has produced a payload-traceable answer. Nor is significance an artifact of pooling reused observations: each seed pairing is separately significant (per-seed +55 /−3,
+
++59 /−1, +55 /−2; all p ≤ 2.3 × 10 −13 ). The causal demonstration is nonetheless established on the collapse model itself—no 2B single-turn RL arm (its rollouts sit on a 4.3% floor) and no 4B multi-turn arm—so the single- vs. multi-turn contrast is cross-scale rather than size-matched. The trained 2B statistically matches both the Q WEN -3.5-4B SFT anchor ( 53 .7% ) and its single-turn GRPO ( 53 .3% ; per-seed paired tests all n.s.), delivering the larger sibling’s performance at half the parameters. More SFT does not explain the gain: a matched SFT control evaluates at 4.3/4.0/3.0% 
+
+after 1.0/1.44 /2.0 epochs (all pairwise p=1 .0; the collapse signature intact at 2× training: 74% 
+
+redundant reloads, 89 /100 turn-caps), while the RL arms reach 53 .7–58 .7% .
+
+The repair lands inside the pre-saturation window. Checkpoint-level evaluation traces the causal path (Figure 1): 4.0% → 52 .0% by step 25 ( p< 10 −15 ), precisely the window in which within-group reward variance still exists, then rising to 64% at step 50, drifting to 59% /56% at steps 75/100 (step-25 vs step-100: p=.54 ). Nearly all of the final gain ( 48 /52 points) lands where telemetry shows nonzero advantages; after saturation, evaluation is flat, the mild post-peak decline consistent with zero-gradient drift under the KL anchor. 
+
+Credit placement: consistent direction, not significant. Turn-level credit (Fin-PRM-style per-turn advantages) evaluates at 53 .7% vs. 58 .7% : direction consistent in all three seed pairs ( +41 / − 26 )50 25 50 75 100 RL training step 020 40 60 TRUE\,Answer (\%)  4B SFT 53.7% advantages 0
+
+> (reward saturation) peak
+> Repair lands inside the pre-saturation window
+
+Figure 1: Repair by training step (same harness as Table 1): 48 of the 52 -point gain accrues by step 25, where advantages collapse to zero; post-saturation steps move the endpoint only mildly ( 64% → 56% ,n.s.). Grey dashed: Q WEN -3.5-4B SFT reference ( 53 .7% ); red dashed: advantage-saturation onset. but not significant ( p=.086 ); LUSPO ( 55 .3% ) and Ω-Pure ( 57 .3% ) are null against both (one seed-driven pooled reading, p=.026 , fails correction). At structural saturation, turn information is largely redundant with the outcome scalar: the binding constraint is reward informativeness , not credit placement. 
+
+## 6 Measurement Hazards: Two Infrastructure Masquerades 
+
+Both incidents below produced plausible headline numbers before detection; both were found by reading raw trajectories rather than summary statistics. 
+
+6.1 Incident 1: Runtime Skill-Document Contamination Symptom. An apparent scale regression : a larger sibling model evaluated far worse than its smaller counterpart ( 34% vs. 51% , paired p ≈ .01 ), with failures dominated by malformed tool-call closers (</call:skillname> rather than bare </call> ), tags absent from the training corpus. 
+
+Forensics and mechanism. Agents load skill documentation into context on demand; an in-house documentation rewrite had introduced worked examples teaching the malformed convention, so every task touching that skill carried live incorrect demonstrations at inference time. Imitation was scale-asymmetric and inverted: the largest model mirrored the examples most faithfully, the mid-size model mostly resisted, the smallest showed zero effect. Fixing two documentation lines dissolved the apparent regression entirely. 
+
+6.2 Incident 2: Backend Outage Inside Single Evaluations Symptom and forensics. Anchor cells drifted by tens of points across days—within single files, early trajectories were full of backend errors, later ones clean. Per-trajectory error counts, the fingerprint used throughout, localized the break to an upstream API-path migration that broke statement endpoints while deprecated request forms returned empty payloads. Pairing per-task outcomes before/after the fix: 64 improved vs. 21 regressed ( p ≈ 3 × 10 −6); the anchor moved 39 .3% → 53 .7% , an order of magnitude beyond every algorithmic comparison here. 
+
+A reporting protocol born of these failures (§6). Strict completion taxonomy (truncations, budget exhaustion, aborts separate); environment fingerprints (backend-error counts per run; non-uniformity blocks publication); multi-seed cells (≥ 3 seeds; deltas below spread uninterpretable); 
+
+pooled exact McNemar [4], corrected across families; runtime artifact audits (diff injected documents against corpus conventions). 
+
+## 7 Limitations and Outlook 
+
+Limitations and what matters next. One domain, model family, and reward stack; the repair is shown on the collapsing 2B anchor, cross-scale rather than size-matched (§5); correctness is graded by numeric grounding (necessary, not sufficient), and the heuristic turn-credit scorer leaves room for a learned process-reward model. The 2× SFT control is complete and null ( 4.3/4.0/3.0% at 
+
+1.0/1.44 /2.0 epochs, p=1 .0). The binding constraint now moves to reward informativeness : at structural saturation, credit placement is largely redundant ( p=.086 ), so graded quality signals above the structural ceiling are the next lever. 6References 
+
+[1] DeepSeek-AI. DeepSeek-R1: Incentivizing reasoning capability in LLMs via reinforcement learning. arXiv preprint arXiv:2501.12948 , 2025. [2] Sayash Kapoor and Arvind Narayanan. Leakage and the reproducibility crisis in machine-learning-based science. Patterns , 4(9), 2023. [3] Shih-Yang Liu, Xin Dong, Ximing Lu, Shizhe Diao, Peter Belcak, Mingjie Liu, Min-Hung Chen, Hongxu Yin, Yu-Chiang Frank Wang, Kwang-Ting Cheng, Yejin Choi, Jan Kautz, and Pavlo Molchanov. GDPO: Group reward-decoupled normalization policy optimization for multi-reward RL optimization, 2026. URL https://arxiv.org/abs/2601.05242 .[4] Quinn McNemar. Note on the sampling error of the difference between correlated proportions or percentages. Psychometrika , 12(2):153–157, 1947. [5] Negin Raoof, Richard Zhuang, Marianna Nezhurina, Etash Guha, Atula Tejaswi, Ryan Marten, Charlie F. Ruan, Tyler Griggs, Alexander Glenn Shaw, Hritik Bansal, E. Kelly Buchanan, Artem Gazizov, Reinhard Heckel, Chinmay Hegde, Sankalp Jajee, Daanish Khazi, Emmanouil Koukoumidis, Xiangyi Li, Hange Liu, Shlok Natarajan, Harsh Raj, Nicholas Roberts, Ethan Shen, Nishad Singhi, Michael Siu, Ashima Suvarna, Hanwen Xing, Patrick Yubeaton, Robert Zhang, Leon Liangyu Chen, Xiaokun Chen, Steven Dillmann, Saadia Gabriel, Xunyi Jiang, Anurag Kashyap, Boxuan Li, Yein Park, Minh Pham, Sujay Sanghavi, Lin Shi, Ke Sun, Yixin Wang, Zhiwei Xu, Erica Zhang, Siyan Zhao, Wanjia Zhao, Jenia Jitsev, Alex Dimakis, Benjamin Feuer, and Ludwig Schmidt. Openthoughts-agent: Data recipes for agentic models, 2026. URL 
+
+https://arxiv.org/abs/2606.24855 .[6] Zhihong Shao, Peiyi Wang, Qihao Zhu, Runxin Xu, Junxiao Song, Xiao Bi, Haowei Zhang, Mingchuan Zhang, YK Li, Y Wu, et al. DeepSeekMath: Pushing the limits of mathematical reasoning in open language models. arXiv preprint arXiv:2402.03300 , 2024. [7] Qwen Team. Qwen3 technical report. arXiv preprint arXiv:2505.09388 , 2025. [8] Leandro von Werra, Edward Beeching, Lewis Tunstall, et al. TRL: Transformer reinforcement learning. https://github.com/huggingface/trl , 2024. [9] Qiying Yu, Zheng Zheng, Ruofei Wang, Xiaolong Ma, Yiming Cai, Tiantian He, et al. DAPO: An open-source LLM reinforcement learning system at scale. arXiv preprint arXiv:2503.14476 ,2025. [10] Han Zhang, Ruibin Zheng, Zexuan Yi, Zhuo Zhang, Hanyang Peng, Hui Wang, Zike Yuan, Cai Ke, Shiwei Chen, Jiacheng Yang, Yangning Li, Xiang Li, Jiangyue Yan, Yaoqi Liu, Liwen Jing, Jiayin Qi, Ruifeng Xu, Binxing Fang, and Yue Yu. GEPO: Group expectation policy optimization for stable heterogeneous reinforcement learning, 2026. URL https: //arxiv.org/abs/2508.17850 .[11] Chujie Zheng, Shixuan Liu, Mingze Li, Xiong-Hui Chen, Bowen Yu, Chang Gao, Kai Dang, Yuqiong Liu, Rui Men, An Yang, Jingren Zhou, and Junyang Lin. Group sequence policy optimization, 2025. URL https://arxiv.org/abs/2507.18071 .[12] Jie Zhu, Yuanchen Zhou, Shuo Jiang, Junhui Li, Lifan Guo, Feng Chen, and Chi Zhang. Fin-prm: A domain-specialized process reward model for financial reasoning in large language models, 2026. URL https://arxiv.org/abs/2508.15202 .[13] Yuxin Zuo, Zikai Xiao, Li Sheng, Fei Huang, Jianhong Tu, Yuxuan Liu, Tianyi Tang, Xiaomeng Hu, Yang Su, Qingfeng Lan, Yantao Liu, Qin Zhu, Yinger Zhang, Bowen Yu, Haiquan Zhao, Haiyang Xu, Jianxin Yang, Jiayang Cheng, Junyang Wang, Lianghao Deng, Mingfeng Xue, Tianyi Bai, Yang Fan, Yubo Ma, Yucheng Li, Zeyu Cui, Zhihai Wang, Zhihui Xie, Zhuorui Ye, An Yang, Dayiheng Liu, Jingren Zhou, and Ning Ding. Qwen-agentworld: Language world models for general agents, 2026. URL https://arxiv.org/abs/2606.24597 .7A Full Single-Turn Sweep Cells 
+
+Table 4: Full per-seed cells for the single-turn sweep (main-text Table 2). Environment fingerprints (transport-level backend 5xx/timeout observations per run; agent-caused validation errors, e.g. mal-formed payloads rejected by a skill, are excluded as policy behavior rather than environment): a uniform background of 9–22 per run across all cells here, anchor and arms alike—same-footing comparisons are preserved. The verl-era multi-turn cells of Table 3, evaluated later under corrected services, carry 0–6 per run. Seed asymmetry: five cells at n=3 , three at n=2 .
+
+Formulation Runs Mean Cells Pooled McNemar SFT anchor (no RL) n=3 53 .7 54/47/60 —LUSPO (length-weighted seq. ratio) n=3 54.3 54/56/53 p = .89 
+
+Token-level GRPO (TRL native) n=3 53.3 50/55/55 p = 1 .00 Ω-Pure (min-gated order statistic) n=3 52.7 53/53/52 p = .80 
+
+GDPO (multi-objective normalization) n=3 51.7 52/52/51 p = .52 
+
+GEPO (expectation-reweighted) n=2 52.5 50/55 p = .58 
+
+Chunk-IS (whole-completion chunks) n=2 51.0 48/54 p = .14 
+
+GSPO ( ϵ=3 ×10 −4) n=2 50.0 50/50 p = .04 †
+
+## B Saturation Telemetry 20 40 60 80 100 training step 0.0 0.2 0.4 0.6 0.8 1.0 frac\_reward\_zero\_std            
+
+> collapse band
+> (a) Within-group reward variance collapse
+> token_grpo gspo gepo chunk_is luspo omega_pure gdpo
+> 20 40 60 80 100 training step 0.0 0.2 0.4 0.6 0.8 1.0 alive fraction (smoothed)
+> (b) Gradient-alive windows (| | > 0)
+> 050 100 150 200 250 300 training step 0.00 0.05 0.10 0.15 0.20 0.25 entropy (smoothed)
+> standard configs end
+> (c) Policy entropy under rollout variance injection
+> luspo @ temp 0.9 (eff-batch 16)
+
+Figure 2: Single-turn training telemetry. (a) Within-group reward variance collapses by step ∼60 on every formulation. (b) Gradient-alive windows shrink accordingly. (c) Variance injection (temperature 
+
+0.9, effective batch 16) sustains higher entropy over a 3× longer horizon, yet its evaluation outcome remains null (Table 2). 
+
+## C Grounded-Finals Detail 
+
+Table 5: Grounded finals (§2) for the multi-turn cells of Table 3: grounded as % of all tasks (per-seed cells) and as % of that run’s finals. Untraceable-number queues: ≤ 6 finals per run; degenerate (long, highly repetitive) finals: ≤ 6 per run. 
+
+Arm Grounded /100 (cells) Among finals QWEN -3.5-2B SFT (no RL) 3.7 (3/3/5) 75–100% QWEN -3.5-2B + outcome GRPO 56 .0 (55/55/58) 90–98% QWEN -3.5-2B + turn-level credit 49 .7 (48/51/50) 89–96% QWEN -3.5-2B + LUSPO 53 .3 (53/47/60) 93–100% QWEN -3.5-2B + Ω-Pure 53 .7 (55/54/52) 90–98% QWEN -3.5-4B SFT (no RL) 52 .0 (53/45/58) 96–98% 
+
+The frozen grader is deterministic and reruns from raw transcripts; grounding is a lower bound on numeric integrity, not an upper bound on correctness (a grounded final can still misread a number’s meaning). 8D Limitations Detail 
+
+Domain transfer untested (single financial environment). Checkpoint-level repair curve established on one training seed; multi-turn arms visit ∼36% of training prompts before saturation. The 2×-longer SFT control separating RL’s contribution from extended imitation completed after submission: 
+
+4.3/4.0/3.0% at 1.0/1.44 /2.0 epochs (all pairwise p=1 .0), with the collapse signature intact at 2×
+
+training. Turn-level credit uses a lightweight heuristic scorer; a Fin-PRM-grade learned process-reward model could shift the credit-placement comparison. Teacher reference rows are single-seed, and the corrected-services 9B cell is a single run. Full per-run environment fingerprints accompany this release. 9

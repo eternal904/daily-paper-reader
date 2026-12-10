@@ -1,0 +1,281 @@
+{
+  "date": "20261210",
+  "date_label": "",
+  "generated_at": "2026-12-10 08:34:55 UTC",
+  "recommend_exists": true,
+  "run_count": 1,
+  "papers": [
+    {
+      "paper_id": "2612.08568v1",
+      "route": "202612/10/2612.08568v1-escaping-policy-contraction-contraction-aware-ppo-cappo-for-stable-language-model-fine-tuning",
+      "title": "Escaping Policy Contraction: Contraction-Aware PPO (CaPPO) for Stable Language Model Fine-Tuning",
+      "section": "deep",
+      "tags": [
+        {
+          "kind": "query",
+          "label": "rl-posttrain"
+        }
+      ],
+      "score": 9.0,
+      "evidence": "面向大模型RLHF微调的PPO策略优化",
+      "first_seen_at": "2026-12-10 08:34:55 UTC",
+      "updated_at": "2026-12-10 08:34:55 UTC"
+    },
+    {
+      "paper_id": "2612.08976v1",
+      "route": "202612/10/2612.08976v1-transport-kl-sampler-side-regularization-for-off-policy-language-model-reinforcement-learning",
+      "title": "Transport KL: Sampler-Side Regularization for Off-Policy Language Model Reinforcement Learning",
+      "section": "deep",
+      "tags": [
+        {
+          "kind": "query",
+          "label": "rl-posttrain"
+        }
+      ],
+      "score": 9.0,
+      "evidence": "面向异步LLM强化学习的离策略正则化",
+      "first_seen_at": "2026-12-10 08:34:55 UTC",
+      "updated_at": "2026-12-10 08:34:55 UTC"
+    },
+    {
+      "paper_id": "2612.11363v1",
+      "route": "202612/10/2612.11363v1-successful-trajectories-are-not-enough-understanding-model-dependent-rl-in-compositional-reasoning",
+      "title": "Successful Trajectories Are Not Enough: Understanding Model-Dependent RL in Compositional Reasoning",
+      "section": "deep",
+      "tags": [
+        {
+          "kind": "query",
+          "label": "rl-posttrain"
+        }
+      ],
+      "score": 9.0,
+      "evidence": "面向语言模型组合推理的强化学习可验证奖励",
+      "first_seen_at": "2026-12-10 08:34:55 UTC",
+      "updated_at": "2026-12-10 08:34:55 UTC"
+    },
+    {
+      "paper_id": "2612.11854v1",
+      "route": "202612/10/2612.11854v1-when-the-loop-closes-diagnosing-and-repairing-rlvr-for-small-tool-use-agents",
+      "title": "When the Loop Closes: Diagnosing and Repairing RLVR for Small Tool-Use Agents",
+      "section": "deep",
+      "tags": [
+        {
+          "kind": "query",
+          "label": "rl-posttrain"
+        }
+      ],
+      "score": 9.0,
+      "evidence": "面向小型工具使用智能体的RLVR后训练",
+      "first_seen_at": "2026-12-10 08:34:55 UTC",
+      "updated_at": "2026-12-10 08:34:55 UTC"
+    },
+    {
+      "paper_id": "2612.11922v1",
+      "route": "202612/10/2612.11922v1-harmony-without-uniformity-towards-weight-free-multi-reward-reinforcement-learning",
+      "title": "Harmony without Uniformity: Towards Weight-Free Multi-Reward Reinforcement Learning",
+      "section": "deep",
+      "tags": [
+        {
+          "kind": "query",
+          "label": "rl-posttrain"
+        }
+      ],
+      "score": 9.0,
+      "evidence": "以前沿模型后训练为目标的无权重多奖励强化学习",
+      "first_seen_at": "2026-12-10 08:34:55 UTC",
+      "updated_at": "2026-12-10 08:34:55 UTC"
+    },
+    {
+      "paper_id": "2612.14924v1",
+      "route": "202612/10/2612.14924v1-openfrognano-training-4b-coding-agents-via-loop-rl",
+      "title": "OpenFrogNano: Training 4B Coding Agents via Loop RL",
+      "section": "deep",
+      "tags": [
+        {
+          "kind": "query",
+          "label": "rl-posttrain"
+        }
+      ],
+      "score": 9.0,
+      "evidence": "通过多轮强化学习与DPPO后训练4B编码智能体",
+      "first_seen_at": "2026-12-10 08:34:55 UTC",
+      "updated_at": "2026-12-10 08:34:55 UTC"
+    },
+    {
+      "paper_id": "2611.31185v1",
+      "route": "202612/10/2611.31185v1-co-graft-attributing-reinforcement-learning-gains-in-search-agents-via-role-level-policy-grafting",
+      "title": "CO-GRAFT: Attributing Reinforcement Learning Gains in Search Agents via Role-Level Policy Grafting",
+      "section": "quick",
+      "tags": [
+        {
+          "kind": "query",
+          "label": "rl-posttrain"
+        }
+      ],
+      "score": 8.0,
+      "evidence": "分析工具使用搜索智能体的强化学习增益来源",
+      "first_seen_at": "2026-12-10 08:34:55 UTC",
+      "updated_at": "2026-12-10 08:34:55 UTC"
+    },
+    {
+      "paper_id": "2611.32016v1",
+      "route": "202612/10/2611.32016v1-roboharness-rl-agentic-reinforcement-learning-for-vlm-based-robot-manipulation",
+      "title": "RoboHarness-RL: Agentic Reinforcement Learning for VLM-Based Robot Manipulation",
+      "section": "quick",
+      "tags": [
+        {
+          "kind": "query",
+          "label": "rl-posttrain"
+        }
+      ],
+      "score": 8.0,
+      "evidence": "面向视觉语言模型智能体的多轮工具调用智能体强化学习",
+      "first_seen_at": "2026-12-10 08:34:55 UTC",
+      "updated_at": "2026-12-10 08:34:55 UTC"
+    },
+    {
+      "paper_id": "2611.32131v1",
+      "route": "202612/10/2611.32131v1-rethinking-reasoning-effort-training-in-large-language-models-on-policy-distillation-or-reinforcement-learning",
+      "title": "Rethinking Reasoning Effort Training in Large Language Models: On-Policy Distillation or Reinforcement Learning?",
+      "section": "quick",
+      "tags": [
+        {
+          "kind": "query",
+          "label": "rl-posttrain"
+        }
+      ],
+      "score": 8.0,
+      "evidence": "系统对比强化学习与在线蒸馏用于大模型推理投入训练",
+      "first_seen_at": "2026-12-10 08:34:55 UTC",
+      "updated_at": "2026-12-10 08:34:55 UTC"
+    },
+    {
+      "paper_id": "2611.34635v1",
+      "route": "202612/10/2611.34635v1-zerohero-training-small-language-agents-from-scratch",
+      "title": "ZeroHero: Training Small Language Agents from Scratch",
+      "section": "quick",
+      "tags": [
+        {
+          "kind": "query",
+          "label": "rl-posttrain"
+        }
+      ],
+      "score": 8.0,
+      "evidence": "用PPO在自身多步交互上后训练小型语言智能体",
+      "first_seen_at": "2026-12-10 08:34:55 UTC",
+      "updated_at": "2026-12-10 08:34:55 UTC"
+    },
+    {
+      "paper_id": "2612.05645v1",
+      "route": "202612/10/2612.05645v1-e2mem-learning-to-evolve-agentic-memory-efficiently-via-reasoning-within-semantic-boundaries",
+      "title": "E2Mem: Learning to Evolve Agentic Memory Efficiently via Reasoning within Semantic Boundaries",
+      "section": "quick",
+      "tags": [
+        {
+          "kind": "query",
+          "label": "rl-posttrain"
+        }
+      ],
+      "score": 7.0,
+      "evidence": "基于强化学习并在语义边界内推理的记忆智能体",
+      "first_seen_at": "2026-12-10 08:34:55 UTC",
+      "updated_at": "2026-12-10 08:34:55 UTC"
+    },
+    {
+      "paper_id": "2612.06700v1",
+      "route": "202612/10/2612.06700v1-seeing-is-not-necessary-rethinking-the-limitation-of-visual-grounding-in-multimodal-reinforcement-learning-with-verifiable-rewards",
+      "title": "Seeing is Not Necessary: Rethinking the Limitation of Visual Grounding in Multimodal Reinforcement Learning with Verifiable Rewards",
+      "section": "quick",
+      "tags": [
+        {
+          "kind": "query",
+          "label": "rl-posttrain"
+        }
+      ],
+      "score": 7.0,
+      "evidence": "多模态大模型的可验证奖励强化学习，分析语言侧推理优化",
+      "first_seen_at": "2026-12-10 08:34:55 UTC",
+      "updated_at": "2026-12-10 08:34:55 UTC"
+    },
+    {
+      "paper_id": "2612.07193v1",
+      "route": "202612/10/2612.07193v1-learning-to-compose-visual-capabilities-through-reinforcement-learning",
+      "title": "Learning to Compose Visual Capabilities through Reinforcement Learning",
+      "section": "quick",
+      "tags": [
+        {
+          "kind": "query",
+          "label": "rl-posttrain"
+        }
+      ],
+      "score": 7.0,
+      "evidence": "用可验证奖励强化学习提升多模态模型组合推理",
+      "first_seen_at": "2026-12-10 08:34:55 UTC",
+      "updated_at": "2026-12-10 08:34:55 UTC"
+    },
+    {
+      "paper_id": "2612.09598v1",
+      "route": "202612/10/2612.09598v1-credit-where-credit-is-due-milestone-guided-reinforcement-learning-for-vision-language-action-models",
+      "title": "Credit Where Credit Is Due: Milestone-Guided Reinforcement Learning for Vision-Language-Action Models",
+      "section": "quick",
+      "tags": [
+        {
+          "kind": "query",
+          "label": "rl-posttrain"
+        }
+      ],
+      "score": 7.0,
+      "evidence": "里程碑引导的强化学习后训练与细粒度奖励设计",
+      "first_seen_at": "2026-12-10 08:34:55 UTC",
+      "updated_at": "2026-12-10 08:34:55 UTC"
+    },
+    {
+      "paper_id": "2612.04415v1",
+      "route": "202612/10/2612.04415v1-insync-aligning-system-1-and-system-2-in-agentic-robotics-via-reinforcement-learning",
+      "title": "InSync: Aligning System 1 and System 2 in Agentic Robotics via Reinforcement Learning",
+      "section": "quick",
+      "tags": [
+        {
+          "kind": "query",
+          "label": "rl-posttrain"
+        }
+      ],
+      "score": 6.0,
+      "evidence": "通过回合级验证奖励对齐VLM规划与执行的强化学习框架，扩展GRPO",
+      "first_seen_at": "2026-12-10 08:34:55 UTC",
+      "updated_at": "2026-12-10 08:34:55 UTC"
+    },
+    {
+      "paper_id": "2612.12169v1",
+      "route": "202612/10/2612.12169v1-content-clipping-stabilizing-language-model-training-at-the-data-source",
+      "title": "Content Clipping: Stabilizing Language-Model Training at the Data Source",
+      "section": "quick",
+      "tags": [
+        {
+          "kind": "query",
+          "label": "rl-posttrain"
+        }
+      ],
+      "score": 6.0,
+      "evidence": "通过数据裁剪稳定包括强化学习在内的语言模型训练",
+      "first_seen_at": "2026-12-10 08:34:55 UTC",
+      "updated_at": "2026-12-10 08:34:55 UTC"
+    },
+    {
+      "paper_id": "2612.12304v1",
+      "route": "202612/10/2612.12304v1-never-stop-learning-test-time-reinforcement-learning-for-vision-language-action-models",
+      "title": "Never Stop Learning: Test-Time Reinforcement Learning for Vision-Language-Action Models",
+      "section": "quick",
+      "tags": [
+        {
+          "kind": "query",
+          "label": "rl-posttrain"
+        }
+      ],
+      "score": 6.0,
+      "evidence": "面向视觉-语言-动作模型的测试时在线强化学习框架",
+      "first_seen_at": "2026-12-10 08:34:55 UTC",
+      "updated_at": "2026-12-10 08:34:55 UTC"
+    }
+  ]
+}

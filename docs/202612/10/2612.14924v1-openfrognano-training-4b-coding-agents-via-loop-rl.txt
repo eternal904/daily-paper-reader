@@ -1,0 +1,584 @@
+Title: OpenFrogNano: Training 4B Coding Agents via Loop RL
+
+URL Source: https://arxiv.org/pdf/2612.14924v1
+
+Published Time: Thu, 10 Dec 2026 03:12:34 GMT
+
+Number of Pages: 19
+
+Markdown Content:
+# OpenFrogNano: Training 4B Coding Agents via Loop RL 
+
+Shuhuai Zhang 
+
+Tiiny AI 
+
+shuhuaizhang@tiiny.ai 
+
+Jeremy Song 
+
+Tiiny AI 
+
+jeremysong@tiiny.ai 
+
+Miles Mi 
+
+Tiiny AI 
+
+milesmi@tiiny.ai 
+
+ Collection ó Models õ Dataset § RL Code § TaskPilot 
+
+Abstract 
+
+We present OpenFrogNano , an open-source 4B coding agent trained through three rounds of reinforcement learning (RL) from the post-trained Qwen/Qwen3.5-4B 
+
+checkpoint, without additional supervised fine-tuning or teacher trajectory distil-lation. The release includes three successive model checkpoints, 794 repository-grounded Python tasks, the T ASK PILOT task synthesis pipeline, and our adapta-tions to the open-source M OLT -RL training framework. Training alternates online difficulty-calibrated task synthesis with asynchronous partial-rollout Binary-TV DPPO over 370 optimizer steps. Under a network-isolated Hermes-based harness, 
+
+OpenFrogNano-4B achieves 51.61% avg@3 on SWE-bench Pro V2 (+19.68 pp over initialization) and 61.33% on SWE-bench Verified (+20.60 pp). 
+
+1 Introduction 
+
+Autonomous software engineering agents must navigate multi-file repositories, diagnose bugs, edit code, and validate patches through executable tests [Jimenez et al., 2024, Yang et al., 2024, Wang et al., 2025]. While recent systems have made substantial progress, training capable coding agents at small model scales (e.g., 4B parameters) remains challenging. Their performance depends not only on the underlying policy and reinforcement learning (RL) algorithm, but also on the quality of executable training tasks, reliable verification, and effective long-horizon optimization. In particular, as a policy improves during iterative RL, the difficulty of its training tasks must evolve accordingly to maintain useful learning signals. Recently, Kim et al. [2026] showed that FrogNano-4B-2609 
+
+reaches 61.5% on SWE-bench Verified (under its Leaf harness) via five rounds of iterative RL on roughly 1,500 online-synthesized tasks, without additional supervised fine-tuning (SFT) or teacher trajectory distillation. However, reproducing and extending such systems remains difficult because model checkpoints, task synthesis pipelines, training implementations, and end-to-end compute costs are rarely released together. We introduce OpenFrogNano , an end-to-end open-source 4B coding agent stack built around a 
+
+policy-driven data–training loop . Rather than treating synthetic data as a fixed input to training, our approach couples task synthesis, online difficulty calibration, and RL optimization across successive rounds. The central idea is to use the evolving policy both as the RL learner and as a live signal for authoring and selecting the next round’s training tasks. The stack integrates three components under a unified workspace (OpenFrogNano-SDK): T ASK PILOT , for repository-grounded task synthesis and calibration, our adapted M OLT -RL framework for asynchronous RL training [NVIDIA NeMo Team, 2026], and an execution runtime adapted from Hermes Agent [Nous Research, n.d.] for multi-turn episodes in containers. To generate reliable training problems, T ASK PILOT implements an Issue-First, six-stage task synthesis pipeline (Section 2). Crucially, it enforces an information barrier to prevent specification leakage between private teacher exploration and hidden evaluation tests: a teacher agent explores a repository 
+
+Tiiny AI Technical Report. arXiv:2612.14924v1 [cs.LG] 9 Dec 2026 to draft a raw issue, a blind rewriting stage strips internal diagnosis and solution hints, and independent downstream runs construct the reference patch and hidden tests using only the rewritten public issue and clean base repository. After dual-execution verification against both the base and patched repositories. Beyond ensuring specification integrity, T ASK PILOT incorporates feedback from the current 4B policy during task authoring and evaluates verified candidates through eight independent rollouts. Tasks with 2–5 successful rollouts, subject to at least two naturally finished successful rollouts ( final passes), are admitted into the training split, targeting problems that match the policy’s learning frontier. On each round’s frozen task split, M OLT -RL runs asynchronous partial-rollout Binary-TV DPPO using binary rewards and strict zero-reward handling for budget-truncated rollouts (Section 3). At the end of each round„ the selected checkpoint replaces the calibration solver for the next synthesis round, shifting the training distribution toward the model’s current difficulty frontier and creating an iterative feedback loop between task generation and policy optimization rather than a one-time synthesis-then-training sequence. Starting from the post-trained Qwen/Qwen3.5-4B checkpoint [Qwen Team, 2026], we execute three RL rounds over 194, 300, and 300 synthetic Python tasks–794 unique tasks across 412 repositories and 639 environments–spanning 370 cumulative optimizer steps. No additional supervised fine-tuning or teacher trajectory distillation is performed throughout the pipeline. Under our network-isolated Hermes-based evaluation harness, OpenFrogNano-4B achieves 51.61% avg@3 on SWE-bench Pro V2 (+19.68 pp over initial Qwen/Qwen3.5-4B ) and 61.33% avg@3 on SWE-bench Verified (+20.60 pp). Under the same Hermes-based harness, it outperforms FrogNano-4B-2609 on SWE-bench Verified (+3.34pp on the 499 common tasks) and edges ahead on SWE-bench Pro V2 (+2.39 pp) while using roughly half as many tasks and three rounds instead of five; FrogNano-4B-2609 ’s published Leaf-harness score is reported separately in Section 4.2. Our contributions are threefold: 1. An end-to-end open-source 4B coding-agent stack. We release all three sequential model check-points ( Round0 , Round1 , and OpenFrogNano-4B ), the complete 794-task dataset with hidden test patches and grading metadata, and the full codebase (OpenFrogNano-SDK, OpenFrogNano-RL, OpenFrogNano-TaskPilot and OpenFrogNano-Hermes). 2. A policy-driven task synthesis and calibration loop (Section 2). We develop an Issue-First pipeline that isolates public issue formulation from reference patch and hidden test construction and adapts task difficulty across rounds via online policy feedback and calibration. Controlled ablations examine prompt compression, blind issue rewriting, hidden test selection, and statement-only difficulty refinement, including negative results. 3. A multi-round RL recipe, empirical findings and cost breakdown (Sections 3–6). We present a three-round asynchronous Binary-TV DPPO recipe. Across SWE-bench Pro V2 and SWE-bench Verified, we analyze cross-language transfer from Python-only training (+18.68 pp on non-Python tasks), benchmark contamination, and a 9.0 × reduction in budget-truncated failures together with a transparent end-to-end GPU-hour breakdown ( ∼5,330 H20 GPU-hours to synthesize the data and train the final model). 
+
+2 Policy-Driven Task Synthesis and Difficulty Calibration 
+
+2.1 Issue-First Task Synthesis Pipeline 
+
+OpenFrogNano uses a policy-driven task synthesis process in which the current coding policy provides feedback for constructing and selecting subsequent training tasks (Figure 1). Starting from executable repository snapshots collected from SWE-rebench [Badertdinov et al., 2025], our synthesis pipeline (T ASK PILOT ) constructs three coupled artifacts for each training task: a public issue statement shown to the student agent, a reference (gold) patch solving the issue, and hidden evaluation tests used to grade student submissions during RL. A straightforward way to synthesize these artifacts is to let a single teacher session explore a repository and generate the issue, reference patch, and hidden tests together within one shared conversation context. In early prototypes, however, this single-context design caused specification leakage : because test generation could see the teacher’s private exploration trace and reference implementation, hidden 2Issue-First  Task  Synthesis  (TaskPilot)  Async  RL  (Molt-RL)                                                                                                                                                            
+
+> 1. Pre-fl ight Check
+> Boot source container
+> Verify baseline P2P pass
+> 2. Teacher Explore
+> Repo tools +πkfeedback
+> Draft raw issue only
+> 3. Blind Rewriting
+> Tool-free LLM pass
+> Strip hints &trace leaks
+> Information Barrier ·Public Issue Only (No Repo Trace)
+> 4. Decoupled Synth.
+> Public issue +BASE repo
+> Gold patch &hidden tests
+> 5. Dual-Exec Verify
+> BASE (fail) &GOLD (pass)
+> Fresh containers ·non-skip
+> 6. Online Calibration
+> Policy πk(N=8 rollouts)
+> Admit 2–5/8 (≥2 fi nal)
+> Admitted (2–5/8)
+> 7. Frozen Dataset Publication &Offl ine Container Prep
+> R0 (194) ·R1 (300) ·R2 (300) =794 Tasks (412 repos, 639 envs)
+> Ancestor-only Git pack ·Hardened egress ·Offl ine pip cache
+> 8. Async Binary-TV DPPO
+> vLLM Rollout Engines
+> 256 rollouts/step ·async queue (q=1)
+> Rollouts NCCL Re fi t
+> FSDP2 Actor ·DPPO +GRPO
+> δ=0.2, C=3.0 ·KL=0 ·lr=1e-6
+> Binary Reward r∈{0, 1} ·Timeout =0
+> 9. Round Checkpoint (πk)
+> R0 (100 steps) ·51.4% V500
+> R1 (200 steps) ·57.6% V500
+> R2 (70) ·61.3% V500 /51.6% Pro V2
+> Multi-Round Policy–Task Loop (R0 →R1 →R2): Selected Checkpoint πkGuides Next Round
+
+Figure 1: OpenFrogNano policy-driven task–training loop. TASK PILOT runs an Issue-First six-stage pipeline that enforces a public-issue information barrier before gold-patch and hidden-test synthesis and admitting tasks with 2-5/8 passes ( ≥ 2 naturally finished final passes, without post-hoc refinement) into asynchronous partial-rollout Binary-TV DPPO via our adapted M OLT -RL framework. Each round’s selected checkpoint πk serves as the next round’s calibration policy. tests frequently asserted unstated edge cases, internal helper names, or exact formatting details that never appeared in the public issue—falsely penalizing valid student patches during RL. To prevent this leakage, we organize T ASK PILOT as an Issue-First, six-stage pipeline that separates issue authoring, issue rewriting, reference patch generation, and hidden test construction across explicit information boundaries ( GLM-5.3-Flash [GLM-5-Team et al., 2026] is used across all LLM synthesis stages; sampling configurations in Appendix A): 1. Pre-flight environment check. Before invoking the teacher, T ASK PILOT boots the base repository container, verifies that upstream pass-to-pass (P2P) tests collect successfully, and confirms that all baseline tests pass. This filters out broken source environments before they consume multi-turn teacher inference and downstream verification resources. 2. Teacher exploration with online policy feedback. The teacher agent explores the repository using code and test inspection tools, identifies a concrete bug or missing feature, and produces only a raw GitHub-style issue draft; it does not implement the reference patch or generate hidden tests. During production runs, T ASK PILOT periodically incorporates recent calibration examples from the current 4B policy into the teacher prompt (every 300 s, up to three examples each from too_hard , target , and too_easy groups within a 6K-token budget), guiding task authoring toward the policy’s current difficulty frontier rather than relying on a fixed generation specification. 3. Blind issue rewriting. A separate, tool-free LLM pass rewrites the raw issue into a self-contained user-facing specification without access to the teacher’s exploration trace or repository code. This stage removes internal diagnosis, accidental solution hints, and unnecessary implementation details while preserving reproduction code, public requirements, and behavioral contracts. 4. Decoupled reference patch and hidden test generation. Independent downstream runs receive only the rewritten public issue and a clean base repository: one constructs the reference patch, and another authors hidden fail-to-pass (F2P) and regression-checking P2P tests. Neither stage sees the teacher’s private exploration trace or raw issue draft, making the public issue the sole shared specification so ambiguities surface during verification. 5. Dual-execution verification. An independent grader executes the generated hidden tests in fresh containers against both BASE (all F2P fail; all P2P pass) and GOLD (all F2P and P2P pass, with no skipped tests). This filters out tasks that depend on leftover files, unpersisted environment state, or invalid test assumptions. 36. Online difficulty calibration. The current 4B policy evaluates each verified candidate using 
+
+N = 8 independent rollouts under the Hermes-based training harness. Tasks with 2–5 successful rollouts out of 8 are eligible for admission, provided at least two end with a natural final comple-tion (passing hidden tests without hitting turn, context, or time limits; min_final_successes 
+
+= 2 ). Tasks failing either criterion are discarded without post-hoc difficulty refinement or LLM pre-review. The 2–5/8 band favors tasks with a useful mix of successful and unsuccessful rollouts while excluding near-saturated tasks (6–8/8) as well as overly hard or budget-limited ones (0– 1/8), increasing the likelihood of informative reward variation during subsequent GRPO updates (though individual training groups may still have zero advantage signal). Because the pass-count interval stays fixed across rounds, admitted tasks shift toward greater absolute difficulty as the policy improves. 
+
+Multi-round task–policy loop. After each RL round, the selected checkpoint becomes the cali-bration policy for the next synthesis round. T ASK PILOT therefore uses the evolving policy to guide both task authoring and task selection, while the resulting frozen task split is used for subsequent RL optimization. Across three rounds, this loop yields Round 0 (194 tasks), Round 1 (300 tasks), and Round 2 (300 tasks)–totaling 794 unique tasks across 412 repositories and 639 environments, with a median of 5 F2P and 18.5 P2P tests per task (Appendix A). 
+
+2.2 Production Yield and Online Difficulty Calibration 
+
+We analyze failures observed in early diagnostic synthesis runs separately from the later Round 1 production funnel and online policy feedback comparison. 
+
+Early synthesis failures and upstream defects. In an early diagnostic batch of 1,714 completed synthesis chains, 994 (58.0%) were discarded, 294 (17.2%) exhausted refinement, 317 (18.5%) ended incomplete, and 109 (6.4%) were admitted. These discards stemmed primarily from bro-ken upstream test environments, parser and serialization bugs, and generation or verification er-rors (complete 994-chain breakdown in Appendix B). In particular, diagnosing collection mis-matches uncovered an upstream parser bug in SWE-rebench (SWE-rebench/SWE-bench-fork ,
+
+swebench/harness/log_parsers/python.py , parse_log_pytest ): calling line.split() 
+
+on pytest output truncates parameterized test identifiers containing spaces, affecting 806 of 6,542 upstream source records (12.3%, alongside 369 empty-P2P records). 
+
+Scheduling teacher episodes during synthesis. When teacher capacity is full, T ASK PILOT gives the next available slot to a queued follow-up episode, such as writing tests for an existing issue. After nine consecutive follow-up grants, a waiting new issue gets the next slot. Across the 2,844 synthesis chains in Figure 2a, 1,422 of 7,657 follow-up episodes (18.6%) started while an earlier request to author a new issue was still waiting. 
+
+Production funnel and pre-flight filtering. Figure 2a shows the production funnel from the later Round 1 synthesis run (2,844 active chains; zero difficulty-refinement calls). Pre-flight checks filtered out 661 broken source environments (23.2%) before teacher execution, leaving 2,183 chains. Following decoupled generation and dual-execution verification, 1,376 verified candidates reached 
+
+N = 8 difficulty calibration. Of these calibrated candidates, 411 (29.9% of calibrated; 14.5% of active chains) fell within the 2–5/8 target pass-count band, and 353 satisfied the full admission criteria (345 on first pass plus 8 after quality repair; 12.4% of active chains). The first 300 admitted tasks were committed strictly in completion order (after rejecting one concurrent duplicate repository/base/gold repair); the driver then stopped launching new chains and drained in-flight jobs, archiving the remaining 52 admitted tasks as surplus outside the frozen Round 1 split. 
+
+Effect of online difficulty feedback. Figure 2b compares two production runs targeting the same 300-task admitted quota using the identical Round 0 checkpoint ( step100 ) and environment pool, with online policy feedback disabled versus enabled. Among initial valid-8 calibrated candidates, the feedback-disabled run ( N = 1 , 037 ) had a mean pass count of 6.25/8, with 48.3% trivial 8/8 
+
+tasks, 15.0% (156/1,037) in the 2–5/8 target band, and 13.7% (142/1,037) admitted on first pass (requiring post-hoc refinement and 23.4 h wall time to reach 301 total admitted tasks: 300 selected plus 1 drain surplus). With online policy feedback enabled ( N = 1 , 376 calibrated candidates), the mean pass count shifted to 4.25/8, trivial 8/8 tasks dropped to 21.1%, the target-band share doubled 40 500 1000 1500 2000 2500 3000 3500          
+
+> Chains in Round 1 Synthesis Run (0 Re fi nement Calls)
+> Active Chains Passed Pre-fl ight Check Calibrated (N=8) after Dual-Verify Target Band (2–5/8 Passes) Admitted (≥2 Final Passes)
+> 2,844 (100.0%) 2,183 (76.8%) 1,376 (48.4%) 411 (14.5%) 353 (12.4%)
+> −661 broken source envs
+> fi ltered before teacher
+> First 300 committed to Round 1 (52 drain surplus, 1 dup.; 13.5 h)
+> (a) Production Funnel (2,844 Active Chains)
+> 0/8 1/8 2/8 3/8 4/8 5/8 6/8 7/8 8/8
+> Initial Calibration Pass Count (N = 8, Round 0 Policy)
+> 010 20 30 40 50
+> Share of Calibrated Candidates (%)
+> 5.8% 19.0% 48.3% 21.1%
+> (b) Online Policy Feedback: OFF vs. ON
+> Target Band (2–5/8) OFF: 15.0% → ON: 29.9% (First-pass admit: 13.7% → 25.1%)
+> Trivial 8/8: 48.3% → 21.1%
+> Feedback OFF (N=1,037 · mean 6.25/8) Feedback ON (N=1,376 · mean 4.25/8)
+
+Figure 2: Round 1 production funnel and online policy feedback comparison. (a) Survival across 2,844 active chains (distinct from the early 1,714-chain diagnostic batch), distinguishing active chains (2,844), calibrated candidates (1,376), 2–5/8 target-band tasks (411; 29.9% of calibrated), and fully admitted tasks (353; first 300 committed to Round 1 in completion order). (b) Initial valid-8 calibration pass-count distributions on the same Round 0 checkpoint ( step100 ) and environment pool targeting a 300-task quota with online feedback OFF ( N = 1 , 037 ) vs. ON ( N = 1 , 376 ). to 29.9% (411/1,376), first-pass full admission rose to 25.1% (345/1,376), and total synthesis wall time fell from 23.4 h to 13.5 h ( −42.5%) with zero difficulty-refinement calls. Notably, even with online feedback centering the mean pass count near 50% (4.25/8), the initial difficulty distribution remains distinctly U-shaped: 40.1% of calibrated candidates still sit at the two extremes (19.0% at 
+
+0/8 and 21.1% at 8/8 ), illustrating that average pass rate alone masks severe difficulty polarization and why explicit calibration filtering remains necessary. (Note the distinct denominators: 29.9% is the target-band share among calibrated candidates, whereas 25.1% is the first-pass full admission rate and 12.4% is overall chain-level admission across all 2,844 active chains.) 
+
+Handling solver-induced environment failures. Inspecting 70 incomplete calibration tasks showed that only 10/70 were genuine server faults; the remaining 60/70 were caused by solver patches corrupting .git/config , introducing syntax errors that broke editable installs, or triggering runaway execution. Treating these post-patch execution failures as unsuccessful attempts ( reward = 0), rather than aborting calibration, prevented unnecessary task discards (Appendix B). 
+
+2.3 Controlled Ablations of the Synthesis Pipeline 
+
+We conducted four controlled ablations to examine prompt compression, blind issue rewriting, hidden test prompt selection, and statement-only difficulty refinement. Where applicable, paired arms shared identical repository snapshots and base states. Figure 3 summarizes the main quantitative results, with full tables in Appendix C. 1. Issue-authoring prompt compression (Figure 3a). Across 50 identical repositories, we com-pared an unstructured baseline, a verbose selection rubric (769 words of candidate quotas, multi-step scoring rules, and logging), and a compact prompt (201 words, −74%, retaining four guiding principles; Table 13). Over successful first-pass episodes, the baseline achieved 76.0% yield (38/50) at 288.7 s median latency (26.2 mean calls), whereas the verbose rubric raised yield to 82.0% (41/50) at the cost of 543.7 s median latency (41.5 mean calls). The compact prompt achieved the highest yield at 86.0% (43/50) while reducing median latency to 332.5 s ( −38.8% vs. verbose) and mean calls to 25.2 ( −39.3% vs. verbose). Compact instructions thus cut most of the verbose rubric’s overhead while further raising yield; although slightly slower than the unstructured baseline on successful-episode median latency, the compact prompt achieved the lowest all-50 mean wall time once failed episodes (1,800s cap) are included (621.7 s vs. 693.0 s baseline and 854.1 s verbose; Table 9). 2. Blind issue rewriting (Figure 3b). Across 300 requests spanning six rewriting strategies on 50 identical environments, soft omission—removing generic compatibility boilerplate only when unnecessary—reduced mean issue length from 261.1 to 234.4 words ( −10.2%) and boilerplate 5Baseline no rubric (38/50) Verbose 769 words (41/50) Compact 201 words (43/50)     
+
+> 0100 200 300 400 500 600 700
+> Median Latency (s, succ.)
+> 289s (26.2 calls) 544s (41.5 calls) 332s (25.2 calls)
+> (a) Issue Prompt Compression (50 Repos)
+> Med. Lat. (calls) Yield
+> Base Soft Omit* Scope Nat. Scope +FS Hard Ban
+> 160 180 200 220 240 260 280 300
+> Mean Rewritten Words
+> 261 234 246 252 240 208 Selected (safe) Drops invariants
+> (b) Blind Rewriting Strategy (300 Reqs)
+> All 49 Tasks (392/arm) Excl. 5 Defects (44 Tasks) Clean Hint-Cut (6 Tasks)
+> 80 85 90 95 100 105 110
+> Solver Pass Rate (%)
+> 93.4% 94.6% 97.9% 91.1% 92.3% 97.9%
+> −2.30 pp (p = 0.519) −2.27 pp (CI crosses 0) 0.00 pp (CI crosses 0)
+> (c) Statement-Only Re fi nement (784 Rollouts)
+> Original Issue Re fi ned Issue
+> 70 75 80 85 90 95
+> First-Pass Yield (%)
+> 76% 82% 86%
+> 010 20 30 40 50
+> Boilerplate Mentions
+> 38 13 18 21 14 5
+
+Figure 3: Controlled synthesis ablations. (a) Issue-authoring prompt compression across 50 paired repositories (median latency and mean calls shown over successful first-pass episodes: 38/50, 41/50, 43/50; all-50 mean latencies in Table 9). (b) Blind issue rewriting across 300 requests (6 strategies): Soft Omission reduces boilerplate safely, whereas Hard Ban drops required invariants. (c) Paired statement-only refinement across 49 tasks (784 rollouts) shows no statistically significant pass-rate change ( −2.30 pp, 95% CI [−8.42 , +3 .06] , p ≈ 0.519 ) while increasing solver calls (+8.9%) and wall time (+10.9%). mentions from 38 to 13 while preserving public contracts. By contrast, strict prohibition shortened issues further to 208.1 words ( −20.3%), but sometimes dropped required exception types and behavioral invariants, so we adopt selective omission over unconditional removal. 3. Hidden test prompt selection by patch-replay catch rate. Because selecting test-authoring prompts by test count or BASE/GOLD pass rate can favor weak assertions, we evaluated four full candidate test prompts across 50 frozen repositories by replaying their generated test suites against a historical calibration bank of 87 solver patches (50 old_pass , 24 old_incomplete , and 13 
+
+old_regression patches from prior calibration runs). The selected coverage-refactored prompt delivered 39/50 BASE/GOLD-valid test suites (median 4 newly authored P2P tests vs. 2 for the baseline prompt), catching 10/10 comparable old_regression patches (the remaining 3 fell on invalid suites) and 17/19 old_incomplete patches via newly authored tests, and incurred zero confirmed false rejects of valid implementations across its 39 valid old_pass suites (the single 
+
+old_pass rejection was confirmed by source inspection to expose a genuine parameter-validation bug). On the 34 mutually valid tasks paired directly against the baseline prompt, regression catch rose from 7/8 to 8/8 and incomplete-fix catch from 11/16 to 14/16. Across all four prompt variants on the same teacher model ( GLM-5.3-Flash ), test quantity alone proved an unreliable proxy for discriminative power: two competing variants generated more newly authored P2P tests (median 5 vs. 4) yet caught fewer comparable regressions (8/11 and 5/8 vs. 10/10; paired 7/8 and 4/5) and rejected more old_pass patches (3/38 and 2/40 vs. 1/39). While this replay bank is modest in size, it provides concrete evidence for selecting test-authoring prompts by regression catch rate alongside BASE/GOLD validity rather than raw test count. 4. Statement-only difficulty refinement (Figure 3c). Following the difficulty refinement approach in Kim et al. [2026], we tested whether removing solution hints from issue statements alone hardens easy tasks in a paired study across 49 tasks (8 rollouts per task per arm = 784 rollouts) with identical reference patches and hidden tests. Original and refined issues achieved 93.37% and 91.07% pass rates, a difference of −2.30 pp (95% CI [−8.42 , +3 .06] , p ≈ 0.519 ), while solver calls rose +8.9% and wall time rose +10.9%. While the confidence interval does not rule out a small effect, we observe no but provides no statistically significant pass-rate reduction under this setup; moreover, the two newly induced 0/8 drops stemmed from specification defects introduced during rewriting (subset breakdown in Table 11). We therefore excluded post-hoc statement-only refinement from subsequent production runs and controlled difficulty upstream via authoring prompts and online policy feedback. 63 Multi-Round RL with Asynchronous DPPO 
+
+3.1 Three-Round Curriculum 
+
+Round 0 starts from the released post-trained Qwen/Qwen3.5-4B checkpoint, and each subsequent round initializes from the previous round’s selected checkpoint (Table 1; full hyperparameters in Appendix A). No additional supervised fine-tuning or teacher trajectory distillation is performed throughout the pipeline. All three rounds are trained with our adapted M OLT -RL framework [NVIDIA NeMo Team, 2026, Hu et al., 2024], coupling a PyTorch FSDP2 actor with vLLM [Kwon et al., 2023] rollout engines via NCCL weight refit. Rather than imposing strict synchronous rollout–update barriers, rollout workers generate multi-turn trajectories concurrently with actor updates: completed trajectories enter a bounded training queue ( async_queue_size = 1 ) while in-flight trajectories continue under the serving policy, with policy lag corrected in the loss (Section 3.2). Table 1: Three-round Loop RL curriculum. Each round freezes newly calibrated tasks from TASK PILOT and resets optimizer state while carrying policy weights forward. Round 2 expands training context and turn caps to support deeper multi-turn debugging.                          
+
+> Round Initialization Tasks Context / Turns Executed Steps Selected Step
+> Round 0 Qwen/Qwen3.5-4B 194 64K / 75 120 step100
+> Round 1 Round 0 ( step100 )300 64K / 75 200 step200
+> Round 2 Round 1 ( step200 )300 96K / 150 121 step70
+> Total Sequential (3 rounds) 794 64K–96K 441 370
+
+Across the three rounds, we executed 441 optimizer steps in total (120, 200, and 121). The released checkpoint sequence selects Round 0 step100 , Round 1 step200 , and Round 2 step70 , totaling 370 cumulative updates ( 100 + 200 + 70 ); the remaining 71 post-peak steps are excluded from the released lineage and reported separately in our cost breakdown (Section 6). We evaluated checkpoints every ∼10 steps on the online Verified-200 validation subset and selected each round’s checkpoint based on validation score and training stability: Round 0 peaked at 49.25% around step100 before dipping across steps 111–120; Round 1 improved through step200 ; and Round 2 peaked at 61.98% at 
+
+step70 before declining across steps 80–110. Neither SWE-bench Pro V2 (642 tasks) nor Terminal-Bench 2.0 [Merrill et al., 2026] (89 tasks) was evaluated or consulted during checkpoint selection. Every task uses a binary, test-verified outcome reward r ∈ { 0, 1}: all hidden F2P and P2P tests must pass in a fresh container with a natural completion, while truncated trajectories receive 0.0. Each optimizer step samples G = 8 rollouts across 32 prompts (256 trajectories/step) at temperature 1.0,top-p = 1 .0, and zero presence penalty, and updates the policy with βKL = 0 and a constant AdamW learning rate of 1 × 10 −6.
+
+3.2 RL Objective and Implementation Details 
+
+We use the binary total-variation gate of Divergence Proximal Policy Optimization (DPPO) [Qi et al., 2026]. Following its use for coding agents by Kim et al. [2026], we implement a single-epoch update with bounded importance correction and decoupled global-token normalization in our adapted MOLT -RL codebase. For each generated assistant action token t in rollout i (mask mi,t ∈ { 0, 1}
+
+excluding tool observations), let πθ (ai,t | si,t ) be the current actor probability and πroll (ai,t | si,t )
+
+the serving rollout probability recorded during generation. To compensate for policy lag between asynchronous rollout generation and single-epoch optimization, each token receives a bounded importance-correction weight: 
+
+wi,t = sg (︃ min (︃ πθ (ai,t | si,t )
+
+πroll (ai,t | si,t ) , C )︃)︃ , C = 3 .0, (1) where stop-gradient sg( ·) is applied to the entire weight wi,t (with the log-ratio clamped at 20 before exponentiation for numerical stability) and the cap C = 3 .0 limits extreme off-policy corrections. Let ∆i,t = sg( πθ (ai,t | si,t )) − πroll (ai,t | si,t ) denote the signed probability shift on the sampled action token (equivalently, |∆i,t | is the total-variation distance of the binary Bernoulli indicator 
+
+{ai,t , ¬ai,t }, rather than the full-vocabulary TV distance). With threshold δ = 0 .2, the Binary-TV 7probability-difference gate retains updates whose shift stays within δ or moves opposite to the advantage sign, while masking updates that move along the advantage direction beyond δ:
+
+vi,t = I[︂(︁ ˆAi > 0 ∧ ∆i,t ≤ δ)︁ ∨(︁ ˆAi ≤ 0 ∧ ∆i,t ≥ − δ)︁]︂ , δ = 0 .2. (2) Group-relative advantages follow GRPO [Shao et al., 2024], ˆAi = ( ri − ¯r)/(σr + ϵ) with group mean 
+
+¯r, sample standard deviation σr, and ϵ = 10 −6. The loss denominator D =∑︁ i,t mi,t is computed from all unmasked action tokens across the optimizer batch before applying the Binary-TV mask vi,t :
+
+LDPPO (θ) = − 1
+
+D∑︂ i,t 
+
+mi,t vi,t wi,t ˆAi log πθ (ai,t | si,t ). (3) Keeping D independent of the fraction of tokens retained by vi,t prevents an artificial increase in effective gradient scale when more tokens are masked. We also apply three-part GRPO batch filtering before advantage computation: (1) infrastructure and grader failure exclusion : rollouts failing due to infrastructure or grader faults are excluded rather than scored as model failures, and any prompt group with fewer than G = 8 valid rollouts is dropped so GRPO normalization is never computed on a partial group; (2) zero reward on budget truncation and incorrect patches : turn, context, or time truncations and wrong patches (including solver-induced post-patch test/install failures, consistent with Section 2.2) remain in the group with ri = 0 .0; and (3) zero-variance group filtering : complete groups with uniform binary outcomes (all-pass or all-fail) are dropped, and any batch with zero retained groups skips the optimizer step. 
+
+3.3 Truncation Discipline vs. Real Patch Accuracy 
+
+Across the three RL rounds, the fraction of budget-exhausted rollouts on the fixed SWE-bench Verified evaluation protocol fell from 34.2% for initial Qwen3.5-4B to 3.8% for OpenFrogNano-4B ,a 9.0 × reduction (Figure 5c). While zero-reward handling of truncated trajectories is part of our training design, this before-and-after shift reflects the combined effect of RL optimization, evolving task curricula, and training configuration rather than an isolated causal effect of the truncation penalty alone. To distinguish patch correctness from completion discipline during later training, we compared consumed complete-group rollouts on 227 shared Round 2 training tasks between the early (steps 1–10; 1,968/2,560 window rollouts) and later (steps 51–60; 2,544/2,560) training windows using equal task weighting. We measure two metrics over all rollouts of each task: (i) raw patch pass rate , the share of rollouts whose submitted patch passes all hidden F2P and P2P tests regardless of whether the trajectory terminated naturally or hit a budget cap; and (ii) clean final pass rate , the share of rollouts that both finish naturally within budget and pass all hidden tests (corresponding to RL reward 1.0). Between the early and later windows, raw patch pass rate rose from 58.37% to 73.73% (+15.36 pp, task-level bootstrap 95% CI [+12 .25 , +18 .36] pp; 156 tasks improved, 39 regressed, 32 tied), while clean final pass rate increased from 58.09% to 70.02% (+11.92 pp, 95% CI 
+
+[+8 .70 , +15 .01] pp; 145 improved, 50 regressed, 32 tied, with all 145 also improving in raw patch pass rate). Manual inspection of improved cases confirmed concrete code fixes (multi-layer config propagation, CLI argument unpacking, mathematical sign errors) rather than earlier stopping alone. This analysis serves as a descriptive training-task diagnostic rather than a held-out evaluation, and cannot rule out familiarity with repeated Round 2 tasks. 
+
+4 Experimental Results and Generalization Analysis 
+
+All local evaluations use our Hermes-based agent harness—built on Hermes with a custom SWE system prompt, Qwen3.5’s native tool-calling format, and six workspace tools ( terminal , process ,
+
+read_file , search_files , write_file , patch ; Appendix D)—at 128K context, 150 maximum turns, 8,192 max tokens per turn, temperature 0.6, top-p = 1 .0, and strict zero-truncation scoring (unfinished trajectories score 0). Neither the Hermes server nor the Pro V2 runner passes a fixed generation seed to vLLM’s /v1/chat/completions endpoint; each attempt is an independent unseeded stochastic rollout (in Verified, M OLT -RL’s --eval.seeds 42 --eval.avg_k 3 labels the evaluation group and seeds host scheduling while dispatching three independent unseeded attempts per task). We compute task-level scores first (avg@3 i = 13∑︁ 3 
+
+> a=1
+
+si,a and pass@3 i = max a si,a )8Table 2: SWE-bench Pro V2 head-to-head results (tag v2.0.0 , 642 tasks × 3 independent unseeded attempts = 1,926 rollouts/model; identical Hermes-based harness, --network none ,pristine Harbor 0.22.0 re-grading, 128K context / 150 turns, T =0 .6, top-p=1 .0).                      
+
+> Model Params Resolved / Total avg@3 (%) Gain vs. Init (95% CI)
+> Qwen3.5-4B (Init) 4B 615 / 1,926 31.93 —
+> FrogNano-4B-2609 [Kim et al., 2026] 4B 948 / 1,926 49.22 +17.29 pp
+> Tiiny/OpenFrogNano-4B (Ours) 4B 994 / 1,926 51.61 +19.68 pp [+17 .03 ,+22 .43]
+
+and average uniformly across tasks (which equals the pooled rollout resolve rate when all tasks have 3 complete attempts). All 95% confidence intervals are task-level paired bootstrap intervals (10,000 resamples over tasks, resampling each task’s paired avg@3 i difference rather than pooling dependent rollouts). 
+
+4.1 Main Benchmark 1: SWE-bench Pro V2 
+
+We evaluate on SWE-bench Pro V2 [SWE-bench Pro Contributors, 2025, Scale AI, 2026] (tag 
+
+v2.0.0 , commit 66f9276 , 642 tasks across 11 repositories × 3 independent unseeded attempts = 1,926 rollouts per model). To comply with the V2 locked evaluation constraints, every agent container runs with full network isolation ( docker --network none ; model inference runs outside the container via the host Hermes server connected to the local vLLM router) using the pinned official 
+
+ghcr.io/scaleapi/swe-bench_pro-v2 images (SHA-256 digests recorded in run manifests), and every submitted diff is scored via independent patch replay inside a fresh container using Harbor 0.22.0 [Harbor Framework Team, 2026]. 
+
+Language breakdown convention. The 642 V2 tasks span 11 repositories: 4 Go reposi-tories (256 tasks: flipt , teleport , vuls , navidrome ), 3 Python repositories (237 tasks: 
+
+ansible , openlibrary , qutebrowser ), and 4 JavaScript/TypeScript repositories (149 tasks: 
+
+protonmail/webclients [55], element-hq/element-web [52], NodeBB/NodeBB [38], and 
+
+tutao/tutanota [4]). Official Hugging Face repo_language metadata tags the first three JS/TS repositories as javascript (145 tasks) and only tutao/tutanota as typescript (4 tasks), even though .ts /.tsx files comprise the majority of gold patches in webclients and element-web . To remain faithful to the benchmark without JS/TS labeling ambiguity, we report JS/TS combined (149 tasks) alongside Go (256) and Python (237). Table 2 reports head-to-head results under the same Hermes-based harness with 100% valid scoring coverage (zero dropped tasks). OpenFrogNano-4B reaches 51.61% avg@3 (994/1,926), improving by +19.68 pp over initial Qwen3.5-4B (31.93%; 95% CI [+17 .03 , +22 .43] pp) and edging ahead of FrogNano-4B-2609 (49.22%, 948/1,926) by +2.39 pp (95% CI [+0 .00 , +4 .78] pp, p ≈ 0.05 ). Because the overall margin over FrogNano-4B-2609 sits near the 95% boundary, we examine per-language slices in Section 4.3. 
+
+4.2 Main Benchmark 2: SWE-bench Verified (Full 500 Tasks) 
+
+Table 3 and Figure 4 report progression across all three RL rounds on full SWE-bench Ver-ified [Chowdhury et al., 2024] (500 tasks × 3 independent unseeded attempts = 1,500 roll-outs). Sequential RL lifts Qwen3.5-4B monotonically from 40.73% (Init) → 51.41% (Round 0) 
+
+→ 57.61% (Round 1) → 61.33% (Round 2 step70 , zero dropped tasks; +20.60 pp, 95% CI 
+
+[+17 .47 , +23 .73] pp). Under our Hermes-based harness, 2 of 3 rollouts for FrogNano-4B-2609 on psf__requests-1142 
+
+encountered an infrastructure error, leaving 499 complete tasks. On the common 499 tasks ,
+
+OpenFrogNano-4B outperforms FrogNano-4B-2609 by +3.34 pp (61.32% vs. 57.98%, 95% CI 
+
+[+0 .94 , +5 .74] pp, p = 0 .0064 ); counting the missing rollouts as failures on the full 500 tasks ,
+
+FrogNano-4B-2609 scores 57.93% (or 57.87% if the entire incomplete task is scored 0), giving a +3.40 pp gap (95% CI [+1 .00 , +5 .80] pp). Our 61.33% avg@3 under the Hermes-based harness is numerically close to the 61.5% reported for FrogNano-4B-2609 under its Leaf harness, although the different harnesses prevent a direct comparison (Appendix D). 9Qwen3.5-4B (Base) FrogNano-4B (Same Harness) OpenFrogNano-4B (Ours, 3 Rounds)  
+
+> 010 20 30 40 50 60
+> Resolve Rate (%, avg@3)
+> 31.93% 49.22% 51.61%
+> (a) SWE-bench Pro V2 (642 Tasks × 3 = 1,926 Rollouts)
+> +19.68 pp vs Base +2.39 pp vs FrogNano
+> Qwen3.5-4B (Base) Round 0 (194 tasks) Round 1 (+300 tasks) OpenFrogNano-4B (Round 2, 794) FrogNano-4B (Same Harness) FrogNano-4B (Leaf*)
+> 30 40 50 60 70
+> Resolve Rate (%, avg@3)
+> 40.73% 51.41% 57.61% 61.33% 57.98% 61.5%
+> Qwen3.5-35B-A3B (69.2%) Qwen3.5-27B (72.4%)
+> (b) SWE-bench Veri fi ed (500 Tasks) & Larger Qwen3.5 References
+> +20.60 pp (+50.6% rel.) vs Base
+
+Figure 4: Main benchmark overview. Left: SWE-bench Pro V2 (1,926 rollouts, Hermes-based harness). Right: SWE-bench Verified 500 (avg@3) progression across all three RL rounds alongside local Hermes-based re-evaluation of FrogNano-4B-2609 , its reported Leaf-harness score, and larger Qwen3.5 reference models. Table 3: SWE-bench Verified (500 tasks) comparison. Local runs use task-averaged avg@3 over 3 independent unseeded attempts under our Hermes-based harness (128K context, 150 turns, T =0 .6,top-p=1 .0, zero-truncation scoring). Larger same-family references are from official model cards. 
+
+Model Params RL Tasks / Rounds Harness Evaluated Verified (%) 
+
+Sequential OpenFrogNano Lineage (No Additional SFT, Async DPPO) 
+
+Qwen3.5-4B (Init) 4B 0 / 0 Hermes-based 500/500 40.73 
+
+OpenFrogNano-4B-Round0 (step100 ) 4B 194 / 1 Hermes-based 498/500 † 51.41 
+
+OpenFrogNano-4B-Round1 (step200 ) 4B 494 / 2 Hermes-based 497/500 † 57.61 
+
+OpenFrogNano-4B (Round 2 step70 ) 4B 794 / 3 Hermes-based 500/500 61.33 
+
+Same-Scale 4B Reference ( FrogNano-4B-2609 )
+
+FrogNano-4B-2609 (local re-eval) 4B ∼1,500 / 5 Hermes-based 499/500 ‡ 57.98 
+
+FrogNano-4B-2609 [Kim et al., 2026] 4B ∼1,500 / 5 Leaf 500/500 61.5 
+
+Larger Same-Family Reference Models (Official Model Cards) 
+
+Qwen3.5-35B-A3B [Qwen Team, 2026] 35B (3B act.) — Native 500/500 69.2 
+
+Qwen3.5-27B [Qwen Team, 2026] 27B — Native 500/500 72.4   
+
+> †Full-500 denominator (dropped tasks = 0): 51.20% (Round 0), 57.33% (Round 1). ‡Common-499 paired gap: +3.34 pp ( [+0 .94 ,+5 .74] ); full-500 (missing rollouts = 0): 57.93%.
+
+Contamination check across all evaluation sets. Auditing our 794 synthetic training tasks (412 repositories) against every evaluation benchmark yields: (1) SWE-bench Pro V2 (642 tasks, 11 repos): zero repository overlap and zero commit/task overlap; (2) Terminal-Bench 2.0 (89 tasks): 
+
+zero repository or task overlap; (3) SWE-bench Verified (500 tasks, 12 repos): zero task or commit overlap, and 5 of 794 training tasks (0.6%) share 2 repositories ( sympy/sympy : 4 tasks; 
+
+sphinx-doc/sphinx : 1 task). On the 10 strictly zero-overlap repositories ( n = 381 tasks) ,
+
+OpenFrogNano-4B improves from 41.12% to 63.52% (+22.40 pp, 95% CI [+18 .72 , +26 .07] )— larger than on the 2 overlapping repositories (+14.85 pp, 39 .50% → 54 .34% )—confirming that benchmark gains are not driven by repository overlap. In addition, an independent zero-overlap control pool of 300 real SWE-rebench tasks reached 49.94% mean pass@8 .
+
+4.3 Cross-Language Transfer, Scaling, and Failure Analysis 
+
+Decomposing all 1,926 Pro V2 rollouts and 1,500 Verified-500 rollouts highlights three patterns (Figure 5): • Cross-language transfer from Python-only RL (Figure 5a): Although all 794 training tasks are Python, OpenFrogNano-4B gains +18.68 pp across the 405 non-Python Pro V2 tasks ( 24 .69% →
+
+43 .37% , 95% CI [+15 .23 , +22 .22] ): Go rises 19 .92% → 37 .24% (+17.32 pp) and JS/TS rises 
+
+32 .89% → 53 .91% (+21.03 pp). Compared against FrogNano-4B-2609 , OpenFrogNano-4B 
+
+performs comparably on Python (65.68% vs. 66.67%, −0.98 pp, CI [−5.06 , +3 .09] ) and Go (37.24% vs. 35.42%, +1.82 pp, CI [−1.69 , +5 .34] ), while leading significantly on JS/TS (53.91% vs. 44.97%, +8.95 pp, CI [+3 .58 , +14 .32] , p = 0 .001 ) and across all non-Python tasks combined (+4.44 pp, CI [+1 .48 , +7 .49] , p = 0 .0036 ). 10 Python (n=237) Go (n=256) JS / TS (n=149) All Non-Py (n=405) 
+
+> 010 20 30 40 50 60 70 80
+> SWE-bench Pro V2 avg@3 (%)
+> 65.7 37.2 53.9 43.4
+> +8.9 +4.4
+> (a) Cross-Language Transfer (Python-Only RL)
+> Qwen3.5-4B (Init) FrogNano-4B-2609 OpenFrogNano-4B
+> Veri fi ed avg@3 Veri fi ed pass@3 Pro V2 avg@3 Pro V2 pass@3
+> 010 20 30 40 50 60 70 80
+> Resolve Rate (%)
+> 40.7 56.6 31.9 46.9
+> 61.3 71.8 51.6 66.8
+> (b) avg@3 and pass@3 Gains
+> Qwen3.5-4B (Init) OpenFrogNano-4B
+> Qwen3.5-4B (Init) OpenFrogNano-4B (Ours)
+> 020 40 60 80 100 120
+> Share of 1,500 Veri fi ed Rollouts (%)
+> 40.7%
+> 25.1%
+> 34.2%
+> 61.3%
+> 34.9% 3.8%
+> (c) Failure-Mode Shift (9.0× Less Trunc.)
+> Passed (Natural Finish) Failed (Wrong Patch) Truncated / Budget Cap
+
+Figure 5: Cross-language transfer, avg@3 /pass@3 scaling, and failure-mode analysis. (a) SWE-bench Pro V2 breakdown by language group from Python-only RL (Python 237, Go 256, JS/TS combined 149 across 4 repos, All Non-Python 405). (b) avg@3 and pass@3 gains across Verified-500 (per-task avg@3 increased on 210 tasks and decreased on 31) and Pro V2. (c) Across 1,500 Verified rollouts, truncation falls 9.0 × (34 .2% → 3.8% ), shifting 90.2% of remaining failures to naturally finished wrong patches. • avg@3 and pass@3 scaling (Figure 5b): On Verified-500, per-task avg@3 increased on 210 tasks and decreased on 31. OpenFrogNano solved 92 tasks that the initial model failed on all three attempts, and failed all three attempts on 16 tasks that the initial model had solved at least once. This raised pass@3 from 56.60% (283/500) to 71.80% (359/500). On Pro V2, pass@3 rises from 46.88% to 66.82% (+19.94 pp). • Failure-mode shift and out-of-domain check (Figure 5c): On initial Qwen3.5-4B , 34.2% of Verified rollouts (57.7% of failures) hit context, turn, or time limits. After three rounds of RL, budget-exhausted rollouts drop 9.0 × to 3.8%, leaving 90.2% of remaining failures as naturally finished wrong patches. On the Terminal-Bench 2.0 release (89 tasks, five attempts per task), the estimated trial pass rates under Hermes are 28.76% (128/445) for OpenFrogNano-4B and 23.82% (106/445) for FrogNano-4B-2609 . These estimates combine the original trials with selective reruns after infrastructure repairs and a tool-timeout sensitivity check. 
+
+4.4 370-Step Training Dynamics 
+
+Figure 6 plots training solve rate, held-out truncation rate, and mean response length across the 370 selected steps ( 0 → 100 → 300 → 370 ). Each round transition introduces harder, newly calibrated tasks that re-center training solve rate near 50% before policy updates lift it back to 72–85%. Across Round 0, held-out truncation drops from 28.4% to 7.1% and remains near 2% through Round 1; in Round 2, expanding the budget to 96K context and 150 turns initially lengthens multi-turn trajectories (peaking at 31.5K mean tokens and 13.4% truncation at step50 ) before truncation declines back to 3.5% (29.1K tokens) at step70 .
+
+5 Systems for Long-Horizon Coding-Agent RL 
+
+Training coding agents over 64K–96K multi-turn episodes introduces three systems challenges: keeping validation off the critical path of training rollouts, fitting long sequences into GPU memory without excessive communication overhead, and preventing interactive rollouts from reward hacking via leaked solutions or tampered tests. 
+
+Asynchronous checkpoint evaluation. Each validation checkpoint runs three attempts across 200 SWE-bench Verified tasks (600 episodes total); executing them inline would stall the training rollout engines behind the slowest tail trajectories. In our asynchronous setup, the trainer exports a checkpoint every 10 optimizer steps and submits it to a bounded queue. An evaluation worker on dedicated GPUs loads the checkpoint, generates validation patches, and submits them for scoring, while the training rollout engines continue generating rollouts for subsequent updates. In a recorded run, the trainer submitted the step20 checkpoint roughly 12 minutes before the step10 evaluation finished (though checkpoint export and a full queue can still introduce backpressure). 11 30 40 50 60 70 80 90             
+
+> Train Solve Rate (%)
+> Round 0 (194 tasks · 64K / 75t · 100 steps) Round 1 (300 tasks · 64K / 75t · 200 steps) Round 2 (300 tasks · 96K / 150t · 70 steps)
+> 050 100 150 200 250 300 350
+> Cumulative RL Update Steps (Round 0: 0–100 |Round 1: 100–300 |Round 2: 300–370)
+> 0510 15 20 25 30
+> Eval Truncation (%) [solid]
+> Truncation drops 28.4% → 7.1% in Round 0 & settles to 3.5% by Round 2 step 70
+> 10 15 20 25 30 35
+> Mean Response Tokens (K) [dashed]
+> Longer multi-turn reasoning in Round 2 (96K / 150t) (21.2K → 31.5K peak → 29.1K at step 70)
+
+Figure 6: Multi-round RL training dynamics across the 370 selected steps (Round 0 steps 0–100, Round 1 steps 100–300, Round 2 steps 300–370). Top: training-batch solve rate (raw and 5-step moving average). Bottom: held-out truncation rate (solid) and mean response tokens (dashed), with Round 2 steps 30, 50, and 60 evaluated offline under the same budget after an online container outage. 
+
+Activation offloading for long training sequences. In Round 2, we trained with a 96K-token context and full activation checkpointing. During the forward pass, we offload checkpoint inputs to pinned host memory and prefetch them ahead of submodule recomputation in the backward pass, overlapping host–device transfers with GPU compute. In our setup, this allowed each data-parallel rank to process a full sequence without context parallelism ( CP=1 ), running faster than enabling context parallelism. 
+
+Preventing reward hacking. Because the solver requires a writable repository, shell access, and local test execution, it could in principle hack the reward by fetching an upstream fix or tampering with local tests. We guard against both failure modes through three mechanisms: 
+
+Network egress filtering. Each training container attaches to an internal Docker network with no direct Internet route and routes outbound HTTP/HTTPS traffic through a Squid proxy (with loopback remaining available for local test servers). The proxy blocks IP literals, private/metadata ranges, and code-hosting or dataset domains (e.g., GitHub, GitLab, Bitbucket, Hugging Face, and their subdomains) via hostname-based filtering, preventing access to hosted repository history and published artifacts while keeping package indexes and documentation reachable. Hermes verifies the proxy and network policy before admitting rollouts, failing closed if the proxy is unavailable. 
+
+Ancestor-only repository history. Checking out the base commit alone leaves later commits and patches in the local Git object store. During image preparation, we repack only Git objects reachable from the base commit into a fresh repository, discarding original branches, remotes, reflogs, and extraneous Git metadata (retaining only approved ancestor version tags when required for builds). Before accepting an image, we verify that its stored object IDs match the expected ancestor closure and that the base working tree is unchanged, allowing pre-task history inspection without exposing future fixes. 
+
+Isolated patch replay and grading. Only the solver’s exported implementation patch is transferred into a fresh grading container. The grader verifies the base commit, restores protected test files and configurations from the clean tree, applies the frozen hidden-test patch, and scores strictly against the required test IDs. Modifying assertions or deleting regression tests inside the rollout workspace therefore cannot affect the grading target; a naturally completed rollout earns reward 1.0 only when every required F2P and P2P test passes, with no skipped or missing tests. 12 Table 4: Compute accounting across the three synthesis and RL rounds. Equivalent rental cost is estimated at $5,970 / 8-GPU H20 node-month ($1.04 / GPU-h, Dec. 2026 market pricing). RL training is reported to the selected released checkpoints (370 steps: 100 + 200 + 70), with full executed runs (441 steps: 120 + 200 + 121) shown in the final row. Exploratory ablations and offline benchmark evaluations are excluded.                                                        
+
+> Stage GPU Topology (8-GPU H20 Nodes) GPUs Wall Time GPU-Hours Est. Cost
+> TaskPilot Data Synthesis & Calibration (794 Admitted Tasks)
+> Round 0 Synthesis (194 tasks) 32 Teacher + 16 Calibration Solver (6 nodes) 48 12.70 h 609.6 $632 Round 1 Synthesis (300 tasks) 48 Teacher + 16 Calibration Solver (8 nodes) 64 13.48 h 862.7 $894 Round 2 Synthesis (300 tasks) 48 Teacher + 16 Calibration Solver (8 nodes) 64 16.79 h 1,074.6 $1,114
+> Synthesis Subtotal 6–8 nodes (3 rounds, 794 tasks) —42.97 h 2,546.9 $2,640
+> Molt-RL Asynchronous DPPO Training (370 Selected Steps)
+> Round 0 RL ( step100 , 64K/75t) 16 FSDP + 32 vLLM Rollout (6 nodes) 48 9.62 h 461.8 $479 Round 1 RL ( step200 , 64K/75t) 24 FSDP + 32 vLLM Rollout (7 nodes) 56 23.76 h 1,330.6 $1,379 Round 2 RL ( step70 , 96K/150t) 16 FSDP + 32 Rollout + 8 Eval (7 nodes) 56 17.69 h 990.6 $1,027
+> RL Training Subtotal 6–7 nodes (370 steps) —51.07 h 2,783.0 $2,884 Total (Released Lineage) 794 tasks + 370 RL steps —94.04 h 5,329.8 $5,524
+> Total (Full Executed Runs) 794 tasks + all 441 RL steps (incl. post-peak) —108.85 h 6,146.2 $6,370
+
+6 Compute Accounting for the Released Lineage 
+
+Table 4 accounts for active H20 GPU-hours across all three T ASK PILOT synthesis rounds and all three M OLT -RL training rounds in the released lineage (794 tasks and 370 selected optimizer steps; full 441 executed steps are listed in the final row). Exploratory ablations and offline benchmark evaluations are excluded from both totals. For reference, we convert GPU-hours to an equivalent market rental estimate using December 2026 pricing for 8-GPU NVIDIA H20 servers ($5,970 per node-month over 720 hours = $8.29/node-hour, or $1.04/GPU-hour); this represents an equivalent rental estimate rather than billed expenditure. Two practical patterns stand out: (1) data synthesis (2,547 GPU-hours, ∼$3.32 per admitted task) and RL training (2,783 GPU-hours) split the released lineage almost evenly (48% vs. 52%), totaling 94.0 hours (5,330 H20 GPU-hours, ∼$5,524 equivalent rental; or 6,146 GPU-hours / ∼$6,370 including post-peak RL steps); (2) because synthesis is half the cost, doubling first-pass 2–5/8 yield via online solver feedback (cutting Round 1 synthesis from 23.4 h to 13.5 h) saved ∼634 GPU-hours ( ≈$657) in a single round. 
+
+7 Related Work, Limitations, Future Work, and Conclusion 
+
+Related work. SWE-bench [Jimenez et al., 2024], SWE-bench Verified [Chowdhury et al., 2024], and SWE-bench Pro V2 [SWE-bench Pro Contributors, 2025, Scale AI, 2026] established executable repository-level evaluation, spurring synthetic SWE datasets including SWE-Gym [Pan et al., 2024], SWE-rebench [Badertdinov et al., 2025], R2E-Gym [Jain et al., 2025], and SWE-smith [Yang et al., 2025]. Whereas static PR scraping and procedural bug injection decouple task difficulty from the student policy, T ASK PILOT enforces an Issue-First public-specification barrier paired with live difficulty-aware solver feedback. On the RL side, outcome-based methods such as GRPO [Shao et al., 2024], DeepSeek-R1 [DeepSeek-AI, 2025], DAPO [Yu et al., 2025], and SWE-RL [Wei et al., 2025] have scaled verifiable reasoning, and Kim et al. [2026] demonstrated 4B coding-agent RL via Binary-TV DPPO over ∼1,500 tasks. OpenFrogNano complements this line of work by releasing the full checkpoints, 794-task dataset, synthesis pipeline, RL codebase, controlled synthesis ablations, and compute accounting. 
+
+Limitations. First, our 794 synthetic training tasks are Python-only (mirroring upstream 
+
+SWE-rebench ); native multi-language synthesis remains untested. Second, 90.2% of remaining Verified failures are naturally finished wrong patches (Figure 5c), suggesting that further 4B gains require stronger reasoning or test-time verification rather than larger turn budgets alone. Third, harness differences shift 4B scores by 2–3.5 pp for identical weights (Appendix D), and automated 
+
+BASE /GOLD execution checks cannot guarantee zero specification ambiguity. Fourth, our compute accounting covers the released lineage (and full executed RL runs), not exploratory ablations or offline evaluations. 13 Future work. We highlight two directions: (1) Iterative SFT to accelerate sparse-reward RL: 
+
+pure outcome-based RL supplies only a single sparse binary reward per long trajectory; alternating iterative SFT on verified successful trajectories with difficulty-calibrated RL inside each round may provide denser token-level supervision and faster convergence. (2) Broadening beyond Python SWE: extending Issue-First synthesis and online calibration to native multi-language repositories (Go, TypeScript, JavaScript, systems codebases) and broader verifiable agentic domains (terminal/DevOps operations and interactive debugging). 
+
+Conclusion. We documented and open-sourced the OpenFrogNano 4B coding agent stack: three RL checkpoints trained from Qwen/Qwen3.5-4B without additional SFT, 794 difficulty-calibrated tasks, T ASK PILOT , and M OLT -RL. Our results and ablations show that Issue-First specification isolation, live solver difficulty feedback, and strict zero-truncation asynchronous DPPO produce strong gains on both SWE-bench Pro V2 (51.61% avg@3 ) and SWE-bench Verified (61.33% avg@3 )within 5,330 H20 GPU-hours for the released lineage. 
+
+References 
+
+Ibragim Badertdinov, Alexander Golubev, et al. SWE-rebench: Automated task collection and decontaminated evaluation for software engineering agents. arXiv preprint arXiv:2505.20411 , 2025. Neil Chowdhury, James Aung, et al. Introducing SWE-bench Verified. https://openai.com/index/ introducing-swe-bench-verified/ , 2024. DeepSeek-AI. DeepSeek-R1: Incentivizing reasoning capability in LLMs via reinforcement learning. arXiv preprint arXiv:2501.12948 , 2025. GLM-5-Team, :, Aohan Zeng, Xin Lv, Zhenyu Hou, Zhengxiao Du, Qinkai Zheng, Bin Chen, Da Yin, Chendi Ge, Chenghua Huang, Chengxing Xie, Chenzheng Zhu, Congfeng Yin, Cunxiang Wang, Gengzheng Pan, Hao Zeng, Haoke Zhang, Haoran Wang, Huilong Chen, Jiajie Zhang, Jian Jiao, Jiaqi Guo, Jingsen Wang, Jingzhao Du, Jinzhu Wu, Kedong Wang, Lei Li, Lin Fan, Lucen Zhong, Mingdao Liu, Mingming Zhao, Pengfan Du, Qian Dong, Rui Lu, Shuang-Li, Shulin Cao, Song Liu, Ting Jiang, Xiaodong Chen, Xiaohan Zhang, Xuancheng Huang, Xuezhen Dong, Yabo Xu, Yao Wei, Yifan An, Yilin Niu, Yitong Zhu, Yuanhao Wen, Yukuo Cen, Yushi Bai, Zhongpei Qiao, Zihan Wang, Zikang Wang, Zilin Zhu, Ziqiang Liu, Zixuan Li, Bojie Wang, Bosi Wen, Can Huang, Changpeng Cai, Chao Yu, Chen Li, Chengwei Hu, Chenhui Zhang, Dan Zhang, Daoyan Lin, Dayong Yang, Di Wang, Ding Ai, Erle Zhu, Fangzhou Yi, Feiyu Chen, Guohong Wen, Hailong Sun, Haisha Zhao, Haiyi Hu, Hanchen Zhang, Hanrui Liu, Hanyu Zhang, Hao Peng, Hao Tai, Haobo Zhang, He Liu, Hongwei Wang, Hongxi Yan, Hongyu Ge, Huan Liu, Huanpeng Chu, Jia’ni Zhao, Jiachen Wang, Jiajing Zhao, Jiamin Ren, Jiapeng Wang, Jiaxin Zhang, Jiayi Gui, Jiayue Zhao, Jijie Li, Jing An, Jing Li, Jingwei Yuan, Jinhua Du, Jinxin Liu, Junkai Zhi, Junwen Duan, Kaiyue Zhou, Kangjian Wei, Ke Wang, Keyun Luo, Laiqiang Zhang, Leigang Sha, Liang Xu, Lindong Wu, Lintao Ding, Lu Chen, Minghao Li, Nianyi Lin, Pan Ta, Qiang Zou, Rongjun Song, Ruiqi Yang, Shangqing Tu, Shangtong Yang, Shaoxiang Wu, Shengyan Zhang, Shijie Li, Shuang Li, Shuyi Fan, Wei Qin, Wei Tian, Weining Zhang, Wenbo Yu, Wenjie Liang, Xiang Kuang, Xiangmeng Cheng, Xiangyang Li, Xiaoquan Yan, Xiaowei Hu, Xiaoying Ling, Xing Fan, Xingye Xia, Xinyuan Zhang, Xinze Zhang, Xirui Pan, Xu Zou, Xunkai Zhang, Yadi Liu, Yandong Wu, Yanfu Li, Yidong Wang, Yifan Zhu, Yijun Tan, Yilin Zhou, Yiming Pan, Ying Zhang, Yinpei Su, Yipeng Geng, Yong Yan, Yonglin Tan, Yuean Bi, Yuhan Shen, Yuhao Yang, Yujiang Li, Yunan Liu, Yunqing Wang, Yuntao Li, Yurong Wu, Yutao Zhang, Yuxi Duan, Yuxuan Zhang, Zezhen Liu, Zhengtao Jiang, Zhenhe Yan, Zheyu Zhang, Zhixiang Wei, Zhuo Chen, Zhuoer Feng, Zijun Yao, Ziwei Chai, Ziyuan Wang, Zuzhou Zhang, Bin Xu, Minlie Huang, Hongning Wang, Juanzi Li, Yuxiao Dong, and Jie Tang. Glm-5: from vibe coding to agentic engineering, 2026. URL https://arxiv.org/abs/2602.15763 .Harbor Framework Team. Harbor: A framework for evaluating and optimizing agents and models in container environments, 2026. URL https://doi.org/10.5281/zenodo.20953922 .Jian Hu, Xibin Wu, Zilin Zhu, Xianyu, Weixun Wang, Dehao Zhang, and Yu Cao. OpenRLHF: An easy-to-use, scalable and high-performance RLHF framework. arXiv preprint arXiv:2405.11143 , 2024. https: //github.com/OpenRLHF/OpenRLHF , Apache License 2.0. Naman Jain, Jaskirat Singh, Manish Shetty, et al. R2E-Gym: Procedural environments and hybrid verifiers for scaling open-weights SWE agents. arXiv preprint arXiv:2504.07164 , 2025. Carlos E. Jimenez, John Yang, Alexander Wettig, Shunyu Yao, Kexin Pei, Ofir Press, and Karthik Narasimhan. SWE-bench: Can language models resolve real-world GitHub issues? In ICLR , 2024. Minseon Kim, Zhengyan Shi, Emiliano Penaloza, Christopher Cui, Roger Creus Castanyer, Xingdi Yuan, Marc-Alexandre Côté, Alessandro Sordoni, et al. FrogNano: Training a 4B coding agent via online task synthesis. Microsoft Research Montréal Technical Report, 2026. URL https://huggingface.co/microsoft/ FrogNano-4B-2609 .
+
+14 Woosuk Kwon, Zhuohan Li, Siyuan Zhuang, et al. Efficient memory management for large language model serving with PagedAttention. In SOSP , 2023. Mike A. Merrill, Alexander G. Shaw, Nicholas Carlini, Boxuan Li, Harsh Raj, Ivan Bercovich, Lin Shi, Jeong Yeon Shin, Thomas Walshe, E. Kelly Buchanan, Junhong Shen, Guanghao Ye, Haowei Lin, Jason Poulos, Maoyu Wang, Marianna Nezhurina, Jenia Jitsev, Di Lu, Orfeas Menis Mastromichalakis, Zhiwei Xu, Zizhao Chen, Yue Liu, Robert Zhang, Leon Liangyu Chen, Anurag Kashyap, Jan-Lucas Uslu, Jeffrey Li, Jianbo Wu, Minghao Yan, Song Bian, Vedang Sharma, Ke Sun, Steven Dillmann, Akshay Anand, Andrew Lanpouthakoun, Bardia Koopah, Changran Hu, Etash Guha, Gabriel H. S. Dreiman, Jiacheng Zhu, Karl Krauth, Li Zhong, Niklas Muennighoff, Robert Amanfu, Shangyin Tan, Shreyas Pimpalgaonkar, Tushar Aggarwal, Xiangning Lin, Xin Lan, Xuandong Zhao, Yiqing Liang, Yuanli Wang, Zilong Wang, Changzhi Zhou, David Heineman, Hange Liu, Harsh Trivedi, John Yang, Junhong Lin, Manish Shetty, Michael Yang, Nabil Omi, Negin Raoof, Shanda Li, Terry Yue Zhuo, Wuwei Lin, Yiwei Dai, Yuxin Wang, Wenhao Chai, Shang Zhou, Dariush Wahdany, Ziyu She, Jiaming Hu, Zhikang Dong, Yuxuan Zhu, Sasha Cui, Ahson Saiyed, Arinbjörn Kolbeinsson, Jesse Hu, Christopher Michael Rytting, Ryan Marten, Yixin Wang, Alex Dimakis, Andy Konwinski, and Ludwig Schmidt. Terminal-bench: Benchmarking agents on hard, realistic tasks in command line interfaces, 2026. URL https://arxiv.org/abs/2601.11868 .Nous Research. Hermes Agent, upstream revision 98777fe3, n.d. URL https://github.com/ NousResearch/hermes-agent/tree/98777fe3a4af85fdeb93133ce084130a98bf0454 . Accessed De-cember 2026. NVIDIA NeMo Team. Molt: Agentic-first reinforcement learning framework. https://github.com/ NVIDIA-NeMo/labs-molt (Apache License 2.0), 2026. Jiayi Pan, Xingyao Wang, Graham Neubig, et al. Training software engineering agents and verifiers with SWE-Gym. arXiv preprint arXiv:2412.21139 , 2024. Penghui Qi, Xiangxin Zhou, Zichen Liu, Tianyu Pang, Chao Du, Min Lin, and Wee Sun Lee. Rethinking the trust region in LLM reinforcement learning. In Tong Zhang, Miroslav Dudik, Martin Jaggi, Alekh Agarwal, Sharon Li, Dale Schuurmans, Jerry Zhu, Felix Berkenkamp, Hanze Dong, and Alberto Bietti, editors, Proceedings of the 43rd International Conference on Machine Learning , volume 306 of Proceedings of Machine Learning Research , pages 100675–100702. PMLR, 06–11 Jul 2026. URL https://proceedings.mlr.press/ v306/qi26q.html .Qwen Team. Qwen3.5 model family. https://huggingface.co/Qwen/Qwen3.5-4B , 2026. Scale AI. SWE-bench Pro V2 ( v2.0.0 ): Validated 642-task split and locked evaluation protocol. Dataset 
+
+ScaleAI/SWE-bench_Pro (default ) and https://github.com/scaleapi/SWE-bench_Pro-os (tag 
+
+v2.0.0 , commit 66f9276 ), 2026. Zhihong Shao, Peiyi Wang, Qihao Zhu, et al. DeepSeekMath: Pushing the limits of mathematical reasoning in open language models. arXiv preprint arXiv:2402.03300 , 2024. SWE-bench Pro Contributors. SWE-bench Pro: Long-horizon software engineering evaluation. https: //github.com/scaleapi/SWE-bench_Pro-os , 2025. Xingyao Wang, Boxuan Li, Yufan Song, et al. OpenHands: An open platform for AI software developers as generalist agents. In ICLR , 2025. Yuxiang Wei, Olivier Duchenne, Jade Copet, et al. SWE-RL: Advancing LLM reasoning via reinforcement learning on open software evolution. arXiv preprint arXiv:2502.18449 , 2025. John Yang, Carlos E. Jimenez, Alexander Wettig, et al. SWE-agent: Agent-computer interfaces enable automated software engineering. In NeurIPS , 2024. John Yang, Kilian Lieret, Carlos E. Jimenez, et al. SWE-smith: Scaling data for software engineering agents. 
+
+arXiv preprint arXiv:2504.21798 , 2025. Qiying Yu, Zheng Zhang, Ruofei Zhu, et al. DAPO: An open-source LLM reinforcement learning system at scale. arXiv preprint arXiv:2503.14476 , 2025. 
+
+15 A Reproducibility, Hyperparameters, and Dataset Inventory 
+
+Table 5 lists the RL hyperparameters across all three rounds, Table 6 records exact soft-ware/model/benchmark provenance, and Table 7 summarizes Tiiny/OpenFrogNano-Tasks .Table 5: Sequential 3-round RL training hyperparameters. All rounds train the text backbone of Qwen/Qwen3.5-4B (vision encoder frozen) with asynchronous partial-rollout Binary-TV DPPO (async_queue_size = 1 ), βKL = 0 , presence penalty 0.0, and binary outcome rewards (truncated rollouts receive 0.0).                                                              
+
+> Hyperparameter Round 0 Round 1 Round 2
+> Initialization Qwen/Qwen3.5-4B Round 0 ( step100 )Round 1 ( step200 )Synthesized tasks 194 300 300 Max context / Max turns 65,536 / 75 65,536 / 75 98,304 / 150 Prompt batch ×Group G32 ×8 = 256 32 ×8 = 256 32 ×8 = 256
+> Rollout sampling T=1 .0, top-p=1 .0T=1 .0, top-p=1 .0T=1 .0, top-p=1 .0
+> Loss / DPPO (δ, C )Binary-TV (0 .2,3.0) , GRPO ϵ=10 −6Binary-TV (0 .2,3.0) , GRPO ϵ=10 −6Binary-TV (0 .2,3.0) , GRPO ϵ=10 −6
+> Optimizer / LR / Precision AdamW 10 −6const., BF16/FP32 AdamW 10 −6const., BF16/FP32 AdamW 10 −6const., BF16/FP32 FSDP2 / Context Parallelism FSDP2, CP=1 FSDP2, CP=1 FSDP2, CP=1 Steps run (Selected ckpt) 120 ( step100 )200 ( step200 )121 ( step70 )Checkpoint selection Periodic online Verified-200 avg@3 monitoring (Pro V2 and TB 2.0 held out)
+
+Table 6: Exact model, software, synthesis, and evaluation provenance.                                     
+
+> Component Exact Configuration / Provenance
+> Initial policy checkpoint Qwen/Qwen3.5-4B (post-trained); config.json SHA-256 ddc63e1c... ,safetensors.index.json cf3f798e...
+> RL runtime stack Python 3.12, PyTorch 2.11.0+cu130 , Transformers 5.12.1 , vLLM 0.28.1rc1+cu132 , Ray 2.55.0
+> TaskPilot teacher (all stages) GLM-5.3-Flash (thinking=true ,effort=medium ,T=0 .7, top-p=0 .95 , 200K context) TaskPilot calibration & seeds N=8 seeds [42..49] ,T=1 .0, top-p=1 .0, 64K/150t; environment selection seed 2026110207
+> SWE-bench Pro V2 protocol ScaleAI/SWE-bench_Pro-os tag v2.0.0 (commit 66f9276 ), --network none , Harbor 0.22.0 patch replay Eval sampling & attempts Unseeded vLLM sampling ( T=0 .6, top-p=1 .0, 8,192 tok/turn): Verified ( ×3attempts; group label 42 ), Pro V2 ( ×3), TB 2.0 ( ×5)
+
+Table 7: Composition of Tiiny/OpenFrogNano-Tasks . Zero task_id overlap across rounds; every row embeds grading metadata and hidden_tests_patch .
+
+Split Tasks Unique Repos Unique Envs Median F2P Median P2P 
+
+round0 194 162 186 5 20.5 
+
+round1 300 218 287 5 19.0 
+
+round2 300 219 288 4 17.0 
+
+Total (unique) 794 412 639 5 18.5 
+
+B Common Synthesis Failures and Fixes 
+
+B.1 Complete Early Synthesis Discard Breakdown ( N = 994 Discards) 
+
+Prior to pre-flight environment checks and parser fixes, 994 of 1,714 finished synthesis chains (58.0%) were discarded, 294 (17.2%) exhausted refinement, 317 (18.5%) ended incomplete, and 109 (6.4%) were admitted. Table 8 accounts for all 994 discarded chains (each chain counted once by its direct terminal failure). Note that the 12.3% figure for Teacher P2P mismatch (122/994 early discards) and the 12.3% upstream parser-bug rate (806/6,542 upstream SWE-rebench records) have distinct denominators. 
+
+B.2 Handling Solver-Broken Environments During Calibration 
+
+Inspecting 70 incomplete calibration tasks showed that 10/70 were genuine server faults while 60/70 were caused by bad student patches corrupting .git/config , introducing syntax errors that broke editable installs, or triggering runaway loops. Scoring post-patch collection failures and test timeouts as failed attempts ( reward = 0 ) instead of aborting the task eliminated these unnecessary discards. 
+
+C Controlled Synthesis Ablation Tables 
+
+Tables 9–11 provide the quantitative records underlying Figure 3 and Section 2.3. 16 Table 8: Complete discard breakdown in early synthesis ( N = 994 discards out of 1,714 finished chains). 
+
+Stage / Symptom Count Share Root Cause & Fix 
+
+Pytest collection failure 279 28.1% 186 broken upstream P2P; 89 unpersisted installs/imports; 4 warning/dep. init (3 deprecation, 1 Pydantic) Malformed output JSON 215 21.6% 197 (91.6%) length truncation (103 hit 65,536-token cap); 18 normal-stop format errors Empty baseline P2P 133 13.4% Empty upstream PASS_TO_PASS list; caught by pre-flight check Teacher P2P mismatch 122 12.3% Teacher omitted/edited fixed P2P list (auto-filled by exporter) Undeclared req. test IDs 66 6.6% Coverage table cited new passing test outside F2P/P2P (downgraded to warning) Baseline/gold check failed 35 3.5% F2P failed to fail on BASE or pass on GOLD JUnit XML / test-path rules 53 5.3% 28 JUnit ID mismatches; 25 non-tests/test_taskpilot_*.py paths Teacher / infra / other 91 9.2% 34 teacher 503/timeout, 20 max-time, 10 git mismatch, 27 other contract/export errors 
+
+Total discarded 994 100.0% 58.0% of 1,714 finished chains 
+
+Table 9: Issue-authoring prompt compression ablation (Figure 3a). Evaluated across 50 identical repositories per arm ( GLM-5.3-Flash , 200K context, 1,800 s budget). Successful-episode latency and model calls are measured over first-pass successes (38, 41, and 43 episodes, respectively); all-50 mean latency includes failed episodes. Percentage deltas on Compact are relative to Verbose. 
+
+Authoring Prompt Words First-Pass Yield Med. Lat. (s) Mean Lat. (s) All-50 Mean (s) Mean Calls Med. Calls 
+
+Baseline (no selection rubric) — 38 / 50 (76.0%) 288.7 336.3 693.0 26.2 22.5 Verbose Prompt 769 41 / 50 (82.0%) 543.7 643.7 854.1 41.5 25.0 
+
+Compact Prompt 201 ( −74%) 43 / 50 (86.0%) 332.5 ( −38.8%) 426.0 ( −33.8%) 621.7 ( −27.2%) 25.2 ( −39.3%) 20.0 ( −20.0%) 
+
+Table 10: Blind issue rewriting strategies (Figure 3b). Three main regimes from a 6-strategy, 300-request sweep across 50 identical environments (raw draft mean = 463 .5 words; 95% paired bootstrap CIs vs. Baseline: Soft Omission [−36 .2, −17 .7] words, Hard Prohibition [−66 .1, −40 .1] 
+
+words). 
+
+Strategy Rewriting Rule Mean Words ∆ vs. Base Boilerplate Mentions Spec Safety 
+
+Baseline Standard blind rewrite (no boilerplate rule) 261.1 0.0% 38 (27/50 tasks) Safe 
+
+Soft Omission Omit generic compatibility boilerplate unless needed 234.4 −10.2% 13 (10/50 tasks) Safe (selected) 
+
+Hard Prohibition Strictly forbid mentioning backwards compatibility 208.1 −20.3% 5 (5/50 tasks) Unsafe (drops invariants) 
+
+Table 11: Paired statement-only difficulty refinement evaluation (Figure 3c). 49 easy tasks × 8rollouts × 2 arms (784 rollouts) under identical patches and hidden tests. 
+
+Evaluation Subset / Cost Metric Original Issue Refined Issue Difference 95% Paired Bootstrap CI 
+
+All 49 evaluated tasks (392 rollouts/arm) 93.37% 91.07% −2.30 pp [−8.42 , +3 .06] pp ( p ≈ 0.519 )Excluding 5 tasks with rewriting defects (44 tasks) 94.60% 92.33% −2.27 pp [−7.39 , +1 .99] pp Cleanest hint-removal subset (6 tasks) 97.92% 97.92% 0.00 pp [−6.25 , +6 .25] pp Mean solver model calls per rollout 36.45 39.70 +3.26 (+8.9%) —Mean solver wall time per rollout (s) 292.04 323.73 +31.70 (+10.9%) —
+
+17 D Agent Harness Comparison and Release Inventory 
+
+Both OpenFrogNano and FrogNano-4B-2609 use Qwen3.5’s native tool-calling format, but their harnesses differ: we build on Hermes with a custom SWE system prompt and 6 tools, whereas Kim et al. [2026] uses the Leaf harness (Table 12). Even with identical weights and native tool-calling format, harness differences shift 4B scores by 2–3.5 pp (e.g., FrogNano-4B-2609 scores 61.5% under Leaf vs. 57.98% under our Hermes-based harness). Table 12: Comparison of our Hermes-based harness and the Leaf harness (Kim et al. [2026]).                        
+
+> Dimension Hermes-Based (Ours) Leaf (Kim et al. [2026])
+> Tool call format Qwen3.5 native tool-calling format Qwen3.5 native tool-calling format System prompt Custom SWE system prompt (built on Hermes) Custom Leaf system prompt Available tools 6 tools ( bash ,view ,edit ,create ,search ,finish )5 tools (Leaf file/bash primitives) Evaluation context / turns 128K tokens / 150 turns 128K tokens / 150 turns Eval decoding T=0 .6, top-p=1 .0, unseeded ( ×3attempts) T=0 .6(3 runs averaged) Truncation scoring (SWE-bench Verified) Unfinished rollouts score 0 Submitted patch is graded even at the step limit
+
+Open-source artifacts and licensing. All Tiiny AI–authored code, model weights (inheriting 
+
+Qwen/Qwen3.5-4B ), and original T ASK PILOT artifacts (problem statements, authored test patches, and grading metadata) are released under Apache-2.0; OpenFrogNano-RL is released under Apache-2.0 as a derivative work of NVIDIA’s Molt [NVIDIA NeMo Team, 2026] and OpenRLHF [Hu et al., 2024]. The 412 upstream open-source repositories referenced by container images in Tiiny/OpenFrogNano-Tasks remain subject to their respective original open-source licenses; upstream notices and third-party attributions are documented in each repository’s NOTICE 
+
+and THIRD_PARTY_NOTICES.md .• Models: https://huggingface.co/Tiiny/OpenFrogNano-4B (step70 ), 
+
+https://huggingface.co/Tiiny/OpenFrogNano-4B-Round1 (step200 ), 
+
+https://huggingface.co/Tiiny/OpenFrogNano-4B-Round0 (step100 )• Dataset & Collection: 
+
+https://huggingface.co/datasets/Tiiny/OpenFrogNano-Tasks and https: //huggingface.co/collections/Tiiny/openfrognano-6b1134b9ce39e587249963a2 
+
+• Codebases: https://github.com/Tiiny-AI/OpenFrogNano-SDK (SDK), 
+
+https://github.com/Tiiny-AI/OpenFrogNano-RL (M OLT -RL), 
+
+https://github.com/Tiiny-AI/OpenFrogNano-TaskPilot (T ASK PILOT ) and 
+
+https://github.com/Tiiny-AI/OpenFrogNano-Hermes (H ERMES )
+
+E Qualitative Synthesis Showcases 
+
+Table 13 contrasts the 769-word verbose prompt against the 201-word compact prompt from Sec-tion 2.3, and Table 14 traces a Round 1 admitted task ( pvl ) through blind rewriting and decoupled hidden test synthesis. 18 Table 13: Issue-authoring prompt compression showcase (Figure 3a). 
+
+Prompt Variant Core Authoring Instructions (Output Protocol Identical) Verbose Prompt 
+
+(769 words; 544 s · 41.5 calls ·
+
+82% yield) Fifteen paragraphs of step-by-step rules: [Candidate quotas & logs:] “Aim for three candidates; consider at most five... Keep a concise factual candidate record in the private rationale: a short label, user-visible problem, file/symbol references, selected label, and brief basis...” 
+
+[Multi-step scoring rules:] “First screen for suitability... Among suitable candidates, compare Localization, Understanding, and Repair reasoning... Distinguish necessary public API identifiers from optional internal repair-location hints... add a compact comparison including the decisive advantage and main uncertainty...” 
+
+Compact Prompt 
+
+(201 words, −74%; 332 s · 25.2 calls ·
+
+86% yield )Distilled verbatim into four guiding principles: 1. “Explore the supplied BASE repository and its public tests for a few distinct task opportunities before choosing one.” 
+
+2. “Choose a useful, well-defined task with strong potential for depth. Judge this by what solving the task would actually require a solver to discover or understand in this repository. Ground your choice in the code you inspected.” 
+
+3. “Keep the task focused. Write a self-contained GitHub issue with the behavior and context needed to investigate it, leaving the internal diagnosis and solution to the solver.” 
+
+4. “Briefly explain your choice in the private rationale, including any important uncertainty.” 
+
+Table 14: Round 1 blind Issue Rewriting showcase ( pvl truncated aggregation block). Without seeing the repository or exploration trace, rewriting shortens the draft by 35% (262 → 171 words), stripping leaked internal diagnosis and compatibility boilerplate while preserving public contracts. 
+
+Pipeline Stage Excerpted Artifact Content Stage 2: Raw Teacher Draft 
+
+(262 words) 
+
+Title: Loading PVL text that ends inside an aggregation block raises a bare 
+
+StopIteration .
+
+Repro: pvl.loads(’OBJECT = x\n a = 1\n’) raises bare StopIteration ;same for unclosed GROUP , trailing OBJECT = , and END_OBJECT = .
+
+[Leaked diagnosis removed:] “From poking at it, my guess is that the token generator gets exhausted while the parser is still looking for the end-aggregation statement, and the StopIteration from next(tokens) escapes all the way to the caller...” 
+
+[Boilerplate compat. removed:] “Well-formed labels, and the permissive recovery of broken labels that loading does today, should keep working...” 
+
+Stage 3: Blind Rewritten Public Issue 
+
+(171 words, −35%) Preserves the exact title, verbatim pvl.loads(...) code block, all four truncated-input cases ( OBJECT , GROUP , OBJECT = , END_OBJECT = ), 
+
+pvl_validate failure symptom, and public contract ( “raise ParseError or 
+
+LexerError , not a bare StopIteration ”)—with zero internal parser hints and zero compatibility checklists. 
+
+Stage 4: Decoupled Hidden F2P Test 
+
+(sees public issue only) New test file tests/test_taskpilot_truncated_aggregation.py asserts 
+
+pytest.raises((ParseError, LexerError)) across all four truncated aggregation inputs and verifies StopIteration never escapes, while existing P2P tests protect well-formed label parsing. 
+
+19
