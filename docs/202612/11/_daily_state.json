@@ -1,0 +1,281 @@
+{
+  "date": "20261211",
+  "date_label": "",
+  "generated_at": "2026-12-11 09:51:49 UTC",
+  "recommend_exists": true,
+  "run_count": 1,
+  "papers": [
+    {
+      "paper_id": "2612.05163v1",
+      "route": "202612/11/2612.05163v1-from-visual-questions-to-execution-learning-embodied-agents-via-evidence-grounded-agentic-post-training",
+      "title": "From Visual Questions to Execution: Learning Embodied Agents via Evidence-Grounded Agentic Post-Training",
+      "section": "deep",
+      "tags": [
+        {
+          "kind": "query",
+          "label": "rl-posttrain"
+        }
+      ],
+      "score": 9.0,
+      "evidence": "面向工具调用具身智能体的智能体强化学习后训练",
+      "first_seen_at": "2026-12-11 09:51:49 UTC",
+      "updated_at": "2026-12-11 09:51:49 UTC"
+    },
+    {
+      "paper_id": "2612.16560v1",
+      "route": "202612/11/2612.16560v1-context-aware-intrinsic-reward-for-llm-exploration",
+      "title": "Context-Aware Intrinsic Reward for LLM Exploration",
+      "section": "deep",
+      "tags": [
+        {
+          "kind": "query",
+          "label": "rl-posttrain"
+        }
+      ],
+      "score": 9.0,
+      "evidence": "面向大模型强化学习探索的上下文感知内在奖励设计",
+      "first_seen_at": "2026-12-11 09:51:49 UTC",
+      "updated_at": "2026-12-11 09:51:49 UTC"
+    },
+    {
+      "paper_id": "2612.16587v1",
+      "route": "202612/11/2612.16587v1-cf-moe-decision-aligned-credit-factorization-for-mixture-of-experts-agents",
+      "title": "CF-MoE: Decision-Aligned Credit Factorization for Mixture-of-Experts Agents",
+      "section": "deep",
+      "tags": [
+        {
+          "kind": "query",
+          "label": "rl-posttrain"
+        }
+      ],
+      "score": 9.0,
+      "evidence": "面向MoE语言智能体的智能体强化学习信用分配",
+      "first_seen_at": "2026-12-11 09:51:49 UTC",
+      "updated_at": "2026-12-11 09:51:49 UTC"
+    },
+    {
+      "paper_id": "2612.16829v1",
+      "route": "202612/11/2612.16829v1-what-makes-a-good-rubric-reward-reinforcement-learning-for-coding-agents-beyond-correctness",
+      "title": "What Makes a Good Rubric Reward? Reinforcement Learning for Coding Agents Beyond Correctness",
+      "section": "deep",
+      "tags": [
+        {
+          "kind": "query",
+          "label": "rl-posttrain"
+        }
+      ],
+      "score": 9.0,
+      "evidence": "面向代码智能体强化学习的评分标准奖励设计",
+      "first_seen_at": "2026-12-11 09:51:49 UTC",
+      "updated_at": "2026-12-11 09:51:49 UTC"
+    },
+    {
+      "paper_id": "2611.39796v1",
+      "route": "202612/11/2611.39796v1-how-harnesses-reshape-agentic-search-training-stateless-large-reasoning-models-for-stateful-search",
+      "title": "How Harnesses Reshape Agentic Search: Training Stateless Large Reasoning Models for Stateful Search",
+      "section": "deep",
+      "tags": [
+        {
+          "kind": "query",
+          "label": "rl-posttrain"
+        }
+      ],
+      "score": 8.0,
+      "evidence": "用有状态套壳与后训练让无状态推理模型胜任智能体搜索",
+      "first_seen_at": "2026-12-11 09:51:49 UTC",
+      "updated_at": "2026-12-11 09:51:49 UTC"
+    },
+    {
+      "paper_id": "2611.40947v1",
+      "route": "202612/11/2611.40947v1-tar-tool-attributed-regularization-for-search-efficient-multimodal-agents",
+      "title": "TAR: Tool-Attributed Regularization for Search-Efficient Multimodal Agents",
+      "section": "quick",
+      "tags": [
+        {
+          "kind": "query",
+          "label": "rl-posttrain"
+        }
+      ],
+      "score": 8.0,
+      "evidence": "面向工具使用多模态智能体的强化学习正则",
+      "first_seen_at": "2026-12-11 09:51:49 UTC",
+      "updated_at": "2026-12-11 09:51:49 UTC"
+    },
+    {
+      "paper_id": "2611.41417v1",
+      "route": "202612/11/2611.41417v1-no-reset-evaluating-and-training-persistent-agents-on-task-sequences",
+      "title": "No Reset: Evaluating and Training Persistent Agents on Task Sequences",
+      "section": "quick",
+      "tags": [
+        {
+          "kind": "query",
+          "label": "rl-posttrain"
+        }
+      ],
+      "score": 8.0,
+      "evidence": "在多任务持续会话中训练智能体的序列强化学习",
+      "first_seen_at": "2026-12-11 09:51:49 UTC",
+      "updated_at": "2026-12-11 09:51:49 UTC"
+    },
+    {
+      "paper_id": "2611.41901v2",
+      "route": "202612/11/2611.41901v2-envopt-closed-loop-environment-optimization-for-agent-post-training",
+      "title": "EnvOpt: Closed-Loop Environment Optimization for Agent Post-Training",
+      "section": "quick",
+      "tags": [
+        {
+          "kind": "query",
+          "label": "rl-posttrain"
+        }
+      ],
+      "score": 8.0,
+      "evidence": "面向工具使用智能体后训练的闭环环境优化",
+      "first_seen_at": "2026-12-11 09:51:49 UTC",
+      "updated_at": "2026-12-11 09:51:49 UTC"
+    },
+    {
+      "paper_id": "2612.01112v1",
+      "route": "202612/11/2612.01112v1-visioncreator-s1-evolving-visual-generation-agents-via-skill-grpo-optimization",
+      "title": "VisionCreator-S1: Evolving Visual-Generation Agents via Skill-GRPO Optimization",
+      "section": "quick",
+      "tags": [
+        {
+          "kind": "query",
+          "label": "rl-posttrain"
+        }
+      ],
+      "score": 8.0,
+      "evidence": "面向工具调用视觉生成智能体的Skill-GRPO强化学习",
+      "first_seen_at": "2026-12-11 09:51:49 UTC",
+      "updated_at": "2026-12-11 09:51:49 UTC"
+    },
+    {
+      "paper_id": "2612.04357v1",
+      "route": "202612/11/2612.04357v1-grounded-policy-learning-for-computer-use-agents",
+      "title": "Grounded Policy Learning for Computer Use Agents",
+      "section": "deep",
+      "tags": [
+        {
+          "kind": "query",
+          "label": "rl-posttrain"
+        }
+      ],
+      "score": 8.0,
+      "evidence": "面向计算机使用语言模型智能体的强化学习框架",
+      "first_seen_at": "2026-12-11 09:51:49 UTC",
+      "updated_at": "2026-12-11 09:51:49 UTC"
+    },
+    {
+      "paper_id": "2612.05507v1",
+      "route": "202612/11/2612.05507v1-vai-13-sovereign-vietnamese-llms-through-frontier-scale-post-training",
+      "title": "VAI-1.3: Sovereign Vietnamese LLMs through Frontier-Scale Post-Training",
+      "section": "quick",
+      "tags": [
+        {
+          "kind": "query",
+          "label": "rl-posttrain"
+        }
+      ],
+      "score": 7.0,
+      "evidence": "包含多环境RLVR与GRPO对齐的后训练流程",
+      "first_seen_at": "2026-12-11 09:51:49 UTC",
+      "updated_at": "2026-12-11 09:51:49 UTC"
+    },
+    {
+      "paper_id": "2612.11873v2",
+      "route": "202612/11/2612.11873v2-a-survey-of-expectation-maximization-methods-for-policy-optimization-in-deep-reinforcement-learning",
+      "title": "A Survey of Expectation-Maximization Methods for Policy Optimization in Deep Reinforcement Learning",
+      "section": "quick",
+      "tags": [
+        {
+          "kind": "query",
+          "label": "rl-posttrain"
+        }
+      ],
+      "score": 7.0,
+      "evidence": "涵盖大模型偏好对齐与 RLVR 的 EM 策略优化综述",
+      "first_seen_at": "2026-12-11 09:51:49 UTC",
+      "updated_at": "2026-12-11 09:51:49 UTC"
+    },
+    {
+      "paper_id": "2612.12990v1",
+      "route": "202612/11/2612.12990v1-safety-alignment-for-reasoning-models-via-segment-aware-reinforcement-learning-with-on-policy-self-reflective-distillation",
+      "title": "Safety Alignment for Reasoning Models via Segment-aware Reinforcement Learning with On-Policy Self-Reflective Distillation",
+      "section": "quick",
+      "tags": [
+        {
+          "kind": "query",
+          "label": "rl-posttrain"
+        }
+      ],
+      "score": 7.0,
+      "evidence": "面向推理模型的分段感知强化学习安全对齐",
+      "first_seen_at": "2026-12-11 09:51:49 UTC",
+      "updated_at": "2026-12-11 09:51:49 UTC"
+    },
+    {
+      "paper_id": "2612.14636v1",
+      "route": "202612/11/2612.14636v1-scaling-trajectory-evolution-for-long-horizon-search-agents",
+      "title": "Scaling Trajectory Evolution for Long-Horizon Search Agents",
+      "section": "quick",
+      "tags": [
+        {
+          "kind": "query",
+          "label": "rl-posttrain"
+        }
+      ],
+      "score": 7.0,
+      "evidence": "面向长程工具使用搜索智能体的轨迹训练方法",
+      "first_seen_at": "2026-12-11 09:51:49 UTC",
+      "updated_at": "2026-12-11 09:51:49 UTC"
+    },
+    {
+      "paper_id": "2612.06988v1",
+      "route": "202612/11/2612.06988v1-action-contrast-dpo-agent-calibration-with-competing-actions",
+      "title": "Action-Contrast DPO: Agent Calibration with Competing Actions",
+      "section": "quick",
+      "tags": [
+        {
+          "kind": "query",
+          "label": "rl-posttrain"
+        }
+      ],
+      "score": 6.0,
+      "evidence": "面向工具集成推理与竞争动作的智能体校准",
+      "first_seen_at": "2026-12-11 09:51:49 UTC",
+      "updated_at": "2026-12-11 09:51:49 UTC"
+    },
+    {
+      "paper_id": "2612.12383v1",
+      "route": "202612/11/2612.12383v1-forth-and-back-experiential-learning-for-self-evolving-agents-through-back-propagated-failure-attribution",
+      "title": "Forth-and-Back: Experiential Learning for Self-Evolving Agents through Back-Propagated Failure Attribution",
+      "section": "quick",
+      "tags": [
+        {
+          "kind": "query",
+          "label": "rl-posttrain"
+        }
+      ],
+      "score": 6.0,
+      "evidence": "面向自进化大模型智能体的经验学习与失败归因框架",
+      "first_seen_at": "2026-12-11 09:51:49 UTC",
+      "updated_at": "2026-12-11 09:51:49 UTC"
+    },
+    {
+      "paper_id": "2612.12854v1",
+      "route": "202612/11/2612.12854v1-prospect-progress-state-consistency-for-task-progress-tracking-and-error-propagation-control-in-llm-agents",
+      "title": "ProSPECT: Progress-State Consistency for Task Progress Tracking and Error Propagation Control in LLM Agents",
+      "section": "quick",
+      "tags": [
+        {
+          "kind": "query",
+          "label": "rl-posttrain"
+        }
+      ],
+      "score": 6.0,
+      "evidence": "面向长程工具交互智能体的任务进展一致性监督",
+      "first_seen_at": "2026-12-11 09:51:49 UTC",
+      "updated_at": "2026-12-11 09:51:49 UTC"
+    }
+  ]
+}

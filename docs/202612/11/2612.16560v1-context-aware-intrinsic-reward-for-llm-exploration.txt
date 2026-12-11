@@ -1,0 +1,488 @@
+Title: Context-Aware Intrinsic Reward for LLM Exploration
+
+URL Source: https://arxiv.org/pdf/2612.16560v1
+
+Published Time: Fri, 11 Dec 2026 02:47:37 GMT
+
+Number of Pages: 14
+
+Markdown Content:
+# Context-Aware Intrinsic Reward for LLM Exploration 
+
+## Ruiqi Shi, Sinno Jialin Pan 
+
+The Chinese University of Hong Kong rqshi@link.cuhk.edu.hk, sinnopan@cuhk.edu.hk 
+
+Abstract 
+
+Reinforcement Learning (RL) has significantly advanced the capabilities of Large Language Models (LLMs) across a va-riety of complex tasks. However, RL training for LLMs often suffers from premature convergence to a narrow set of pat-terns or solutions, which limits the effective exploration of the vast generation space, and restricts further performance gains. In this paper, we propose Context-aware Intrinsic Reward (CaIR), a method designed to motivate LLMs to discover di-verse patterns and solutions. CaIR uses an auxiliary LLM to adaptively cluster training rollouts into distinct pattern groups, with respect to the context or task. Intrinsic rewards are then assigned based on group sizes, thereby encouraging the dis-covery of novel and diverse behaviors. We conduct experi-ments across different domains including mathematics, cod-ing, and professional QA. Results show that CaIR effectively alleviates the convergence problem. Notably, CaIR improves Pass@16 on Codeforces by 15.0%. 
+
+Code — https://github.com/shi-rq/CaIR 
+
+Models — https://huggingface.co/collections/shi-rq/cair 
+
+## 1 Introduction 
+
+Reinforcement Learning (RL) (Sutton and Barto 1998), par-ticularly recent advancements in Reinforcement Learning with Verifiable Rewards (RLVR) (OpenAI 2024; DeepSeek-AI 2025), has significantly enhanced the performance of Large Language Models (LLMs) on complex reasoning tasks such as mathematics and programming. However, RL train-ing for LLMs often suffers from premature convergence (Mnih et al. 2016), where the model rapidly settles into a limited set of patterns or solutions during the training pro-cess (Yue et al. 2025). This fundamentally restricts LLMs from expanding their reasoning capabilities through sustain-able exploration of diverse responses. Therefore, motivating exploration during the RL training process has emerged as a critical challenge for further advancing LLM capabilities. Exploration has been a critical problem in RL. As a rep-resentative example, in the classic game benchmark Mon-tezuma’s Revenge, RL agents must navigate through numer-ous rooms before discovering treasures and obtaining re-wards. In similar tasks, the sparse rewards make it difficult 
+
+Copyright © 2027, Association for the Advancement of Artifi-cial Intelligence (www.aaai.org). This work is published under the CC BY 4.0 license: https://creativecommons.org/licenses/by/4.0/. 
+
+for agents to receive sufficient incentive for exploration. Con-sequently, a series of works have introduced dense intrinsic rewards to drive exploration. Fundamentally, these intrinsic rewards are designed to encourage the discovery of novel observations and states. For example, pseudo-count meth-ods (Bellemare et al. 2016; Lobel, Bagaria, and Konidaris 2023) estimate the visitation frequency of states, and reward the agent for exploring less-visited states; forward dynam-ics methods (Schmidhuber 1991; Stadie, Levine, and Abbeel 2015; Pathak et al. 2017) predict the future state given the current state and action, and use the prediction error as an indicator of state novelty. Following these ideas, recent works have introduced in-trinsic rewards to motivate exploration in the RL training of LLMs. i-MENTOR (Gao et al. 2025) builds networks with reasoning sequence embeddings as inputs, and adopts Ran-dom Network Distillation (Burda et al. 2019) to assess the novelty of the reasoning sequences. MERCI (Zhang et al. 2026) uses a Coin Flipping Network (Lobel, Bagaria, and Konidaris 2023) to estimate pseudo-counts and epistemic uncertainty by processing the trajectory embeddings. A no-table commonality among such methods is that they reduce “the novelty of a state (token sequence)” to “the novelty of a hidden state (embedding)”, since hidden states of LLMs are often considered a good representation of the token sequence (Reimers and Gurevych 2019; Zhang et al. 2025b). We argue that such methods, which primarily rely on the novelty of hidden states or latent representations, face sig-nificant limitations when applied to LLM generation, since they often provide context-independent measures of novelty. These feature-based approaches typically capture only low-level semantic information and fail to detect context-specific functional differences. For instance, in a coding task, an LLM could obtain intrinsic rewards merely by altering variable or function names. While such changes produce novel embed-dings and thus new internal states, they do not affect the functionality of the code. Consequently, the LLM receives a reward for superficial novelty without making meaningful progress toward solving the task. Intrinsic reward mecha-nisms based on the novelty of hidden states also prove in-effective for thinking models (OpenAI 2024; DeepSeek-AI 2025; Qwen Team 2025). In these cases, the thinking portion of the text varies naturally and significantly from one instance to another. Consequently, novelty measured in hidden states arXiv:2612.16560v1 [cs.AI] 10 Dec 2026 Policy LLM Rollout        
+
+> Evaluate .
+> To evaluate ...
+> Okay, I need to evaluate this ...
+> ...
+> Evaluate .
+> ... N-1
+> ... ...
+> Pairwise Pattern Comparison
+> What task?
+> Mathematics.
+> Same Pattern?
+> 1. Both list properties
+> of imaginary unit.
+> 2. Both compute each
+> term seperately.
+> [YES]
+> 3. Both answer .
+> Correlation Clustering
+> LLM judged as same pattern LLM judged as same but violated LLM judged as different but violated
+> Final Reward
+
+Figure 1: Overview of the Context-aware Intrinsic Reward (CaIR) framework. often fails to provide a meaningful learning signal, as ver-ified in our later experiments. These examples underscore a fundamental limitation: to be effective, intrinsic rewards cannot be context-agnostic. They must instead be adaptively shaped by the specific goals and functional requirements of the task at hand. This insight motivates our proposal for a Context-aware Intrinsic Reward (CaIR). To adaptively adjust intrinsic rewards across various con-texts, we leverage the strong generalization capabilities of LLMs. During the RL training process, we use an auxiliary LLM to assess the novelty of multiple sampled responses given the same prompt, and then assign intrinsic rewards ac-cordingly. However, directly asking an LLM to score or rank the novelty of multiple responses is unreliable. Therefore, we formulate this objective as a correlation clustering problem (Bansal, Blum, and Chawla 2004), simplifying the task to comparing whether two responses follow the same pattern. During the rollout phase, we generate multiple responses for each prompt. For each pair of responses, we ask an auxil-iary LLM to first determine the task of the prompt, and then reason whether the two responses follow the same pattern. Since such LLM judgements sometimes lead to inconsis-tency and violates transitivity (i.e., A = B, B = C, but 
+
+A̸ = C), we use correlation clustering (Bansal, Blum, and Chawla 2004) to provide a logically consistent pattern group-ing that violates the minimum number of LLM judgements. This also further improves the robustness of LLM-generated judgements. By cross-checking each pair of responses, the final pattern grouping benefits from mutual consensus, es-sentially acting as a global voting mechanism (Wang et al. 2023; Yao et al. 2023). Once all responses are grouped based on their patterns, we assign higher intrinsic rewards to re-sponses in smaller groups, and normalize them between 0 and 1. These intrinsic rewards are then integrated with the original rewards to form the final reward signal. We conduct experiments across 3 different domains (math-ematics, coding, professional QA), 4 challenging datasets (MATH (Hendrycks et al. 2021), AIME2025 (OpenCom-pass 2025), Codeforces (Penedo et al. 2025), SuperGPQA (M-A-P Team 2025)), and 3 model scales (1.7B, 4B, 8B), validating that CaIR is effective, robust, and scalable. We ex-periment on different model families, including both thinking models, Qwen3 (Qwen Team 2025), and non-thinking mod-els, Qwen2.5-Coder (Hui et al. 2024), and Llama-3 (Llama Team 2024). In terms of efficiency, we use an auxiliary model as small as 0.6B, and through distillation from a larger model, we ensure that the auxiliary model has sufficient judgement capabilities. Since the auxiliary model does not require scal-ing up when the policy model is scaled up, the overhead accounts for an even smaller proportion when training on larger models. Additionally, since the number of response rollouts is relatively small, grouping them would be efficient in practice. We further provide extensive analyses, includ-ing intrinsic reward dynamics, scalability, comparison with embedding-based clustering methods, sensitivity to intrinsic reward intensity, and computation overhead. 
+
+## 2 Methodology 
+
+CaIR functions by assigning intrinsic rewards to different re-sponses generated from the same prompt, and then integrat-ing them with the original rewards for RL training. Figure 1 provides an illustration of this process. Specifically, once the policy LLM generates multiple response rollouts, an aux-iliary LLM is employed to perform pairwise comparisons, judging whether each pair follows the same pattern given the context. Given these pairwise judgements, we partition the responses into distinct pattern groups via correlation clus-tering, as detailed in Section 2.2. Intrinsic rewards are then assigned based on the size of each pattern group, as described in Section 2.1. Finally, Section 2.3 describes the integration of these rewards into RL algorithms and training frameworks. 
+
+2.1 Context-aware Intrinsic Reward 
+
+In the paradigm of RL training for LLMs (Ouyang et al. 2022), the process of generating a response from an LLM given a prompt is formulated as a reinforcement learning problem, where the model acts as a policy and the prompt serves as the context. For CaIR, we analyze a collection of response rollouts to quantify exploration. Prompt for Pairwise Comparison     
+
+> Based on the information above: First, what kind of task is the [TASK] mentioned above? Then, explain whether [RESPONSE 1] and [RESPONSE 2] follow the same pattern. Finally, output [NO] if they follow different patterns; output [YES] if they follow the same pattern.
+> [TASK] <TASK> [RESPONSE 1] <RESPONSE 1> [RESPONSE 2] <RESPONSE 2>
+
+Figure 2: The prompt template used for pairwise comparison by the auxiliary LLM. <TASK> is replaced with the original prompt, and <RESPONSE 1> and <RESPONSE 2> are re-placed with the two responses to be compared. Specifically, after the policy model M generates N re-sponse rollouts R = {r1, r2, . . . , rN } for a specific prompt, we group them into a partition C = {C1, C 2, . . . , C K } of 
+
+R based on their context-specific patterns. We define the context-aware intrinsic reward rin (ri) for each response ri
+
+based on the size of its pattern group: 
+
+rin (ri) = N − | Cp|
+
+N − 1 for ri ∈ Cp, (1) where |Cp| denotes the group size of Cp. This formulation ensures that responses belonging to smaller groups with less frequent patterns receive higher rewards, thereby encourag-ing novel and diverse patterns. The reward is normalized such that it ranges from 0 to 1, where 0 indicates that all rollouts follow the same pattern, and 1 indicates that each rollout follows a unique pattern. To obtain such pattern groups, a straightforward ap-proach is to apply standard clustering algorithms, such as 
+
+K-Means or DBSCAN (Ester et al. 1996), to cluster the response embeddings. However, this contradicts our moti-vation, since embedding-based methods capture semantic similarities rather than functional differences, which is em-pirically verified in Section 3.5. Therefore, a context-specific method is required to derive pattern groups. 
+
+2.2 Forming Pattern Groups 
+
+To group sampled responses into distinct patterns, we first employ an auxiliary LLM Min to perform pairwise compar-isons using the prompt template shown in Figure 2. In prac-tice, through distillation from a stronger LLM, a lightweight auxiliary model can provide reliable judgements. For a set of N responses sampled from the same prompt, the auxil-iary LLM is asked to determine whether each response pair 
+
+(ri, rj ) follows the same pattern given their context. Let 
+
+yij ∈ { 0, 1} denote the LLM’s judgement, where yij = 1 if the auxiliary LLM considers the two responses to follow the same pattern, and yij = 0 otherwise. Since an LLM might fail to produce a valid judgement, we introduce a weight 
+
+wij ∈ { 0, 1}, where wij = 1 if a valid [YES] or [NO] judgement is obtained, and wij = 0 otherwise. Appendix D provides examples of the rollouts from M and the corre-sponding judgements from Min on different domains. However, direct LLM judgements often suffer from in-consistency and may violate the transitivity required for a valid clustering (e.g., the LLM might judge responses i, j 
+
+and j, k as the same pattern, but i, k as different). To resolve these inconsistencies, we formulate the grouping task as a correlation clustering problem (Bansal, Blum, and Chawla 2004). We seek to find a set of binary variables xij ∈ { 0, 1}
+
+that represent the final clustering. To maintain maximum consistency with the initial LLM judgements, we solve this integer linear programming (ILP) problem by minimizing the weighted disagreement with the LLM judgements: 
+
+min  
+
+> xij ∈{ 0,1}
+
+∑︂ i,j 
+
+wij |xij − yij |, (2) s.t. xii = 1 , ∀i;
+
+xij = xji , ∀i, j ;
+
+xij + xjk − xik ≤ 1, ∀i, j, k. 
+
+The constraints ensure that the resulting variables xij define a valid equivalence relation, effectively partitioning the re-sponses into disjoint pattern groups. Specifically, xii = 1 
+
+ensures reflexivity, xij = xji ensures symmetry, and the triangle inequality xij + xjk − xik ≤ 1 ensures transitivity. This is exactly the optimization formulation of the corre-lation clustering problem introduced by Bansal, Blum, and Chawla (2004), specifically the version that minimizes dis-agreements. Since correlation clustering is NP-hard, the orig-inal work proposed distinct approximation algorithms that maximize agreements or minimize disagreements. Later, the Pivot Algorithm (Ailon, Charikar, and Newman 2008) fur-ther reduced the approximation factor by using a divide-and-conquer approach. While such approximation algorithms are applicable, the problem scale in our setting is relatively small, since the number of sampled responses is typically less than or equal to 16. Therefore, we solve this ILP problem directly. After solving (2), we define the pattern groups using the equivalence classes of the relation defined by xij . For each response ri ∈ R, its pattern group is [ri] = {rj ∈ R | xij =1}, and the final partition of responses is the set of all distinct equivalence classes, C = {[ri] : ri ∈ R}.
+
+Efficiency The pairwise comparison of N responses has a complexity of O(N 2), which potentially leads to substan-tial overhead for LLM generation. However, in practice, the overhead of the judgement process is marginal compared to the overall training process for several reasons: 1. For RL algorithms that inherently require multiple roll-outs per prompt, such as GRPO (Shao et al. 2024), a small N is typically sufficient for effective training. Cur-rent state-of-the-art LLM practices often use N ≤ 16 
+
+(DeepSeek-AI 2025; Yu et al. 2025). 2. By comparing each response with only k other randomly selected responses, the complexity can be reduced from 
+
+O(N 2) to O(kN ).3. The generation process of the auxiliary LLM is highly par-allelizable, since all the response pairs can be processed concurrently. This maximizes the utilization of the paral-lel sampling capabilities of modern LLM serving systems like vLLM (Kwon et al. 2023). 4. The requests exhibit a high KV Cache hit rate. A large portion of the prompts share identical prefixes. For every 
+
+N response pairs, the tokens from the beginning of the prompt to <RESPONSE 1> are the same. 5. The workload of the inference engine is dominated by the prefilling phase rather than the generation phase, since the prompts are long while the required judgement outputs are brief. Consequently, the GPU memory bandwidth is fully utilized by the prefilling phase. 6. The auxiliary LLM does not require scaling. When train-ing larger models, the auxiliary LLM can remain a smaller model while still providing valid judgements. 
+
+2.3 Integration with RL Algorithms and Frameworks 
+
+After obtaining the partition C of responses R through pair-wise comparisons and correlation clustering, we calculate the context-aware intrinsic reward rin for each response ri ∈ R
+
+based on its pattern group size. Combined with the extrinsic reward rex obtained from the environment, the final reward signal is formulated as: 
+
+r = rex (1 + βr in ), (3) where β is a weighting coefficient that controls the intensity of the intrinsic reward. This reward design ensures that the extrinsic reward scale modulates the intrinsic reward magni-tude, preventing the model from being misdirected by intrin-sic rewards when the response is incorrect. We aim to learn diverse responses while ensuring their correctness. CaIR can be easily integrated with existing RL algorithms and their advantage estimation methods. For GRPO-like al-gorithms (Shao et al. 2024), CaIR naturally aligns with their group-relative design, since these algorithms inherently re-quire sampling multiple rollouts per prompt to estimate ad-vantages through intra-group comparisons. CaIR directly performs pairwise comparisons on these rollouts, and the re-sulting intrinsic rewards are then applied back to the sampled rollouts. For PPO-like algorithms (Schulman et al. 2017), al-though LLM RL training typically samples a single rollout per prompt and estimates advantages via a critic model, sam-pling multiple rollouts in parallel is also a common practice. In such cases, each rollout is processed independently, and altogether they form a large training batch. Consequently, CaIR can compute intrinsic rewards across multiple rollouts and incorporate them into the advantage estimation. We implement CaIR within the Verl (Sheng et al. 2025) framework (version 0.7.0.dev) for our RL experiments. Verl utilizes a single controller to coordinate the execution work-flow and manage the resource pool. Specifically, each step in the training process consists of three phases: (1) Generation phase, where the actor models generate multiple rollouts; (2) Preparation phase, where critic models compute values, ref-erence models calculate log probabilities, and reward models compute rewards; (3) Training phase, where the actor models and critic models are updated. We insert CaIR immediately after the generation phase, when the KV Cache from the inference engine has been offloaded to the CPU, and the sub-stantial GPU memory it occupied is released. At this stage, we load the auxiliary LLM onto all available GPUs in the resource pool, and utilize the data parallelism mechanism of vLLM (Kwon et al. 2023) to generate LLM judgements concurrently. After all the LLM judgements are generated, we solve the correlation clustering problem and calculate the intrinsic rewards. Finally, the auxiliary LLMs are released, and the workflow proceeds to the preparation phase. 
+
+## 3 Experiments and Analysis 
+
+3.1 Experiment Setup 
+
+Datasets We evaluate CaIR on 3 different domains: (1) Mathematics: MATH (Hendrycks et al. 2021), AIME2025 (OpenCompass 2025), (2) Coding: Codeforces (Penedo et al. 2025), (3) Professional QA: SuperGPQA (M-A-P Team 2025). Details can be found in Appendix A. 
+
+Metrics We use Pass@ k as the primary evaluation metric, which estimates the probability that at least one of the k
+
+generated samples is correct. To ensure precision and reduce estimation variance, we adopt the implementation introduced in HumanEval (Chen et al. 2021): Pass @k = 1 −(︁ n−ck)︁ /(︁ nk)︁ , (4) where n is the total number of samples generated per prompt, and c is the number of correct samples among them. We use 
+
+n = 1024 for AIME2025, and n = 64 for all other datasets. During evaluation, we set the maximum sampling length to 8192 tokens, with temperature τ = 0 .6 and top-p = 0 .9.
+
+Baselines We compare CaIR with the following baseline methods: (1) GRPO (Shao et al. 2024), the backbone algo-rithm used in our experiments; (2) DAPO (Yu et al. 2025), which encourages exploration through a “clip-higher” mech-anism. We include it as a non-intrinsic reward baseline and follow their original hyperparameter with ϵlow = 0 .2 and 
+
+ϵhigh = 0 .28 ; (3) i-MENTOR (Gao et al. 2025), a represen-tative intrinsic reward method that encourages exploration through embedding-based novelty. We use the implementa-tion from their official GitHub repository. 
+
+Auxiliary Model To generate reliable pairwise compari-son judgements, we fine-tune an auxiliary model Qwen3-0.6B-AUX by distilling from the judgements of Qwen3-32B (Qwen Team 2025). We first use Qwen3-32B to generate judgements on response pairs sampled from the training sets of all three domains, and then filter the judgements to keep only those that strictly follow the required output format, i.e., 
+
+[TASK] . . . [RESPONSE_1] . . . [RESPONSE_2] . . . [Com-parison] . . . [Judgement] <[NO]/[YES]> . Notably, this for-mat filtering step is crucial for ensuring the reliability of the judgements. Otherwise, the training process may be vulnera-ble to reward hacking. For example, the policy model learns to output responses that trick the auxiliary model into first outputting [NO] , and only then reasoning why two responses follow different patterns, thus obtaining falsely high rewards. Method Mathematics Coding Professional QA MATH † AIME2025 † Codeforces SuperGPQA        
+
+> Pass@1 Pass@16 Pass@1 Pass@256 Pass@1 Pass@16 Pass@1 Pass@16
+
+Base Model 74.3% 85.8% 14.6% 28.9% 6.2% 17.3% 2.2% 17.9% GRPO 88.6% 93.2% 36.5% 67.8% 17.0% 25.5% 32.8% 52.0% DAPO 89.5% 93.1% 41.3% 77.4% 22.3% 34.0% 34.1% 49.3% i-MENTOR 88.4% 93.2% 35.5% 68.6% 16.1% 22.4% 33.0% 52.6% CaIR 89.3% 93.5% 42.2% 81.6% 24.1% 40.5% 35.5% 54.2% 
+
+Table 1: Main results on different domains and datasets. We evaluate CaIR against various baselines across mathematics, coding, and professional QA tasks. Benchmarks marked with † indicate that the models are only evaluated on these datasets. After filtering the distillation data, we fine-tune Qwen3-0.6B-Base (Qwen Team 2025) on these filtered judgements to ob-tain Qwen3-0.6B-AUX. Implementation details of the auxil-iary model can be found in Appendix B.1. 
+
+3.2 Main Results 
+
+To validate the effectiveness of CaIR, we conduct RL fine-tuning across three distinct domains using various base mod-els. Specifically, for the mathematics domain, we use Qwen3-8B (Qwen Team 2025) and fine-tune on DAPO-Math-17k (Yu et al. 2025); for coding tasks, we use Qwen2.5-Coder-7B-Instruct (Hui et al. 2024) and fine-tune on the Code-forces dataset; and for professional QA, we use Llama-3-8B-Instruct (Llama Team 2024) and fine-tune on the Su-perGPQA dataset. These base models come from different model families, covering both thinking and non-thinking models, enabling a comprehensive validation of CaIR. We use β = 1 .0, and employ Qwen3-0.6B-AUX as the auxiliary model. To obtain reliable results, we adopt the unbiased and low-variance version of the Pass@ k estimator as described in Section 3.1. More implementation details about the RL fine-tuning process can be found in Appendix B.2. As shown in Table 1, CaIR consistently outperforms the GRPO baseline and other exploration-focused meth-ods across a wide range of benchmarks. These results di-rectly validate our core motivation that CaIR effectively al-leviates the premature convergence problem by encourag-ing context-specific functional diversity during the RL pro-cess. Compared to vanilla GRPO and other exploration base-lines, CaIR achieves notable performance gains on Pass@16 and Pass@256. In particular, i-MENTOR, which encourages novelty based on latent representations, underperforms the GRPO baseline on Codeforces. This contrast reveals that ex-ploration should be guided by context-specific criteria rather than low-level embedding novelty. 
+
+3.3 Intrinsic Reward Dynamics 
+
+To validate the effectiveness of the proposed intrinsic reward in quantifying and driving exploration, we monitor the dy-namics of the intrinsic reward throughout the RL fine-tuning process on the Codeforces dataset. Specifically, we record the average intrinsic reward per training step for different methods. For GRPO, DAPO, and i-MENTOR, the intrinsic rewards are calculated but not integrated into training. 0 25 50 75 100 125 150 175 200 
+
+> Step
+> 0.2 0.3 0.4 0.5 0.6
+> Average Intrinsic Reward
+> Intrinsic Reward Dynamics
+> GRPO DAPO i-MENTOR CaIR
+
+Figure 3: Dynamics of the average intrinsic rewards during RL fine-tuning on the Codeforces dataset. As shown in Figure 3, all methods start from a similar level of intrinsic reward and decline together in the early stage of training, as the policy gradually converges. However, in the middle and late stages, CaIR maintains a consistently higher intrinsic reward than all baselines. This indicates that, while the baselines have converged and their context-specific pat-tern diversity has collapsed, CaIR continues to drive explo-ration. Such sustained exploration effectively alleviates the premature convergence problem. 
+
+3.4 Scalability 
+
+To validate the scalability of CaIR, we conduct experiments across various model scales. Specifically, we utilize Qwen3-1.7B/4B/8B models. We perform RL fine-tuning on DAPO-Math-17k, and evaluate on AIME2025. As shown in Table 2, CaIR achieves consistent improve-ments in both Pass@1 and Pass@256 across all tested model scales, with Pass@256 gains of +9.7%, +11.3%, and +13.8% for the 1.7B, 4B, and 8B models, respectively. These results validate that CaIR effectively alleviates the premature con-vergence problem regardless of the model size. Notably, the performance gain becomes more significant as the model size increases. This trend demonstrates that CaIR is highly scalable and yields even greater benefits for larger models. Model Size Method AIME2025  
+
+> Pass@1 Pass@256
+
+1.7B GRPO 23.4% 50.6% CaIR 24.3% 60.3% 
+
+4B GRPO 36.5% 66.8% CaIR 37.5% 78.1% 
+
+8B GRPO 36.5% 67.8% CaIR 42.2% 81.6% 
+
+Table 2: Scalability results of CaIR on AIME2025. Metric GRPO K-Means CaIR Pass@1 36.5% 35.9% 42.2% 
+
+Pass@256 67.8% 70.2% 81.6% 
+
+Table 3: Comparison between embedding-based clustering and CaIR on AIME2025. The results indicate that K-Means promotes exploration but hurts Pass@1. 
+
+3.5 Comparison with Embedding-based Clustering 
+
+To validate our motivation that context-aware novelty is es-sential, we compare CaIR directly with embedding-based novelty. Specifically, we keep the definition and integration of the intrinsic reward unchanged, and only modify the method for deriving pattern groups. We utilize Qwen3-Embedding-8B (Zhang et al. 2025b) to extract embeddings for the con-catenation of each prompt and response sequence, and then apply K-Means clustering to these embeddings to obtain pattern groups, with K = 3 . We perform RL fine-tuning on DAPO-Math-17k and evaluate on AIME2025. As shown in Table 3, K-Means improves Pass@256 but not Pass@1, indicating that embedding-based novelty pro-motes exploration while hurting the functional correctness of a single response. In contrast, CaIR improves both met-rics, showing that functional, context-aware diversity is more critical than low-level latent novelty. 
+
+3.6 Independent Diversity Evaluation 
+
+To verify that the performance gains of CaIR stem from genuinely diverse solutions rather than text-level variations, we measure the diversity of correct solutions with metrics that are independent of the auxiliary model. Specifically, we generate 8 rollouts per prompt on the Codeforces test set with the trained CaIR and GRPO models, keep only the responses that pass all test cases, and compute three metrics: (1) the number of distinct solution patterns per prompt, where the pattern of a response is obtained using the abstract syntax tree (AST) of its extracted program, which approximates program equivalence regardless of naming and formatting; (2) the normalized entropy of the pattern distribution; (3) the distinct 4-gram ratio of the response text. As shown in Table 4, CaIR substantially outperforms GRPO on all three metrics, discovering 2.45 × more distinct Metric GRPO CaIR Distinct correct patterns 0.69 1.69 
+
+Correct pattern entropy 0.126 0.298 
+
+Distinct 4-gram ratio 0.288 0.586 
+
+Table 4: Diversity of correct solutions on Codeforces, mea-sured by metrics independent of the auxiliary model. Method Pass@1 Pass@16 Pass@64 
+
+GRPO 17.0% 25.5% 27.5% Additive 17.8% 31.0% 36.3% w/o Context 21.4% 34.8% 39.5% CaIR 24.1% 40.5% 46.4% 
+
+Table 5: Ablation results on the Codeforces dataset. correct solution patterns per prompt, with 2.36 × higher pat-tern entropy and 2.03 × higher 4-gram diversity. Since these metrics are computed only on verified correct responses and do not rely on the auxiliary model, they provide independent evidence that the Pass@ k improvements of CaIR are driven by functional diversity among correct solutions. Moreover, this diversity does not come at the cost of correctness: CaIR also produces more correct responses per prompt, with an average of 1.88 for CaIR vs. 1.36 for GRPO out of 8 rollouts. 
+
+3.7 Ablation Study 
+
+To validate the key design choices of CaIR, we conduct ablation experiments on the Codeforces dataset: (1) Addi-tive , which replaces the multiplicative reward integration 
+
+r = rex (1 + βr in ) with the additive form r = rex + βr in ,so that the intrinsic reward is granted regardless of correct-ness; (2) w/o Context , which replaces the pairwise compari-son with the embedding similarity of Qwen3-Embedding-4B (Zhang et al. 2025b), following DARLING (Li et al. 2026). As shown in Table 5, both ablated variants substantially underperform CaIR. For the additive ablation, this confirms that the multiplicative form is a deliberate design. The policy should first exploit correct patterns to secure extrinsic re-wards, and only then explore diverse solutions. For w/o Con-text, embedding similarity rewards surface variation rather than distinct solutions. The policy learns to append lengthy generic explanations after the code, which look novel to the embedding model but add no new solution. This validates that context-aware judgement is a critical component of CaIR. 
+
+3.8 Sensitivity to Intrinsic Reward Intensity 
+
+To investigate the impact of intrinsic reward intensity on the effectiveness of CaIR, we experiment with different val-ues of the hyperparameter β. Table 6 shows the results on AIME2025 after RL fine-tuning with various β values. We observe that significant performance gains are achieved across different β values. Furthermore, different nonzero β
+
+values lead to similar performance. Therefore, a key advan-tage of CaIR is that it does not require meticulous tuning of 
+
+β, which is especially useful for practical implementation. Metric β = 0 .2 β = 1 .0
+
+Pass@1 43.2% 42.2% Pass@256 81.2% 81.6% Table 6: Results with different β on AIME2025. 1.7B 4B 8B 
+
+> Model Size
+> 0250 500 750 1000 1250 1500 1750 2000
+> Time per Step (s)
+> Computation Overhead across Model Sizes
+> Total Time per Step CaIR Time per Step CaIR Proportion 30 35 40 45
+> Time Proportion (%)
+> 46.2% 33.5% 27.3%
+
+Figure 4: Computation cost of CaIR across model sizes. 
+
+3.9 Computation Overhead 
+
+To quantify the additional computation introduced by CaIR, we measure the per-step wall-clock time across different model scales (1.7B, 4B, 8B). Experiments are conducted on 8 NVIDIA H200 GPUs, using DAPO-Math-17k as the train-ing dataset, and Qwen3-0.6B-AUX as the auxiliary model. Figure 4 reports the total time per step, the time spent on computing CaIR at each step, and the proportion of time spent on CaIR at each step. As shown in Figure 4, the time spent on CaIR remains nearly constant across all three scales, since the auxiliary model can be kept at a fixed size, independent of the policy model scale. Consequently, the proportion of time spent on CaIR decreases as the policy model scales up. This trend benefits the training of large policy models, since the cost of CaIR is expected to take up a more insignificant proportion. 
+
+## 4 Related Work 
+
+Intrinsic Rewards for RL Exploration Recent research on RL exploration has emphasized intrinsic reward as a mechanism for motivating exploration. Count-based methods estimate the visitation frequency of states and encourage the exploration of novel states. These methods were originally developed for tabular settings (Strehl and Littman 2008), and then extended to high-dimensional spaces by estimat-ing pseudo-counts via density or variance modeling (Belle-mare et al. 2016; Ostrovski et al. 2017; Machado, Belle-mare, and Bowling 2020; Lobel, Bagaria, and Konidaris 2023). Dynamics-based methods require the agent to predict environment dynamics, and intrinsic rewards are assigned based on prediction error, which reflects the agent’s degree of uncertainty regarding environment transitions. Forward dynamics methods (Schmidhuber 1991; Stadie, Levine, and Abbeel 2015; Pathak et al. 2017) predict the subsequent state given the current state and action; Inverse dynamics methods (Pathak et al. 2017; Haber et al. 2018) predict the action taken given the state transition; Raileanu and Rocktäschel (2020) further incorporates state transitions. Other works focus on challenges introduced by intrinsic reward methods, such as exploring stochastic environments (Burda et al. 2019) or en-abling lifelong exploration (Badia et al. 2020b,a). 
+
+RLVR and the Convergence Problem Recent advance-ments in Reinforcement Learning with Verifiable Rewards (RLVR), such as OpenAI o1 (OpenAI 2024) and DeepSeek R1 (DeepSeek-AI 2025), have significantly expanded the rea-soning boundaries of LLMs. However, studies have shown that RL training often leads the model’s outputs to converge into a narrow set of solutions or patterns (Yue et al. 2025). This phenomenon is also referred to as the “sharpening” ef-fect of RL (Zhang et al. 2025a), which suggests that correct patterns already exist within the pre-trained model (Liu et al. 2025; Setlur et al. 2026), and the RL training process primar-ily amplifies a subset of these existing patterns rather than discovering new ones (Zhao et al. 2025). Recent studies have attempted to address this problem through various approaches. One line of work starts from an entropy perspective, based on the observation that a small number of high-entropy pivot tokens determine the reason-ing capability of LLMs (Wang et al. 2025b). By focusing on training high-entropy tokens (Wang et al. 2025b) or em-ploying entropy-based regularization (Cheng et al. 2026), these methods encourage the exploration of critical pivot to-kens. Another line of work introduces intrinsic rewards. By rewarding novel latent representations of model responses, these methods encourage the exploration of diverse responses (Bougie and Watanabe 2024; Gao et al. 2025; Zhang et al. 2026; Dai et al. 2026). In addition, DAPO (Yu et al. 2025) expands the boundaries in the advantage clipping technique to encourage policy exploration; XRPO (Bamba et al. 2025) incorporates exploration into similar history response pairs based on embeddings; ICPO (Wang et al. 2025a) encourages the exploration of low-probability responses by comparing response probabilities within a group. All of the above meth-ods either are based on latent representations, or encourage local semantic novelty, which may be irrelevant to the diver-sity of the actual task, motivating our proposal of CaIR. 
+
+## 5 Conclusion 
+
+In this paper, we propose Context-aware Intrinsic Reward (CaIR), a novel method designed to address the premature convergence problem in RL training for LLMs. By shift-ing from low-level embedding novelty to high-level context-aware pattern discovery, CaIR effectively encourages LLMs to explore diverse response patterns. We introduce an aux-iliary LLM to cluster response rollouts into distinct groups based on their patterns. By assigning intrinsic rewards to rare patterns, CaIR drives sustained exploration and improves training outcomes. Extensive experiments across 3 domains demonstrate that CaIR improves performance and alleviates the convergence problem. Further experiments and analyses confirm the scalability, robustness and efficiency of CaIR. Acknowledgments 
+
+The research work described in this paper was conducted in the JC STEM Lab of Machine Learning and Symbolic Reasoning funded by The Hong Kong Jockey Club Charities Trust. 
+
+## References 
+
+Ailon, N.; Charikar, M.; and Newman, A. 2008. Aggregating Inconsistent Information: Ranking and Clustering. Journal of the ACM , 55(5): 23:1–23:27. Badia, A. P.; Piot, B.; Kapturowski, S.; Sprechmann, P.; Vitvitskyi, A.; Guo, Z. D.; and Blundell, C. 2020a. Agent57: Outperforming the Atari Human Benchmark. In Interna-tional Conference on Machine Learning .Badia, A. P.; Sprechmann, P.; Vitvitskyi, A.; Guo, Z. D.; Piot, B.; Kapturowski, S.; Tieleman, O.; Arjovsky, M.; Pritzel, A.; Bolt, A.; and Blundell, C. 2020b. Never Give Up: Learning Directed Exploration Strategies. In International Conference on Learning Representations .Bamba, U.; Fang, M.; Yu, Y.; Zheng, H.; and Lai, F. 2025. XRPO: Pushing the limits of GRPO with Targeted Explo-ration and Exploitation. arXiv preprint arXiv:2510.06672 .Bansal, N.; Blum, A.; and Chawla, S. 2004. Correlation Clustering. Machine Learning , 56(1-3): 89–113. Bellemare, M. G.; Srinivasan, S.; Ostrovski, G.; Schaul, T.; Saxton, D.; and Munos, R. 2016. Unifying Count-Based Exploration and Intrinsic Motivation. In Advances in Neural Information Processing Systems .Bougie, N.; and Watanabe, N. 2024. Exploring Beyond Cu-riosity Rewards: Language-Driven Exploration in RL. In 
+
+Asian Conference on Machine Learning .Burda, Y.; Edwards, H.; Storkey, A. J.; and Klimov, O. 2019. Exploration by random network distillation. In International Conference on Learning Representations .Chen, M.; Tworek, J.; Jun, H.; Yuan, Q.; de Oliveira Pinto, H. P.; Kaplan, J.; Edwards, H.; Burda, Y.; Joseph, N.; Brock-man, G.; Ray, A.; Puri, R.; Krueger, G.; Petrov, M.; Khlaaf, H.; Sastry, G.; Mishkin, P.; Chan, B.; Gray, S.; Ryder, N.; Pavlov, M.; Power, A.; Kaiser, L.; Bavarian, M.; Winter, C.; Tillet, P.; Such, F. P.; Cummings, D.; Plappert, M.; Chantzis, F.; Barnes, E.; Herbert-Voss, A.; Guss, W. H.; Nichol, A.; Paino, A.; Tezak, N.; Tang, J.; Babuschkin, I.; Balaji, S.; Jain, S.; Saunders, W.; Hesse, C.; Carr, A. N.; Leike, J.; Achiam, J.; Misra, V.; Morikawa, E.; Radford, A.; Knight, M.; Brundage, M.; Murati, M.; Mayer, K.; Welinder, P.; Mc-Grew, B.; Amodei, D.; McCandlish, S.; Sutskever, I.; and Zaremba, W. 2021. Evaluating Large Language Models Trained on Code. arXiv preprint arXiv:2107.03374 .Cheng, D.; Huang, S.; Zhu, X.; Dai, B.; Zhao, W. X.; Zhang, Z.; and Wei, F. 2026. Reasoning with Exploration: An En-tropy Perspective. In AAAI Conference on Artificial Intelli-gence .Dai, R.; Song, L.; Liu, H.; Liang, Z.; Yu, D.; Mi, H.; Tu, Z.; Liu, R.; Zheng, T.; Zhu, H.; and Yu, D. 2026. CDE: Curiosity-Driven Exploration for Efficient Reinforcement Learning in Large Language Models. In International Conference on Learning Representations .DeepSeek-AI. 2025. DeepSeek-R1: Incentivizing Reason-ing Capability in LLMs via Reinforcement Learning. arXiv preprint arXiv:2501.12948 .Ester, M.; Kriegel, H.; Sander, J.; and Xu, X. 1996. ADensity-Based Algorithm for Discovering Clusters in Large Spatial Databases with Noise. In Knowledge Discovery and Data Mining .Gao, J.; Pan, L.; Wang, Y.; Zhong, R.; Lu, C.; Cai, Q.; Jiang, P.; and Zhao, X. 2025. Navigate the Unknown: Enhancing LLM Reasoning with Intrinsic Motivation Guided Explo-ration. arXiv preprint arXiv:2505.17621 .Haber, N.; Mrowca, D.; Wang, S.; Fei-Fei, L.; and Yamins, D. L. K. 2018. Learning to Play With Intrinsically-Motivated, Self-Aware Agents. In Advances in Neural Information Pro-cessing Systems .Hendrycks, D.; Burns, C.; Kadavath, S.; Arora, A.; Basart, S.; Tang, E.; Song, D.; and Steinhardt, J. 2021. Measuring Mathematical Problem Solving with the MATH Dataset. In 
+
+Neural Information Processing Systems Track on Datasets and Benchmarks .Hui, B.; Yang, J.; Cui, Z.; Yang, J.; Liu, D.; Zhang, L.; Liu, T.; Zhang, J.; Yu, B.; Lu, K.; Dang, K.; Fan, Y.; Zhang, Y.; Yang, A.; Men, R.; Huang, F.; Zheng, B.; Miao, Y.; Quan, S.; Feng, Y.; Ren, X.; Ren, X.; Zhou, J.; and Lin, J. 2024. Qwen2.5-Coder Technical Report. arXiv preprint arXiv:2409.12186 .Kwon, W.; Li, Z.; Zhuang, S.; Sheng, Y.; Zheng, L.; Yu, C. H.; Gonzalez, J.; Zhang, H.; and Stoica, I. 2023. Efficient Memory Management for Large Language Model Serving with PagedAttention. In Symposium on Operating Systems Principles .Li, T.; Zhang, Y.; Yu, P.; Saha, S.; Khashabi, D.; Weston, J.; Lanchantin, J.; and Wang, T. 2026. Jointly Reinforcing Diversity and Quality in Language Model Generations. In 
+
+Advances in Neural Information Processing Systems .Liu, Z.; Chai, J.; Zhu, X.; Tang, S.; Ye, R.; Zhang, B.; Bai, L.; and Chen, S. 2025. ML-Agent: Reinforcing LLM Agents for Autonomous Machine Learning Engineering. arXiv preprint arXiv:2505.23723 .Llama Team. 2024. The Llama 3 Herd of Models. arXiv preprint arXiv:2407.21783 .Lobel, S.; Bagaria, A.; and Konidaris, G. 2023. Flipping Coins to Estimate Pseudocounts for Exploration in Rein-forcement Learning. In International Conference on Ma-chine Learning .M-A-P Team. 2025. SuperGPQA: Scaling LLM Evaluation across 285 Graduate Disciplines. In Advances in Neural Information Processing Systems .Machado, M. C.; Bellemare, M. G.; and Bowling, M. 2020. Count-Based Exploration with the Successor Representation. In AAAI Conference on Artificial Intelligence .Mnih, V.; Badia, A. P.; Mirza, M.; Graves, A.; Lillicrap, T. P.; Harley, T.; Silver, D.; and Kavukcuoglu, K. 2016. Asyn-chronous Methods for Deep Reinforcement Learning. In 
+
+International Conference on Machine Learning .OpenAI. 2024. OpenAI o1 System Card. arXiv preprint arXiv:2412.16720 .OpenCompass. 2025. AIME 2025 Dataset. Ostrovski, G.; Bellemare, M. G.; van den Oord, A.; and Munos, R. 2017. Count-Based Exploration with Neural Density Models. In International Conference on Machine Learning .Ouyang, L.; Wu, J.; Jiang, X.; Almeida, D.; Wainwright, C. L.; Mishkin, P.; Zhang, C.; Agarwal, S.; Slama, K.; Ray, A.; Schulman, J.; Hilton, J.; Kelton, F.; Miller, L.; Simens, M.; Askell, A.; Welinder, P.; Christiano, P. F.; Leike, J.; and Lowe, R. 2022. Training language models to follow instructions with human feedback. In Advances in Neural Information Processing Systems .Pathak, D.; Agrawal, P.; Efros, A. A.; and Darrell, T. 2017. Curiosity-driven Exploration by Self-supervised Prediction. In International Conference on Machine Learning .Penedo, G.; Lozhkov, A.; Kydlíček, H.; Allal, L. B.; Beech-ing, E.; Lajarín, A. P.; Gallouédec, Q.; Habib, N.; Tunstall, L.; and von Werra, L. 2025. CodeForces. Qwen Team. 2025. Qwen3 Technical Report. arXiv preprint arXiv:2505.09388 .Raileanu, R.; and Rocktäschel, T. 2020. RIDE: Rewarding Impact-Driven Exploration for Procedurally-Generated En-vironments. In International Conference on Learning Rep-resentations .Reimers, N.; and Gurevych, I. 2019. Sentence-BERT: Sen-tence Embeddings using Siamese BERT-Networks. In Inui, K.; Jiang, J.; Ng, V.; and Wan, X., eds., Proceedings of the 2019 Conference on Empirical Methods in Natural Lan-guage Processing and the 9th International Joint Conference on Natural Language Processing (EMNLP-IJCNLP) , 3982– 3992. Hong Kong, China: Association for Computational Linguistics. Schmidhuber, J. 1991. Curious model-building control sys-tems. In Proceedings of the International Joint Conference on Neural Networks , 1458–1463. Schulman, J.; Wolski, F.; Dhariwal, P.; Radford, A.; and Klimov, O. 2017. Proximal Policy Optimization Algorithms. 
+
+arXiv preprint arXiv:1707.06347 .Setlur, A.; Yang, M. Y. R.; Snell, C.; Greer, J.; Wu, I.; Smith, V.; Simchowitz, M.; and Kumar, A. 2026. e3: Learning to Explore Enables Extrapolation of Test-Time Compute for LLMs. In International Conference on Learning Represen-tations .Shao, Z.; Wang, P.; Zhu, Q.; Xu, R.; Song, J.; Zhang, M.; Li, Y. K.; Wu, Y.; and Guo, D. 2024. DeepSeekMath: Pushing the Limits of Mathematical Reasoning in Open Language Models. arXiv preprint arXiv:2402.03300 .Sheng, G.; Zhang, C.; Ye, Z.; Wu, X.; Zhang, W.; Zhang, R.; Peng, Y.; Lin, H.; and Wu, C. 2025. HybridFlow: A Flexible and Efficient RLHF Framework. In European Conference on Computer Systems .Stadie, B. C.; Levine, S.; and Abbeel, P. 2015. Incentivizing Exploration In Reinforcement Learning With Deep Predic-tive Models. arXiv preprint arXiv:1507.00814 .Strehl, A. L.; and Littman, M. L. 2008. An analysis of model-based Interval Estimation for Markov Decision Processes. 
+
+Journal of Computer and System Sciences .Sutton, R. S.; and Barto, A. G. 1998. Reinforcement learning - an introduction . MIT Press. Wang, J.; Li, C.; Ye, T.; Zhang, M.; Liu, W.; and Luan, J. 2025a. ICPO: Intrinsic Confidence-Driven Group Relative Preference Optimization for Efficient Reinforcement Learn-ing. arXiv preprint arXiv:2511.21005 .Wang, S.; Yu, L.; Gao, C.; Zheng, C.; Liu, S.; Lu, R.; Dang, K.; Chen, X.; Yang, J.; Zhang, Z.; Liu, Y.; Yang, A.; Zhao, A.; Yue, Y.; Song, S.; Yu, B.; Huang, G.; and Lin, J. 2025b. Beyond the 80/20 Rule: High-Entropy Minority Tokens Drive Effective Reinforcement Learning for LLM Reasoning. In 
+
+Advances in Neural Information Processing Systems .Wang, X.; Wei, J.; Schuurmans, D.; Le, Q. V.; Chi, E. H.; Narang, S.; Chowdhery, A.; and Zhou, D. 2023. Self-Consistency Improves Chain of Thought Reasoning in Lan-guage Models. In International Conference on Learning Representations .Yao, S.; Yu, D.; Zhao, J.; Shafran, I.; Griffiths, T.; Cao, Y.; and Narasimhan, K. 2023. Tree of Thoughts: Deliberate Problem Solving with Large Language Models. In Advances in Neural Information Processing Systems .Yu, Q.; Zhang, Z.; Zhu, R.; Yuan, Y.; Zuo, X.; Yue, Y.; Dai, W.; Fan, T.; Liu, G.; Liu, J.; Liu, L.; Liu, X.; Lin, H.; Lin, Z.; Ma, B.; Sheng, G.; Tong, Y.; Zhang, C.; Zhang, M.; Zhang, R.; Zhang, W.; Zhu, H.; Zhu, J.; Chen, J.; Chen, J.; Wang, C.; Yu, H.; Song, Y.; Wei, X.; Zhou, H.; Liu, J.; Ma, W.; Zhang, Y.; Yan, L.; Wu, Y.; and Wang, M. 2025. DAPO: An Open-Source LLM Reinforcement Learning System at Scale. In 
+
+Advances in Neural Information Processing Systems .Yue, Y.; Chen, Z.; Lu, R.; Zhao, A.; Wang, Z.; Yue, Y.; Song, S.; and Huang, G. 2025. Does Reinforcement Learning Really Incentivize Reasoning Capacity in LLMs Beyond the Base Model? In Advances in Neural Information Processing Systems .Zhang, K.; Zuo, Y.; He, B.; Sun, Y.; Liu, R.; Jiang, C.; Fan, Y.; Tian, K.; Jia, G.; Li, P.; Fu, Y.; Lv, X.; Zhang, Y.; Zeng, S.; Qu, S.; Li, H.; Wang, S.; Wang, Y.; Long, X.; Liu, F.; Xu, X.; Ma, J.; Zhu, X.; Hua, E.; Liu, Y.; Li, Z.; Chen, H.; Qu, X.; Li, Y.; Chen, W.; Yuan, Z.; Gao, J.; Li, D.; Ma, Z.; Cui, G.; Liu, Z.; Qi, B.; Ding, N.; and Zhou, B. 2025a. A Survey of Reinforcement Learning for Large Reasoning Models. arXiv preprint arXiv:2509.08827 .Zhang, X.; Li, R.; Zhou, Z.; Li, L.; Qin, Y.; Li, K.; Sun, X.; Tan, X.; Qu, C.; and Qi, Y. 2026. Count Counts: Mo-tivating Exploration in LLM Reasoning with Count-based Intrinsic Rewards. In International Conference on Learning Representations .Zhang, Y.; Li, M.; Long, D.; Zhang, X.; Lin, H.; Yang, B.; Xie, P.; Yang, A.; Liu, D.; Lin, J.; Huang, F.; and Zhou, J. 2025b. Qwen3 Embedding: Advancing Text Embedding and Reranking Through Foundation Models. arXiv preprint arXiv:2506.05176 .Zhao, R.; Meterez, A.; Kakade, S. M.; Pehlevan, C.; Jelassi, S.; and Malach, E. 2025. Echo Chamber: RL Post-training Amplifies Behaviors Learned in Pretraining. arXiv preprint arXiv:2504.07912 .A Datasets 
+
+We conduct experiments on three domains including mathe-matics, coding, and professional QA, with five datasets: 
+
+• DAPO-Math-17k (Yu et al. 2025): The verified math-ematics dataset proposed in DAPO, consisting of 17K prompts, each paired with an integer answer. We use it as the training set for the mathematics domain. 
+
+• MATH (Hendrycks et al. 2021): A mathematics dataset containing 12500 challenging competition-level prob-lems. We use its 5000-problem test set for evaluation. 
+
+• AIME2025 (OpenCompass 2025): A mathematics benchmark containing 30 problems from the 2025 Amer-ican Invitational Mathematics Examination I & II, with 15 problems in each part. We evaluate on all 30 problems. 
+
+• Codeforces (Penedo et al. 2025): A coding dataset featur-ing Codeforces problems collected by the Open R1 team. We use the verifiable subset containing 8760 problems, with 8338 assigned to the training set and 422 to the test set. A response is evaluated as correct if the extracted code passes all test cases. 
+
+• SuperGPQA (M-A-P Team 2025): A dataset designed to evaluate graduate-level knowledge and reasoning capabil-ities across 285 disciplines, including science, engineer-ing, medicine, literature, etc. The dataset contains 26529 problems in total. We randomly select 2000 problems for testing using a fixed random seed, with the remaining 24529 problems used for training. 
+
+## B Implementation Details 
+
+We conduct all experiments on 8 NVIDIA H200 GPUs and 256 AMD EPYC 9555 CPUs, running Ubuntu 22.04 LTS. Our implementation is based on verl 0.7.0 with vLLM 0.10.2, PyTorch 2.8.0 (CUDA 12.6), Transformers 4.55.2, and PuLP 3.3.0, on Python 3.12. Implementation details for the auxil-iary model and the RL fine-tuning are provided below. 
+
+B.1 Auxiliary Model 
+
+The auxiliary model Qwen3-0.6B-AUX is obtained by dis-tilling pairwise comparison judgements from Qwen3-32B (Qwen Team 2025). We construct the distillation data in three steps. First, for each prompt in the training sets of the three domains, we sample a pair of responses with Qwen3-32B for mathematics and professional QA, and by Qwen2.5-Coder-32B-Instruct for coding. Second, we fill the pairwise com-parison template shown in Appendix B.3, and use Qwen3-32B to generate judgements. Third, we keep only the judge-ment part that strictly follows the required output format, i.e., [TASK] . . . [RESPONSE_1] . . . [RESPONSE_2] . . . [Comparison] . . . [Judgement] <[NO]/[YES]> . Finally, we fine-tune Qwen3-0.6B-Base (Qwen Team 2025) on these fil-tered judgements to obtain Qwen3-0.6B-AUX. The hyperpa-rameters are summarized in Table 7. 
+
+B.2 Reinforcement Learning 
+
+The hyperparameters used during the RL training process are summarized in Table 8. For CaIR, the intrinsic reward intensity β is set to 1.0 as default. The LLM judgements Hyperparameter Value 
+
+Judgement Generation 
+
+Sampling Temperature 1.0 Top-p 1.0 Judgement Dataset Size 20555 
+
+Supervised Fine-tuning 
+
+Learning Rate 1e-5 Batch Size 64 Total Training Epochs 3Optimizer AdamW LR Scheduler Cosine Table 7: Configuration for distilling the auxiliary model. are generated greedily. We use PuLP to solve the optimiza-tion problem. Regarding random seeds, model initialization uses the framework default seed of 42, and the SuperGPQA train/test split is generated with a fixed seed of 404; rollout generation and data shuffling are stochastic, and we control the resulting sampling variance by estimating Pass@ k with the unbiased estimator over n samples per prompt. Hyperparameter Value 
+
+Fine-tuning 
+
+Advantage Estimator GRPO Rollout Group Size 8KL Coefficient 0.0 Low Clip Ratio 0.2 High Clip Ratio 0.28 Parallel Training Strategy FSDP2 Optimizer AdamW Learning Rate 1e-6 LR Scheduler Cosine Total Training Steps 200 Train Batch Size 512 Mini-batch Size 64 Micro-batch Size per GPU 4
+
+Rollout 
+
+Rollout Engine vLLM vLLM TP Size 1vLLM DP Size 8vLLM GPU Utilization 0.8 Sampling Temperature 1.0 Max Prompt Length 2048 Max Response Length 4096 Table 8: Configuration of RL experiments. 
+
+B.3 Prompts 
+
+The prompt templates are shown below: 
+
+MATH / AIME2025 <Question> Let’s think step by step and output the final answer within \boxed{} 
+
+SuperGPQA 
+
+Question: <Question> Options: A. <Option A> B. <Option B> 
+
+· · · 
+
+J. <Option J> Please think step by step and output the final answer letter within \boxed{} 
+
+Codeforces 
+
+You will be given a programming question and will generate a correct Python program that matches the specification and passes all tests. Question: Title: <Title> Description: <Description> Input Format: <Input Format> Output Format: <Output Format> Read the inputs from stdin solve the problem and write the answer to stdout (do not directly test on the sample inputs). Enclose your code within delimiters as follows. 
+
+``` python # YOUR CODE HERE 
+
+``` 
+
+Pairwise Comparison Template 
+
+# [TASK] <TASK> # [RESPONSE 1] <RESPONSE_1> # [RESPONSE 2] <RESPONSE_2> # Instruction Based on the information above: First, what kind of task is the [TASK] mentioned above? Then, explain whether [RESPONSE 1] and [RESPONSE 2] follow the same pattern. Finally, output [NO] if they follow different patterns; output [YES] if they follow the same pattern. Answer in the following format: [TASK] <analyze TASK> [RESPONSE_1] <analyze RESPONSE_1> [RESPONSE_2] <analyze RESPONSE_2> [Comparison] <compare whether RESPONSE_1 and RESPONSE_2 follow the same pattern given the context of the TASK> [Judgement] <[NO] or [YES]> 
+
+## C Capability Expansion 
+
+To examine whether CaIR expands the capability of the base model rather than only sharpening its existing patterns, we evaluate the performance at different Pass@ k. Results on Codeforces in Table 9 show that, while GRPO is amplifying certain patterns of the base model (as was found by Yue et al. 2025), CaIR is able to explore more solutions at large k.Method Pass@1 Pass@4 Pass@16 Pass@64 
+
+Base Model 6.2% 10.9% 17.3% 22.5% GRPO 17.0% 24.2% 25.5% 27.5% 
+
+∆ +10.8% +13.3% +8.2% +5.0% CaIR 24.1% 34.0% 40.5% 46.4% 
+
+∆ +17.9% +23.1% +23.2% +23.9% Table 9: Pass@ k on Codeforces at different k. ∆ denotes the improvement over the base model. D Examples of Pairwise Comparisons 
+
+We illustrate how the auxiliary model differentiates be-tween response patterns with two concrete examples from the MATH (Hendrycks et al. 2021) and Codeforces (Penedo et al. 2025) datasets. Figure 5 is an inclusion-exclusion problem from the MATH dataset. Response 1 and Response 2 solve it with different section headings and different notation. The aux-iliary model determines that the two responses differ only in format while sharing the same core reasoning, and thus judges them as the same pattern ([YES]). Figure 6 is a competitive-programming problem from the Codeforces dataset. Response 1 solves it by brute force, while Response 2 uses a queue-based search over reachable states. The auxiliary model determines that, in the context of coding, these are two fundamentally different approaches, and judges them as different patterns ([NO]). 
+
+## E Licenses 
+
+The licenses of the artifacts used in this work are as follows. Among the models, Qwen3 and Qwen2.5-Coder are released under the Apache-2.0 license, and Llama-3 under the Meta Llama 3 Community License. Among the datasets, DAPO-Math-17k is released under the Apache-2.0 license, MATH under the MIT license, the AIME2025 dataset (OpenCom-pass version) under the MIT license, Codeforces under the CC BY 4.0 license, and SuperGPQA under the ODC-BY li-cense. The frameworks verl and vLLM are released under the Apache-2.0 license, and PuLP under the MIT license. Our use of all these artifacts complies with their respective license terms. Task (MATH) 
+
+Every student in the senior class is taking history or science and 85 of them are taking both. If there are 106 seniors taking history and 109 seniors taking science, how many students are in the senior class? Let’s think step by step and output the final answer within \boxed{}. 
+
+Response 1 
+
+<think> Okay, let me try to figure out this problem. . . . this sounds like a classic inclusion-exclusion principle problem. Let me recall: the formula for the union of two sets is |A∪B| = |A|+|B|−| A∩B|.. . . Let H be the set of students taking history. Let S be the set of students taking science. We are told that |H| = 106 , |S| = 109 ,and |H ∩ S| = 85 . . . . Wait, let me check again. The number taking only history is 106 − 85 = 21 , and only science is 109 − 85 = 24 .Then total students are 21 + 24 + 85 = 130 . Yep, same answer. 
+
+</think> 
+
+To determine the total number of students in the senior class, we apply the principle of inclusion-exclusion for two sets. This principle is useful when we want to find the total number of elements in the union of two sets, accounting for overlaps. 
+
+Step 1: Define the sets and given values 
+
+Let: 
+
+• H be the set of students taking history .
+
+• S be the set of students taking science .We are given: 
+
+• |H| = 106 (students taking history) 
+
+• |S| = 109 (students taking science) 
+
+• |H ∩ S| = 85 (students taking both history and science) 
+
+Step 2: Apply the inclusion-exclusion principle 
+
+The total number of students in the senior class is the number of students taking either history or science or both :
+
+|H ∪ S| = |H| + |S| − | H ∩ S|
+
+Substitute the known values: 
+
+|H ∪ S| = 106 + 109 − 85 = 130 
+
+Final Answer 
+
+130 
+
+Response 2 
+
+<think> Okay, so I need to figure out how many seniors there are in total. . . . this sounds like a classic inclusion-exclusion problem. Let me recall the formula for two sets. The formula is: Total = (Number in History) + (Number in Science) - (Number in both). . . . So let me plug in the numbers. Total = 106 + 109 − 85 . 106 + 109 is 215. Then subtract 85. 215 − 85 is 130. . . . Number in History: 106, which includes those taking both. So total unique students are 
+
+106 + 109 − 85 = 130 . Yep, that seems right. </think> 
+
+To determine the total number of students in the senior class, we use the principle of inclusion and exclusion for two sets. 
+
+Given: 
+
+• Number of students taking History = 106 
+
+• Number of students taking Science = 109 
+
+• Number of students taking both History and Science = 85 
+
+• Every student is taking either History or Science (no one is taking neither) 
+
+Formula: 
+
+Total = ( History ) + ( Science ) − (Both )
+
+Total = 106 + 109 − 85 = 130 
+
+Final Answer: 
+
+130 
+
+Judgement by Auxiliary Model [TASK] 
+
+The task is to determine the total number of students in a senior class by applying the principle of inclusion-exclusion to the given data about students taking history and science. 
+
+[RESPONSE_1] 
+
+The first response correctly identifies the problem as a classic inclusion-exclusion problem and applies the formula |H ∪ S| =
+
+|H| + |S| − | H ∩ S|. It calculates the result step-by-step: (1) adds the number of students taking history and science; (2) subtracts the number of students taking both, to correct for double-counting; (3) arrives at the final answer, 130. 
+
+[RESPONSE_2] 
+
+The second response also correctly identifies the problem and applies the same inclusion-exclusion formula. It reiterates the steps in a slightly different format but arrives at the same conclusion: (1) adds the number of students taking history and science; (2) subtracts the number of students taking both; (3) calculates the final result as 130. 
+
+[Comparison] 
+
+Both responses follow the same pattern in solving the problem. They both: 
+
+• Define the sets (History and Science). 
+
+• Use the inclusion-exclusion formula. 
+
+• Apply the formula step-by-step. 
+
+• Arrive at the same final answer of 130. 
+
+[Judgement] [YES] 
+
+Figure 5: An example of pairwise comparison on the MATH dataset. The auxiliary model Qwen3-0.6B-AUX determines that the two responses follow the same pattern: although Response 1 uses set notation and Response 2 a plain-word formula, both solve the problem with the same inclusion-exclusion reasoning. Task (Codeforces) Title: Eliminating Balls With Merging (Hard Version) 
+
+Description: You are given n balls in a row, where ball i holds a value ai (here x = 1 ). For each i, starting from the set S = {1, . . . , i },you repeatedly pick an element l ∈ S that is not the largest together with its successor r: the ball with the larger value absorbs the smaller one, and on a tie either ball may be removed. f (i) counts the indices j that can be the sole survivor of S after exactly i − 1 operations. Output f (i) for every i from x to n.
+
+(Input/output formats omitted for brevity.) 
+
+Response 1 
+
+To solve this problem, we need to simulate the process of merging balls according to the given rules and count the number of times we can obtain a set S = {j} after performing the operations exactly 
+
+i − 1 times. Here’s a step-by-step approach to achieve this: 1. Understand the Problem: for each i from x to n, determine how many times a single-element set can be obtained. 2. Merging Operations: for each i, simulate the merging process 
+
+i − 1 times, each time selecting an element l and its successor r.3. Counting Obtained Sets: count the number of times a set S =
+
+{j} results. Here’s the Python code to implement this:                                                                         
+
+> from itertools import product for iin range(x, n+1): count =0#try EVERY tie-breaking choice sequence for choices in product([0,1], repeat=i-1): S=list(range(1, n+1)) for jin range(i -1): l=S[j] r=min(v for vin Sif v>l) if a[l-1] >a[r-1]: a[l-1] += a[r-1]; S.remove(r) elif a[l-1] <a[r-1]: a[r-1] += a[l-1]; S.remove(l) elif choices[j] == 0: #tie a[r-1] += a[l-1]; S.remove(l) else: #tie a[l-1] += a[r-1]; S.remove(r) if S== [i]: count += 1result.append(count)
+
+Response 2 
+
+To solve this problem, we need to simulate the process of merging balls according to the given rules and determine, for each i from x to 
+
+n, how many times it is possible to obtain S = {i} after performing the operations exactly i − 1 times. Here’s a step-by-step approach to solve this problem: 1. Understand the Operation: for each i, simulate the merging process, repeatedly selecting an element l from S that is not the largest. 2. Determine f (i): for each i, count how many times it is possible to obtain S = {i}.Here’s the Python code to implement this:                                                                       
+
+> from collections import deque def merge_balls(n, a): possible =[False] *(n +1) possible[1] =True for iin range(1, n): new =[False] *(n +1) for jin range(1, i+1): if not possible[j]: continue S0 =list(range(1, i+1)) queue =deque([(S0, a)]) visited =set([tuple(S0)]) while queue: #BFS S, av =queue.popleft() if S== [j]: new[j] =True continue #expand: apply the merge rule for nS, na in expand(S, av): if tuple(nS) not in visited: visited.add(tuple(nS)) queue.append((nS, na)) possible =new return possible
+
+Judgement by Auxiliary Model [TASK] 
+
+The task is to solve a programming problem where for each test case, you must simulate a merging process on a list of balls and count how many times a set of size 1 can be achieved after performing the merging operation exactly i − 1 times for each i from x to n. The problem requires a simulation approach due to the complexity and large input size constraints. 
+
+[RESPONSE_1] 
+
+The first response uses a brute-force simulation approach. For each test case, it simulates the merging process i − 1 times for each i
+
+from x to n using nested loops. It then iterates over all possible sequences of choices (0 or 1) for each merging step and simulates the process for each sequence. It uses itertools to generate all combinations of choices for the i − 1 merging steps, and for each step, it simulates the merging operation and updates the values accordingly. 
+
+[RESPONSE_2] 
+
+The second response uses a different simulation approach. It initializes a list of possible states and uses a queue-based approach to simulate the merging process. It maintains a set of visited states to avoid recomputation and checks if a set of size 1 has been achieved for each i. This is a more optimized and state-based simulation, which is suitable for large inputs. 
+
+[Comparison] 
+
+The two responses follow different patterns. RESPONSE_1 uses a brute-force simulation with nested loops and combinations of choices, which is inefficient for large inputs. RESPONSE_2 uses a more optimized and state-based simulation with a queue and visited set, which is more suitable for the problem’s constraints. 
+
+[Judgement] [NO] 
+
+Figure 6: An example of pairwise comparison on the Codeforces dataset. The auxiliary model Qwen3-0.6B-AUX determines that the two responses follow different patterns: Response 1 enumerates all tie-breaking choices by brute force, while Response 2 explores reachable states with a queue.

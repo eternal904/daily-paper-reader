@@ -1,0 +1,1166 @@
+Title: VAI-1.3: Sovereign Vietnamese LLMs through Frontier-Scale Post-Training
+
+URL Source: https://arxiv.org/pdf/2612.05507v1
+
+Published Time: Fri, 04 Dec 2026 02:56:09 GMT
+
+Number of Pages: 45
+
+Markdown Content:
+# VAI-1.3: Sovereign Vietnamese LLMs through Frontier-Scale Post-Training 
+
+Viettel AI 1 · NVIDIA 2
+
+1Viettel AI, Viettel Group, Vietnam 2NVIDIA 
+
+Contact: viettelai@viettel.com.vn 
+
+Abstract 
+
+Developing sovereign large language models for low-resource languages requires strengthening language-specific knowledge without eroding the reasoning, coding, multilingual, and agentic abilities of frontier-scale pretrained models. We present VAI-1.3, a sovereign Vietnamese LLM built from the pretrained Nemotron 3 Super 120B-A12B Base model. Rather than adapting an already aligned model, VAI-1.3 rebuilds an end-to-end adaptation and post-training pipeline: continual pretraining (CPT), two-stage supervised fine-tuning (SFT-8K and SFT-128K), multi-environment reinforcement learning with verifiable rewards (RLVR), and on-policy distillation (OPD) with GRPO-based alignment, drawing on a Vietnamese data ecosystem providing more than 80B Vietnamese token exposures across the training stages. CPT builds Vietnamese knowledge while limiting catastrophic forgetting; SFT develops instruction following, long-context, and tool-use skills; RLVR improves reasoning and task completion; and OPD transfers behaviors from stronger teachers while aligning the model to Vietnamese deployment. We subsequently recalibrate the multi-token prediction head to speed up speculative decoding. Compared with the Nemotron 3 Super instruction-tuned model, VAI-1.3 improves VMLU from 76.56 to 85.47 and Vi-Safety from 81.54 to 97.99 while retaining strong general performance, including 93.33 on AIME and 78.00 on Tau2-Airline. On our Vietnamese Legal Harness Benchmark, the final checkpoint reaches 88.78 document recall, beating the larger DeepSeek-V4-Flash (87.19) and the RLVR checkpoint (80.15), while the RLVR checkpoint achieves the best Combined F1 (66.25). These results show a practical path to frontier-scale sovereign LLMs through capability-preserving language adaptation. VMLU Vi-Safety MMLU-Pro AIME LongBench-V2 τ2-Bench (Airline)     
+
+> 40 50 60 70 80 90 100
+> Score (%)
+> 85.5 98.0 84.4 93.3 66.9 78.0
+> 76.6 81.5 76.7 80.0 61.2 50.0 84.7 94.3 83.6 86.7 66.0 66.0 74.8 87.6 74.9 76.7 57.3 46.0 76.5 81.2 83.5 86.7 66.2 64.0
+> Vietnamese Capability Knowledge & Reasoning Long-Context & Agentic
+> VAI-1.3 120B-A12B (Ours)
+> GPT-OSS 120B-A5B Nemotron 3 Super 120B-A12B SEA-LION-v4.8 120B-A12B Qwen3.5 122B-A10B
+
+Figure 1: VAI-1.3 achieves the strongest Vietnamese performance among open-weight models of comparable scale, leading on both Vietnamese knowledge (VMLU, 85.5) and Vietnamese safety alignment (Vi-Safety, 98.0), while remaining highly competitive in English knowledge, mathematical reasoning, and agentic tasks. 
+
+1arXiv:2612.05507v1 [cs.CL] 3 Dec 2026 Contents 
+
+1 Introduction . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . 32 VAI-1.3: Overview of Adaptation . . . . . . . . . . . . . . . . . . . . . . . . . . . . . 5
+
+2.1 Data Overview . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . 62.2 Training Pipeline . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . 8
+
+3 Continual pretraining (CPT) . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . 10 
+
+3.1 Data Preparation . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . 11 3.2 CPT Training . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . 14 3.3 Model Evaluation . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . 14 
+
+4 Post-Training . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . 16 
+
+4.1 Supervised Fine-tuning (SFT) . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . 16 4.2 Reinforcement Learning with Verifiable Rewards (RLVR) . . . . . . . . . . . . . . . 21 4.3 On-Policy Distillation with Joint Teacher-Environment Optimization . . . . . . . . . 24 4.4 Experimental Results . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . 29 
+
+5 MTP Healing . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . 33 
+
+5.1 Healing Data and Training Procedure . . . . . . . . . . . . . . . . . . . . . . . . . . 34 5.2 MTP Objective . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . 34 5.3 Results on NVIDIA SpeedBench . . . . . . . . . . . . . . . . . . . . . . . . . . . . . 34 
+
+6 Model Quantization . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . 34 
+
+6.1 Quantization Recipe and Selection . . . . . . . . . . . . . . . . . . . . . . . . . . . . 35 6.2 Quality Evaluation . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . 36 6.3 Memory Footprint and Serving Efficiency . . . . . . . . . . . . . . . . . . . . . . . . 36 
+
+7 Conclusion . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . 37 A Authors and Contributors . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . 41 B Proofs for Continual Pretraining Analysis . . . . . . . . . . . . . . . . . . . . . . . . 41 
+
+B.1 Proof of Proposition 1 . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . 41 B.2 Proof of Proposition 2 . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . 42 
+
+C Calibration of the Invalid-Format Advantage Penalty . . . . . . . . . . . . . . . . 42 D Bound on GRPO Advantages . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . 44 
+
+21 Introduction 
+
+Large language models (LLMs) have rapidly advanced the state of the art across a wide range of natural language processing tasks, including instruction following, reasoning, coding, and conversa-tional AI. Recent frontier models such as OpenAI GPT-4 [3], Anthropic Claude [1], Google Gemini [27, 10], and open-weight models including Meta Llama [29, 30, 12], NVIDIA Nemotron [6, 5, 8], DeepSeek [17, 13], and Alibaba Group Qwen [33] have demonstrated that large-scale pretraining combined with post-training alignment can produce highly capable general-purpose AI systems. Despite these advances, developing sovereign LLMs for low-resource languages such as Vietnamese remains an open challenge due to limited high-quality data, infrastructure constraints, and the difficulty of preserving multilingual and reasoning capabilities during adaptation. A common approach to developing localized LLMs is to further fine-tune existing instruction-tuned models on domain-specific or language-specific instruction datasets. While this approach is com-putationally efficient, it often introduces significant challenges related to catastrophic forgetting, alignment drift, and data distribution conflicts [20, 15]. Instruction-tuned models already con-tain highly specialized behaviors optimized through multiple stages of supervised fine-tuning and reinforcement learning. Additional tuning on narrow language distributions or synthetic instruc-tion corpora can unintentionally degrade previously acquired capabilities, including multilingual understanding, reasoning quality, coding performance, and safety alignment [25, 32, 18]. Recent studies have shown that continual adaptation of aligned models can lead to severe interference between newly introduced knowledge and previously learned representations, especially when the new training distribution is highly imbalanced or linguistically constrained [4]. This issue is particularly important for Vietnamese LLM development. Existing Vietnamese adaptation efforts often rely on supervised fine-tuning from already aligned instruct models due to limited computational resources [22, 21, 7]. However, this strategy may constrain the model’s ability to generalize and may amplify undesirable behaviors inherited from prior alignment stages [25]. Moreover, instruction-tuned checkpoints typically compress complex alignment objectives into the model parameters, making subsequent language adaptation less stable and more prone to overfitting or behavioral collapse [25, 32]. We therefore choose to start from a pretrained foundation checkpoint rather than an already aligned instruction model and reconstruct the post-training process in a controlled, capability-preserving manner. Motivated by this principle, we present VAI-1.3, a sovereign Vietnamese LLM developed through an end-to-end adaptation and post-training pipeline initialized from a frontier-scale pretrained foundation model. Specifically, VAI-1.3 is built upon NVIDIA Nemotron 3 Super, a large-scale open-weight Mixture-of-Experts (MoE) pretrained foundation model with strong multilingual and reasoning capabilities [8]. Rather than directly adapting an existing instruct checkpoint, VAI-1.3 progressively specializes the pretrained model for Vietnamese while reconstructing the major stages required to obtain a capable general-purpose assistant. As illustrated in Figure 2, the VAI-1.3 training pipeline consists of continual pretraining (CPT), two stages of supervised fine-tuning (SFT-8K and SFT-128K), reinforcement learning with verifiable rewards (RLVR), and on-policy distillation (OPD) with integrated RL using GRPO. The stages are designed to serve complementary objectives rather than treating Vietnamese adaptation as a single fine-tuning operation. First, continual pretraining (CPT) adapts the pretrained foundation model to Vietnamese while retaining a substantial portion of its original multilingual distribution. Vietnamese-centric web, books, news, wiki, government, legal, and other high-quality textual resources are combined with 3Base Model 
+
+(Pretrained MoE 
+
+Foundation Model) 
+
+1 3 4
+
+Continual 
+
+Pre-Training 
+
+(CPT) 
+
+> Vietnamese-centric data
+> + Multilingual mix
+> Strengthen Vietnamese knowledge and language capabilities
+
+RLVR 
+
+> (Reinforcement Learning
+> with Verifiable Rewards)
+> Learn from environment-based rewards
+> Improve reasoning,
+> coding, math, logic,
+> tool-use, planning, etc.
+
+OPD with Integrated RL Alignment (GRPO)      
+
+> Teacher
+> Model Student
+> (VAI Model)
+> ✓Teacher-guided on-policy distillation
+> ✓Learn from preference-based feedback
+> ✓Safety and helpfulness alignment
+> ✓Transfer advanced behaviors & custom harness capabilities
+
+VAI-1.3 
+
+Sovereign Vietnamese 
+
+LLM with strong 
+
+reasoning, coding, 
+
+long-context and 
+
+custom harness 
+
+capabilities 
+
+Data 
+
+(Examples) 
+
+⚙ Key 
+
+Activities 
+
+◎ Output / 
+
+Checkpoint 
+
+1. CPT  2.1 SFT-8K  2.2 SFT-128K  3. RLVR  4. OPD (integ. RL - GRPO)  VAI-1.3 
+
+> • Vietnamese web, news, books,
+> wiki, legal, government
+> • Multilingual code
+> • General multilingual corpora
+> • Continual pretraining on
+> Nemotron 3 Super 120B-A12B Base
+> • Balance Vietnamese & Multilingual data
+
+CPT Checkpoint 
+
+> (Language & Knowledge
+> Foundation)
+> • High-quality instruction (Vi)
+> • Open-source instruction data
+> • Domain data (legal, gov.,
+> education, etc.)
+> • General & multilingual data
+> • Instruction tuning
+> • Mixture balancing
+> • Task & reasoning performance
+
+SFT-8K Checkpoint 
+
+> (Instruction Following &
+> Task Performance)
+> • Long-context instructions
+> • Agentic / tool-use data
+> • Multi-turn conversations
+> • Custom harness data
+> • Long-context tuning
+> • Agentic & tool-use learning
+> • Custom harness capability
+
+SFT-128K Checkpoint 
+
+> (Long Context &
+> Agentic Adaptation)
+> • Reasoning (math, logic)
+> • Code (competitive programming)
+> • Tool-use / function calling
+> • Multi-hop QA, long-CoT
+> • Group RL with verifiable
+> rewards (GRPO, REINFORCE++)
+> • Reward engineering
+> • Curriculum scheduling
+> • Multiple environments
+
+RLVR Checkpoint 
+
+> (Reasoning & Problem
+> Solving)
+> • Interaction logs from harness
+> • Teacher supervision
+> • LLM-based reward-model feedback
+> • Safety & helpfulness data
+> • Reward-model-based preference optimization
+> • GRPO with reward-model feedback
+> • Safety alignment
+> • Behavior transfer & style alignment
+> • Custom harness optimization
+
+OPD-RL Checkpoint 
+
+> (Aligned Behavior &
+> Harness Capability)
+> • Inference & deployment
+> • RAG & tool-use data
+> • Long-context tasks
+> • Real-world applications
+> • Evaluation & safety tests
+> • System integration
+> • Continuous improvement
+
+VAI-1.3 Model 
+
+> (Sovereign Vietnamese LLM)
+
+◎ Goal:  Build a sovereign Vietnamese LLM with strong Vietnamese capability while preserving general reasoning, coding, and multilingual performance. Increase long-context reasoning and custom harness (agentic) capabilities. 
+
+2 Supervised Fine-Tuning (SFT) 
+
+(Two Phases) 
+
+Stage 2.1 
+
+SFT-8K 
+
+💬 
+
+> General instruction
+> following, reasoning,
+> coding, QA, knowledge,
+> translation, conversations
+
+Context Length: 8K 
+
+Stage 2.2 
+
+SFT-128K 
+
+📖 
+
+> Long-context understanding,
+> agentic & tool-use,
+> multi-turn interactions,
+> custom harness data
+
+Context Length: 128K Figure 2: Training Pipeline of VAI-1.3 multilingual and general-purpose data. This mixture is intended to strengthen Vietnamese language and knowledge capabilities while reducing the risk of excessive distributional drift from the original model. CPT also provides the foundation for subsequent context-length and capability adaptation. Second, we perform supervised fine-tuning in two distinct stages. The SFT-8K stage focuses on establishing robust instruction-following and general task capabilities using Vietnamese, multilingual, open-source, and domain-specific instruction data. The resulting model is trained to perform general reasoning, coding, knowledge-intensive tasks, translation, and other instruction-following behaviors. The subsequent SFT-128K stage has a different objective: extending the model to long-context interaction while developing agentic and tool-use capabilities. Its training data includes long-context instructions, multi-turn interactions, agentic/tool-use examples, and custom-harness data. This stage therefore moves beyond conventional instruction tuning toward the long-context and environment-interaction capabilities required by downstream applications. Third, reinforcement learning with verifiable rewards (RLVR) is used to further improve reasoning and problem-solving capabilities. Rather than relying exclusively on static supervised demonstrations, the model learns from automatically verifiable outcomes across multiple environments. The RLVR stage targets mathematical and logical reasoning, coding, tool use, planning, multi-hop question answering, and long-chain reasoning. Group-based reinforcement learning with verifiable rewards, reward engineering, curriculum scheduling, and multiple training environments provide a mechanism for improving behaviors that are difficult to fully capture through supervised instruction data. Finally, on-policy distillation (OPD) serves as the integrated alignment and advanced-behavior transfer stage. Rather than treating RLHF as a separate training phase, we integrate GRPO-based reward optimization within OPD. The model receives dense token-level supervision from a stronger teacher and trajectory-level feedback from heterogeneous training environments. For open-ended instruction-following and alignment tasks, rollout quality is assessed using Qwen3-Nemotron-235B-A22B-GenRM-2603, an LLM-based generative reward model, rather than direct human preference annotations collected for this training stage. The resulting optimization combines teacher guidance, environment feedback, model-based response-quality evaluation, and Vietnamese custom-harness 4interactions to improve reasoning, helpfulness, safety-related behavior, and deployment-oriented task completion. 
+
+The resulting VAI-1.3 is therefore not simply a Vietnamese fine-tuned version of an existing instruction model . Instead, it represents the outcome of an end-to-end post-training process in which language adaptation, instruction following, long-context learning, reasoning optimization, alignment, and advanced behavior transfer are progressively integrated. The overall objective is to strengthen Vietnamese capabilities while preserving the broad reasoning, coding, multilingual, and general-purpose capabilities of the underlying foundation model, while additionally improving long-context reasoning and custom-harness-based agentic capabilities. Beyond the training architecture itself, VAI-1.3 investigates several practical aspects of frontier-scale Vietnamese post-training, including Vietnamese-centric data construction, multilingual data balancing, synthetic instruction generation, long-context data curation, verifiable reward design, preference and interaction data, and teacher-guided policy distillation. These components are motivated by the need to balance specialization and capability preservation throughout the post-training process. The resulting framework provides a systematic approach to adapting frontier-scale pretrained MoE models to Vietnamese, avoiding the prohibitive computational cost of training a sovereign model entirely from scratch. In summary, the main contributions of this work are: • An end-to-end sovereign Vietnamese post-training framework. We present VAI-1.3, a scalable model that starts from a frontier-scale pretrained foundation model and reconstructs the post-training pipeline for Vietnamese specialization rather than adapting an already aligned instruction checkpoint. • A capability-preserving multi-stage training pipeline. We develop a unified pipeline consisting of CPT, SFT-8K, SFT-128K, RLVR, and OPD, with each stage targeting a distinct capability: Vietnamese and knowledge adaptation, instruction following, long-context and agentic behavior, verifiable reasoning, and advanced alignment and behavior transfer, respectively. • Integrated RLVR and OPD-based capability enhancement. We employ multi-environment RLVR to improve reasoning and problem-solving and integrate RLHF with GRPO into the OPD stage, where a stronger teacher model and interaction data are used to transfer advanced behaviors and optimize the model within custom environments. • Frontier-scale Vietnamese LLM development from an open-weight foundation model. We build VAI-1.3 on Nemotron 3 Super and demonstrate the feasibility of obtaining strong Vietnamese capabilities while retaining broad multilingual, reasoning, coding, and general-purpose perfor-mance. • A practical blueprint for sovereign LLM adaptation. Our results and training experience provide a scalable methodology for developing sovereign LLMs for low-resource languages through systematic post-training, offering an alternative to both training models from scratch and directly fine-tuning already aligned models. 
+
+## 2 VAI-1.3: Overview of Adaptation 
+
+5Main Data Categories 
+
+Vietnamese 
+
+General Text 
+
+Web, news, books, wiki 
+
+Education & knowledge 
+
+resources 
+
+Legal, government, 
+
+technical documents 
+
+High-quality filtered 
+
+Vietnamese corpora 
+
+Replay & Preservation 
+
+Data 
+
+Multilingual data 
+
+(EN, ZH, JA, KO, ...) 
+
+English general text 
+
+Code repositories 
+
+& documentation 
+
+Math & reasoning data 
+
+> Keep original distribution &
+> preserve general capabilities
+
+Instruction & 
+
+Conversational Data 
+
+Vietnamese QA & factual 
+
+knowledge 
+
+General & domain 
+
+instructions 
+
+Synthetic instructions 
+
+& conversations 
+
+Translation-enhanced 
+
+instruction data 
+
+Multi-Environment 
+
+RLVR Data 
+
+Math & logic problems 
+
+Code execution / unit tests 
+
+Knowledge QA (e.g., 
+
+HotpotQA, multi-hop) 
+
+Tool-use / API tasks 
+
+Interactive / agentic tasks 
+
+(planning, search, SWE, ...) 
+
+Other environment tasks 
+
+> From multiple environments
+> with verifiable or scored rewards
+
+OPD & Alignment 
+
+Data 
+
+Multi-environment rollouts 
+
+(on-policy trajectories) 
+
+Teacher-evaluated rollouts 
+
+LLM-based reward-model feedback 
+
+Safety & helpfulness data 
+
+Vietnamese custom harness 
+
+interaction data 
+
+Ali & l d
+
+> Used in OPD (incl. RL/GRPO)
+> for distillation & alignment
+
+Cross-Cutting Data Layers 
+
+Multilingual 
+
+Coverage  EN, ZH, JA, KO, TH, ...  General web, books, news, wiki  Code, math, reasoning  Assist in capability preservation 
+
+Vietnamese Custom 
+
+Harness Data  Multi-turn conversations  Tool-use & workflow  Task decomposition        
+
+> & planning Domain-specific scenarios Safety & policy rules
+> Reflect real deployment needs and interaction patterns
+> Synthetic & Augmented
+> Data Back-translation Rewriting / Paraphrasing Instruction generation Reasoning augmentation Data filtering & deduplication
+> Improve quality, diversity, and task coverage
+
+Training Stages  CPT → SFT-8K → SFT-128K → RLVR (Multi-Environment) → OPD (incl. RL/GRPO) → VAI-1.3 (Final Model) 
+
+Goal:  Strengthen Vietnamese capability while preserving general reasoning, coding, multilingual, long-context and agentic abilities. Figure 3: Data Overview: unified and diversified data ecosystem supporting all post-training stages 
+
+2.1 Data Overview 
+
+Across the training pipeline, the model is exposed to more than 80 billion Vietnamese training tokens, counting token exposures across stages rather than unique corpus tokens. The CPT stage accounts for approximately 60 billion Vietnamese token exposures, while subsequent supervised fine-tuning stages contribute additional Vietnamese training data. A key design principle of this work is to treat Vietnamese not as a secondary adaptation target, but as a core training objective throughout the entire post-training pipeline. To achieve this, we construct a diverse and broad-coverage Vietnamese corpus spanning general web text, educational resources, knowledge-rich documents, conversational content, reasoning traces, coding-related data, instruction-following examples, long-context interactions, and alignment data. This diversity is particularly important because Vietnamese web data remains substantially noisier and less standardized than high-resource English corpora, often containing duplicated content, formatting artifacts, mixed-language fragments, and low-quality or automatically generated text. At a high level, the data used throughout the VAI-1.3 pipeline can be grouped into five major categories (Figure 3): • Vietnamese General Text: Large-scale Vietnamese corpora used during continual pretraining to improve language quality, cultural coverage, factual understanding, and domain knowledge. These data include high-quality web text, books, news, educational materials, knowledge-rich documents, governmental resources, and other Vietnamese textual sources. 6• Replay and Preservation Data: Multilingual, English, coding, reasoning, and general-purpose corpora used to retain important capabilities of the pretrained backbone. These data are continuously mixed with Vietnamese-centric data to mitigate catastrophic forgetting and preserve multilingual understanding, coding ability, and general reasoning capabilities. • Instruction and Long-Context Data: Vietnamese and multilingual instruction-following datasets used during the SFT stages, including synthetic instructions, translated tasks, educa-tional QA, reasoning problems, assistant-style conversations, multi-turn interactions, long-context documents, and agentic/tool-use trajectories. The 8K-context SFT stage primarily establishes general instruction-following and task-solving capabilities, while the 128K-context stage empha-sizes long-context understanding, multi-step interaction, agentic behavior, and custom-harness capabilities. • Multi-Environment RLVR Data: Task distributions generated and collected from multiple reinforcement-learning environments rather than being restricted to conventional datasets with deterministic answer matching. The RLVR data cover diverse capabilities, including mathematical and logical reasoning, coding and software engineering, knowledge-intensive reasoning, tool use, planning, multi-step interaction, and other agentic tasks. Depending on the environment, rewards can be obtained through deterministic verification such as exact-match checking, code execution, unit tests, or state matching, as well as through more flexible scoring mechanisms such as LLM-as-a-judge and reward models. This multi-environment formulation provides heterogeneous and complementary reward signals and allows the model to optimize behaviors across substantially different task structures. • OPD and Alignment Data: On-policy interaction trajectories collected from multiple environ-ments, together with preference, helpfulness, safety, and alignment data. In addition to the general multi-environment data used in the RLVR stage, the OPD stage incorporates Vietnamese custom-harness data designed to represent the target interaction patterns and deployment requirements of VAI-1.3. These trajectories capture multi-turn conversations, tool invocation, task decomposition, context management, agentic workflows, and domain-specific interaction patterns. The resulting data provide a bridge between general-purpose environment-based reasoning and Vietnamese-specific deployment behavior. A major focus of this work is scalable Vietnamese data construction. Since publicly available high-quality Vietnamese resources remain limited compared to English, we develop a large-scale data pipeline that combines raw corpus collection, deduplication, quality filtering, language identification, translation, rewriting, synthetic instruction generation, reasoning augmentation, and iterative quality control. The resulting corpus is progressively transformed into stage-specific training data rather than being used uniformly across the entire pipeline. This allows the model to acquire Vietnamese linguistic and factual knowledge during CPT, general instruction-following capabilities during SFT, and increasingly complex reasoning and interaction behaviors during RLVR and OPD. A further design principle throughout the pipeline is capability preservation. We do not optimize exclusively for Vietnamese performance. Replay data from multilingual, English, coding, and general reasoning distributions are retained throughout the appropriate stages to reduce distributional drift and preserve the broad capabilities of the pretrained foundation model. Similarly, the multi-environment RLVR and OPD stages expose the model to heterogeneous task distributions rather than a narrow Vietnamese-only reward distribution. This design reflects the central objective of VAI-1.3: strengthening Vietnamese capability while preserving and extending the reasoning, coding, multilingual, long-context, and agentic capabilities of the original foundation model .7Detailed statistics, mixture ratios, filtering procedures, synthetic data generation pipelines, environ-ment compositions, reward designs, teacher-data construction, Vietnamese custom-harness data, and stage-specific preprocessing strategies are described in the corresponding sections for CPT (Section 3), SFT (Section 4.1), RLVR (Section 4.2), and OPD (Section 4.3). 
+
+2.2 Training Pipeline 
+
+The VAI-1.3 training pipeline consists of four major stages: Continual pretraining (CPT) , Su-pervised Fine-Tuning (SFT) , Reinforcement Learning with Verifiable Rewards (RLVR) ,and on-policy distillation (OPD) . Figure 2 illustrates the overall training pipeline. Within the SFT stage, we employ two successive training phases with 8K and 128K context lengths, respectively. Rather than directly adapting an already instruction-tuned model, VAI-1.3 starts from a pretrained foundation checkpoint and progressively reconstructs the post-training process to strengthen Vietnamese capabilities while preserving and extending the general capabilities of the backbone model. 
+
+Stage 1: Continual pretraining (CPT). The first stage adapts the pretrained backbone model to Vietnamese through large-scale continual pretraining. VAI-1.3 uses a carefully balanced mixture of high-quality Vietnamese text together with multilingual, English, coding, mathematics, and reasoning data. The Vietnamese-centric data strengthen language quality, factual knowledge, and cultural and domain coverage, while replay and preservation data help retain the original multilingual, coding, and reasoning capabilities of the backbone. This stage establishes the Vietnamese linguistic and knowledge foundation for subsequent post-training while mitigating distributional drift and catastrophic forgetting. 
+
+Stage 2: Supervised Fine-Tuning (SFT). The second stage performs supervised fine-tuning in two successive phases, using 8K and 128K context lengths. The two phases share the common objec-tive of developing instruction-following and task-solving capabilities, while progressively expanding the model’s context and interaction capabilities. In the first phase, SFT-8K , the model is trained on high-quality Vietnamese and multilingual instruction data covering general instruction following, conversational tasks, knowledge-intensive question answering, reasoning, coding, translation, and synthetic instructions. This phase estab-lishes robust instruction-following behavior, general task performance, and response quality while maintaining broad multilingual and reasoning capabilities. In the second phase, SFT-128K , we extend the maximum context length to 128K tokens using a training mixture consisting of 85% replay data from SFT-8K and 15% newly curated long-context examples. The long-context component includes multi-document question answering, evidence-grounded generation, long-form summarization, extended conversational histories, long tool-interaction traces, and document-intensive legal and product-domain tasks. The replay component helps preserve general instruction following, reasoning, coding, tool-use, and multilingual capabilities acquired during the preceding stage. By combining long-context supervision with substantial replay, this phase aims to improve extended-context processing without substantially disrupting previously learned assistant behaviors. Dedicated custom-harness optimization is subsequently addressed during the OPD stage. 8Stage 3: Reinforcement Learning with Verifiable Rewards (RLVR). The third stage improves reasoning, task completion, and agentic capabilities through reinforcement learning across multiple training environments. Unlike conventional RLVR formulations that rely primarily on deterministic answer verification, VAI-1.3 employs a heterogeneous collection of environments covering mathematical and logical reasoning, coding and software engineering, knowledge-intensive question answering, tool use, planning, search, and other interactive tasks. Depending on the environment, rewards can be obtained through deterministic verification, code execution and unit tests, state or outcome verification, LLM-based judging, reward models, or combinations of multiple reward signals. This multi-environment formulation allows the model to learn from substantially different task structures and reward mechanisms rather than overfitting to a single deterministic reward format. Interactive environments further expose the model to multi-step trajectories involving tool invocation, state transitions, error recovery, and long-horizon task completion. RLVR therefore serves not only to improve final-answer accuracy, but also to strengthen general reasoning and agentic behaviors that are difficult to capture through static supervised demonstrations. 
+
+Stage 4: On-policy distillation (OPD) with Joint Teacher–Environment Optimization. 
+
+The final stage performs on-policy distillation to transfer advanced behaviors from a stronger teacher model while further aligning the student policy with target interaction requirements. OPD uses on-policy student trajectories collected from multiple environments together with token-level teacher supervision, preference data, safety and helpfulness data, and Vietnamese custom-harness interaction data. The Vietnamese custom harness is particularly important for VAI-1.3, as it provides deployment-oriented trajectories representing Vietnamese multi-turn conversations, tool-use workflows, task decomposition, planning, context management, domain-specific scenarios, and application-specific interaction requirements. In VAI-1.3, RLHF is integrated within the OPD stage rather than treated as an in-dependent training stage . Preference-based optimization using GRPO is combined with environment-derived rewards and teacher supervision to jointly improve helpfulness, safety, rea-soning quality, interaction style, and task completion. The combination of multi-environment trajectories, teacher supervision, preference signals, and Vietnamese custom-harness data enables OPD to transfer advanced reasoning and agentic behaviors while grounding them in the target Vietnamese deployment environment. Overall, the four-stage pipeline progressively transforms the pretrained foundation model from a general multilingual backbone into a sovereign Vietnamese LLM. CPT establishes Vietnamese linguistic and knowledge capabilities; SFT develops instruction following and progressively extends long-context and agentic capabilities through its 8K and 128K phases; RLVR improves reasoning and task completion through diverse environments and heterogeneous reward mechanisms; and OPD integrates teacher distillation, RL/GRPO, and Vietnamese custom-harness optimization. This design aims to strengthen Vietnamese capabilities while preserving the backbone’s multilingual, coding, reasoning, and general-purpose abilities and further extending its long-context and agentic capabilities. 93 Continual pretraining (CPT) 
+
+CPT is the stage where we continue optimizing a pretrained language model using the original next-token prediction objective before downstream instruction tuning and alignment. In VAI-1.3, the objective of CPT is to inject Vietnamese linguistic and factual knowledge into the backbone model while preserving its previously acquired capabilities, including multilingual understanding, reasoning, coding, and general world knowledge. We intentionally perform CPT starting from the pretrained base model rather than the fully aligned instruct/chat model. Instruct models have already undergone multiple post-training stages, including supervised fine-tuning and preference alignment, which strongly shape model behavior toward specific response styles and alignment objectives. Performing large-scale language adaptation directly on aligned checkpoints can introduce conflicts between newly injected Vietnamese distributions and previously learned alignment behaviors, potentially leading to catastrophic forgetting, alignment drift, degraded multilingual capability, or training instability. In contrast, pretrained base models preserve a more general language modeling distribution and are therefore better suited for large-scale knowledge injection through continual pretraining. By adapting the model before instruction tuning and alignment, VAI-1.3 can more effectively incorporate Vietnamese knowledge while retaining the robustness and broad capabilities inherited from the original backbone model. Furthermore, VAI-1.3 employs a carefully balanced CPT data mixture consisting of Vietnamese corpora, multilingual data, English preservation corpora, code, reasoning-oriented data, and web-scale text. This design reduces overfitting to a narrow Vietnamese-only distribution and mitigates catastrophic forgetting during adaptation. 
+
+CPT Objective. Let P0 denote the original pretraining distribution of the backbone model, and let Pvi denote the Vietnamese continual pretraining distribution. We pack documents into fixed-length sequences and average the training loss across tokens. For a distribution P over documents, the expected per-token negative log-likelihood is defined as: 
+
+LP (θ) = Ex∼P 
+
+> [∑|x|
+> t=1
+
+− log pθ(xt | x<t )
+
+> ]
+
+Ex∼P |x| , (1) Training only on Pvi shifts the model away from P0 and may cause catastrophic forgetting. We therefore optimize the mixture objective 
+
+Jα(θ) = (1 − α) LP0 (θ) + α LPvi (θ), 0 < α < 1, (2) where α is the fraction of CPT training tokens drawn from Vietnamese data. In practice P0 is unavailable, so we approximate it with a replay distribution ̂ P0 built from multilingual corpora, English web text, code, and reasoning-oriented data, and optimize ̂
+
+Jα(θ) = (1 − α) L̂ P0 (θ) + α LPvi (θ). (3) In VAI-1.3, we prioritize Vietnamese adaptation by allocating 60% of CPT training tokens to Vietnamese data, i.e., α = 0 .60. The remaining 40% consists of multilingual and general-purpose replay data intended to preserve the backbone model’s previously acquired capabilities. This mixture balances Vietnamese knowledge acquisition with the objective of mitigating catastrophic forgetting during continual pretraining. 10 Forgetting Measure. Let θ0 denote the original pretrained checkpoint. We define forgetting as the increase in per-token loss on the original pretraining distribution, 
+
+F(θ) = LP0 (θ) − L P0 (θ0) = ln PPL P0 (θ)PPL P0 (θ0) . (4) Because L is a per-token log-loss, F(θ) equals the log of the ratio of perplexities on P0, which allows it to be estimated directly from perplexity measurements. Since P0 itself is unavailable, we evaluate 
+
+F on English Wikipedia as a proxy for the original pretraining distribution, and report the resulting estimate for VAI-1.3 in Section 3.3. 
+
+Theoretical Analysis. The following propositions show that replay-based continual pretraining provides an explicit bound on catastrophic forgetting. 
+
+Proposition 1 (Replay controls forgetting) . Let θ be any parameter satisfying Jα(θ) ≤ J α(θ0).Then 
+
+F(θ) ≤ α
+
+1 − α [LPvi (θ0) − L Pvi (θ)] ≤ α
+
+1 − α [LPvi (θ0) − L ∗
+
+> vi
+
+] , (5) 
+
+where L∗ 
+
+> vi
+
+= inf θ′ LPvi (θ′).
+
+Proposition 2 (Approximate replay) . Let Θ be a set of parameters containing θ0 and θ, for example the parameters visited along the CPT trajectory, and let 
+
+δΘ = sup 
+
+> θ′∈Θ
+> ∣∣∣
+
+LP0 (θ′) − L ̂ P0 (θ′) 
+
+> ∣∣∣
+
+. (6) 
+
+If ̂ Jα(θ) ≤̂ Jα(θ0), then 
+
+F(θ) ≤ α
+
+1 − α [LPvi (θ0) − L Pvi (θ)] + 2 δΘ. (7) Proofs are provided in Appendix B. These results provide theoretical justification for replay-based continual pretraining. The forgetting bound is controlled by two factors: the mixture ratio α and the replay approximation quality δ. A larger α places greater optimization weight on Vietnamese adaptation but weakens the corresponding preservation bound, while a replay distribution closer to the original pretraining distribution yields a tighter preservation guarantee. This motivates our CPT design in VAI-1.3. Instead of training solely on Vietnamese corpora, we combine Vietnamese data with broad-coverage replay corpora that approximate the original pretraining distribution. The Vietnamese component injects language-specific knowledge, while the replay component anchors the model to its previously acquired multilingual and general reasoning capabilities. 
+
+3.1 Data Preparation 
+
+The quality of continual pretraining depends heavily on the quality and diversity of the training corpus. However, large-scale Vietnamese web data remains significantly noisier and less standardized than high-resource English corpora, often containing duplicated content, formatting artifacts, mixed-language text, low-information pages, and machine-generated noise. To address these challenges and improve Vietnamese capability at scale, we construct a large-scale Vietnamese-centric continual pretraining corpus from multiple complementary data sources. The 11 overall design aims to balance broad linguistic coverage, factual knowledge, domain diversity, and reasoning capability. Since publicly available Vietnamese resources remain substantially more limited and noisier than their English counterparts, substantial effort is devoted to data cleaning, normalization, deduplication, and synthetic data construction. The composition of CPT data is 
+
+Figure 4: Breakdown of the Vietnamese-centric and replay/preservation components of the CPT data mixture. visualized in Figure 4. The Vietnamese CPT component consists of the following data sources: • Webtext: We construct a large-scale Vietnamese web corpus from Common Crawl by applying language identification to extract Vietnamese content from raw web documents. The corpus is further processed using quality filtering and deduplication pipelines to remove duplicated pages, boilerplate text, low-information content, formatting artifacts, and other noisy web data. To improve coverage of recent Vietnamese knowledge and public discourse, we additionally crawl Vietnamese news websites accessible up to January 2026. This source provides the model with exposure to contemporary events, local entities, social topics, and Vietnam-specific knowledge that are often underrepresented in multilingual pretraining corpora. • Vietnamese Wikipedia: We include the Vietnamese Wikipedia corpus as a high-quality encyclopedic source covering science, history, geography, culture, and general knowledge domains. Compared to raw web text, Wikipedia provides cleaner structure, more reliable factual content, and better topic organization. • Books: We collect Vietnamese books from publicly accessible Vietnamese ebook sources. Book data provides long-form and linguistically coherent text that improves discourse modeling, contextual consistency, and literary language understanding. This source also exposes the model to richer writing styles and longer contextual dependencies than typical web content. • Legal Documents: We curate a collection of Vietnamese legal and regulatory documents to improve the model’s understanding of formal Vietnamese language, administrative terminology, and legal reasoning patterns. This domain is important for downstream applications involving public administration, legal assistance, and institutional knowledge. • PDF Documents: To create this dataset, we process a large collection of Vietnamese PDF documents related to administration, policy, and political topics. Since many important Viet-12 namese documents are only available in scanned or semi-structured PDF form, we apply OCR pipelines followed by text normalization and post-processing to recover clean training text. This source increases coverage of formal and domain-specific Vietnamese content that is difficult to obtain from standard web crawls. • Vietnamese Instruction Data Converted to Pretraining Format: We incorporate Vietnamese supervised fine-tuning datasets by converting instruction-response pairs into plain text sequences compatible with the continual pretraining objective. Including conversational and instruction-style data during CPT helps improve dialogue fluency and instruction-following priors before downstream alignment stages. • Synthetic Data: To expand Vietnamese capability coverage beyond naturally available corpora, we utilize Gemma3-27B-Instruct and Qwen3-235B-A22B-Instruct-2507 and construct synthetic Vietnamese data using multiple augmentation strategies: (i). Translation-based augmentation. We translate high-quality English STEM resources, mathematics datasets, and Wikipedia content into Vietnamese to improve scientific, technical, and reasoning coverage. (ii). Style rewriting and augmentation. We rewrite existing corpora into different styles to increase stylistic diversity and improve the model’s robustness across various Vietnamese writing and interaction patterns. This process helps the model better handle differences in tone, formality, phrasing, and conversational expression. In addition to Vietnamese corpora, we incorporate English and multilingual replay data during continual pretraining to preserve the backbone model’s original reasoning, coding, scientific, and multilingual capabilities. This replay mixture approximates the original pretraining distribution and helps mitigate catastrophic forgetting during Vietnamese adaptation. The replay corpus includes the following components: • WebText: We use the Nemotron-CC-v2.1 high-quality corpus, consisting of organic web crawl data collected from multiple recent web snapshots. This dataset provides broad general-domain coverage and natural language diversity. We additionally include the High-Quality DQA, a STEM dataset, which contains short-form STEM question-answer pairs generated from high-quality educational and scientific web documents using the Nemotron-CC Diverse QA (DQA) methodology. This source improves scientific reasoning and factual QA capability. • Code: We incorporate Nemotron-Pretraining-Code-v1 and Nemotron-Pretraining-Code-v2 datasets to preserve coding knowledge, programming syntax understanding, and code generation capability during continual pretraining. • General Instruction: We include Nemotron-Pretraining-SFT-v1 data converted into continual pretraining format. This data provides exposure to assistant-style responses, instruction-following patterns, and conversational behaviors during CPT. • Mathematics: Nemotron-CC-Math-v1 and Nemotron-CC-Math-v2 datasets are incorporated to strengthen mathematical reasoning and symbolic problem-solving capability. • Multilingual: Fineweb-2 multilingual corpora are included to preserve multilingual understand-ing and cross-lingual generalization capability. • STEM Instruction: We include Nemotron-Pretraining-Stem-SFT datasets containing science, technology, engineering, and mathematics instruction-following examples to improve technical reasoning and educational task performance. 13 • Science: We include arXiv abstracts, full-text arXiv papers, Wikipedia, books, and selected subsets from The Pile to maintain scientific knowledge, long-context understanding, academic writing patterns, and broad factual coverage. Together, these replay datasets provide broad coverage of reasoning, coding, multilingual under-standing, scientific knowledge, and instruction-following behavior, allowing the model to improve Vietnamese capability while preserving the strong general abilities of the original backbone model. 
+
+3.2 CPT Training 
+
+We perform continual pretraining using the Megatron Bridge framework, initializing VAI-1.3 from the pretrained Nemotron 3 Super 120B-A12B Base BF16 checkpoint. Only the model parameters are restored from the pretrained checkpoint; the optimizer and random-number-generator states are initialized anew for CPT. Training follows the standard autoregressive next-token prediction objective described above and uses pre-tokenized sequences with a context length of 8,192 tokens. We train for 6,000 optimization iterations with a global batch size of 2,048 sequences and a micro-batch size of 4. At a sequence length of 8,192 tokens, each optimization step processes approximately 16.8 million tokens, corresponding to an overall training budget of approximately 100B tokens, including Vietnamese-centric data together with English and multilingual replay data. Documents are packed into fixed-length sequences, while position IDs and attention masks are reset at document boundaries to prevent attention across unrelated documents. Optimization uses Adam with β1 = 0 .9, β2 = 0 .95, weight decay 0 .05, and gradient clipping at 1.0. The peak learning rate is 1 × 10 −5, with a minimum learning rate of 1 × 10 −7. We employ a warmup-stable-decay (WSD) learning-rate schedule: the learning rate is linearly warmed up from zero over the first 213 iterations, maintained at the peak learning rate during the stable phase, and decayed over the final 600 iterations. Training is performed using BF16 mixed precision, with gradient reductions accumulated in FP32. To efficiently train the 120B-parameter Mixture-of-Experts model, we use tensor, pipeline, and expert parallelism with sizes 2, 4, and 8, respectively, together with sequence parallelism and a distributed optimizer. We additionally apply selective activation recomputation to the MoE modules to reduce activation-memory consumption while avoiding unnecessary recomputation of the remaining network. Checkpoints are saved every 300 iterations throughout CPT. 
+
+3.3 Model Evaluation 
+
+All evaluation results after continual pretraining (CPT) are designed to measure two objectives simultaneously: improving Vietnamese capability and preserving the original general abilities of the backbone model. Since continual pretraining on a new language may introduce catastrophic forgetting, our evaluation suite includes both Vietnamese-specific evaluations and general reasoning benchmarks. We evaluate the model from three complementary perspectives: • Language Model Quality: We evaluate perplexity on Vietnamese Wikipedia, Vietnamese news, Vietnamese government and administrative documents, and English Wikipedia. The three Vietnamese corpora assess language-modeling adaptation across encyclopedic, journalistic, and formal administrative text, while English Wikipedia serves as a reference for monitoring potential degradation in English language modeling capability. Perplexity is computed using the internal 14 next-token prediction evaluation pipeline with consistent tokenization and evaluation settings across the compared models. • General Commonsense and Reasoning Capability: To evaluate preservation of the backbone model’s reasoning and commonsense understanding capabilities, we evaluate the model using the LM Evaluation Harness 1 on a collection of widely used multiple-choice and reading comprehension benchmarks. The evaluation suite includes ARC-Challenge, ARC-Easy, BoolQ, PIQA, RACE, and SciQ. These benchmarks cover commonsense reasoning, physical reasoning, scientific understanding, reading comprehension, and general world knowledge. Monitoring these tasks is important because continual pretraining on Vietnamese data can unintentionally degrade the model’s original reasoning and knowledge capabilities. Unless otherwise specified, evaluations follow the default settings provided by the LM Evaluation Harness. • Knowledge and Academic Understanding: We additionally evaluate the model on MMLU to measure broad-domain understanding across science, humanities, social sciences, professional knowledge, and academic reasoning tasks. Since the base model may generate long-form responses instead of directly selecting an answer option, we append the phrase “answer is” after each question prompt to encourage concise answer generation. Model outputs are then evaluated using Qwen3.5-397B-A17B as an automatic judge to determine the final predicted answer. This evaluation setting allows more robust assessment of generative outputs while reducing errors caused by formatting variation or indirect answer expressions. Table 1 presents the evaluation results of VAI-1.3-Base after CPT, compared with the original Nemotron 3 Super 120B-A12B Base model and GLM-4.5 Air Base. The results show that VAI-
+
+Task Metric VAI-1.3 Base Nemotron 3 Super Base GLM-4.5-Air Base Language Model Quality 
+
+Vi-Wiki PPL (↓) 3.64 6.04 3.97 Vi-News PPL (↓) 4.17 7.26 5.03 Vi-Gov. Docs PPL (↓) 2.21 3.23 2.85 En-Wiki PPL (↓) 3.36 3.33 3.58 
+
+Commonsense Understanding (En) 
+
+ARC-C Acc (↑) 64.85 61.09 59.90 ARC-E Acc (↑) 88.01 85.48 85.19 BoolQ Acc (↑) 90.98 91.25 85.54 PIQA Acc (↑) 84.17 83.86 82.64 RACE Acc (↑) 46.12 43.54 43.63 SciQ Acc (↑) 98.00 98.00 97.60 
+
+Knowledge and academic understanding 
+
+MMLU Acc (↑) 85.80 84.89 78.86 VMLU Acc (↑) 74.19 70.43 66.26 Table 1: Evaluation results of VAI-1.3-Base after continual pretraining, compared with the Nemotron 3 Super 120B-A12B Base and GLM-4.5 Air Base models. 1.3-Base successfully improves Vietnamese capability while preserving the general reasoning and multilingual abilities of the original backbone model. Specifically, CPT consistently reduces perplexity across all three Vietnamese evaluation corpora, with relative improvements of 39.7% on Wikipedia, 
+
+> 1https://github.com/eleutherai/lm-evaluation-harness
+
+15 42.6% on news, and 31.6% on government documents. Although the government-document corpus exhibits the smallest relative reduction, its improvement provides evidence of successful adaptation to formal and administrative Vietnamese text. Meanwhile, English Wikipedia perplexity increases only slightly from 3.33 to 3.36, suggesting limited degradation in English language modeling performance under this evaluation setting. In terms of the forgetting measure defined in Section 3, and taking English Wikipedia as a proxy for P0, this corresponds to an estimated forgetting of ̂
+
+F = ln(3 .36 /3.33) ≈ 0.009 nats per token. VAI-1.3 also preserves strong reasoning and knowledge capabilities. The model outperforms the original backbone on most commonsense benchmarks, including ARC-C, ARC-E, PIQA, and RACE, while maintaining competitive performance on BoolQ and SciQ. In addition, VAI-1.3 improves MMLU and significantly boosts Vietnamese academic understanding on VMLU compared to both Nemotron 3 Super 120B-A12B Base and GLM-4.5-Air-Base. Overall, these results demonstrate improved Vietnamese language modeling and knowledge per-formance, accompanied by limited degradation on the evaluated English language modeling and general reasoning benchmarks. 
+
+## 4 Post-Training 
+
+After continual pretraining (CPT), the model acquires substantially stronger Vietnamese linguistic knowledge and domain coverage. However, CPT alone does not explicitly optimize the model for interactive assistant behavior, instruction following, multi-turn dialogue, reasoning decomposition, or alignment with human conversational preferences. Modern large language models require an additional post-training stage that transforms the pretrained language modeling capability into practical assistant-style behavior suitable for downstream applications. 
+
+4.1 Supervised Fine-tuning (SFT) 
+
+The supervised fine-tuning stage in VAI-1.3 has two primary objectives. First, SFT improves Vietnamese instruction-following capability, conversational naturalness, reasoning quality, coding performance, and task completion behavior. Second, SFT preserves the strong multilingual, reasoning, and general-purpose abilities inherited from the original backbone model and reinforced during CPT. This balance is particularly important for sovereign Vietnamese LLM development because excessive specialization toward narrow Vietnamese conversational data may unintentionally degrade multilingual reasoning, coding capability, or factual robustness. Unlike approaches that continue training already aligned instruction-tuned models on smaller Vietnamese instruction corpora, VAI-1.3 performs SFT after establishing a Vietnamese knowledge foundation through CPT. This design separates language and knowledge adaptation from subsequent behavioral optimization: CPT primarily incorporates linguistic and factual knowledge through the language modeling objective, whereas SFT shapes assistant behavior and instruction-following capabilities. This separation may help reduce interference between knowledge adaptation and alignment-oriented optimization. 
+
+SFT Objective. Let DSFT denote the supervised instruction dataset consisting of instruction-response pairs (x, y ) ∼ D SFT (8) 16 where x represents the user instruction or dialogue context and y denotes the target assistant response. The supervised fine-tuning objective optimizes the conditional next-token prediction loss: 
+
+LSFT (θ) = E(x,y )∼D SFT 
+
+> 
+
+−
+
+> |y|
+> ∑
+> t=1
+
+log pθ(yt | x, y <t ) 
+
+> 
+
+. (9) In practice, training is performed using teacher forcing over packed conversational sequences. System prompts, user turns, assistant responses, reasoning traces, and tool-related formatting are serialized into a unified chat template compatible with the backbone tokenizer and conversational format. To preserve the general reasoning and multilingual capabilities of the model, we optimize over a mixture distribution: 
+
+Dmix = (1 − β)Dmulti + βDvi , (10) where: • Dmulti contains multilingual replay instruction data including reasoning, coding, STEM, safety, and agentic tasks, • Dvi contains Vietnamese-centric instruction and conversational datasets, • β controls the degree of Vietnamese specialization during SFT. This replay-based formulation plays a similar role to the replay strategy used during CPT. Vietnamese instruction data improves localized assistant capability and conversational fluency, while multilingual replay data anchors the model to the broader capability distribution inherited from the original backbone model. In addition, a substantial portion of the SFT corpus contains explicit reasoning traces, chain-of-thought style explanations, mathematical derivations, and step-by-step solutions. Training on such data encourages the model to produce more structured reasoning trajectories and improves downstream reinforcement-learning stages. 
+
+4.1.1 SFT Data Construction 
+
+The SFT stage is trained on a large-scale mixture of multilingual instruction datasets, Vietnamese-centric conversational data, reasoning traces, coding tasks, mathematics datasets, and synthetic instruction-following examples. Importantly, we retain substantial multilingual replay data through-out SFT to preserve the original backbone capabilities and avoid overfitting to narrow Vietnamese-only interaction styles. Specifically, our SFT mixture contains approximately 10.7 million samples, of which around 38.5% contain explicit reasoning traces or thinking-style responses. The dataset is organized into two major components: (i) Nemotron-derived multilingual instruction data by NVIDIA and (ii) Vietnamese-specific instruction and alignment datasets, as shown in Figure 5. 
+
+Multilingual instruction: We incorporate a collection of Nemotron SFT datasets covering diverse capability domains, including instruction following, reasoning, coding, mathematics, science, agentic behavior, multilingual understanding, and safety alignment. These datasets provide strong general-purpose instruction-following capability and preserve the backbone model’s reasoning and coding performance during Vietnamese adaptation. The multilingual replay component includes: 17 Figure 5: Overview of the SFT data construction in VAI-1.3. The supervised fine-tuning corpus is built from a mixture of multilingual replay instruction datasets and Vietnamese-centric instruction data, including conversations, reasoning traces, coding tasks, educational QA, government and legal instructions, and synthetic instruction-following examples generated through translation, rewriting, and augmentation. • General Instruction Following and Chat Data. We include Nemotron-Instruction-Following-Chat-v1 and Nemotron-SFT-Instruction-Following-Chat-v2, which contain large-scale assistant-style conversations, open-domain QA, summarization, rewriting, and multi-turn dialogue exam-ples. These datasets provide strong foundations for conversational fluency, response formatting, and instruction compliance. • Agentic and Tool-Use Data. We incorporate Nemotron-SFT-Agentic-v2, which contains planning-oriented interactions, tool-calling traces, structured workflows, and multi-step execution examples. This data improves the model’s ability to follow procedural instructions and perform structured reasoning in complex environments. • Mathematics and Formal Reasoning Data. We use Nemotron-SFT-Math-v3 and Nemotron-Math-Proofs-v1 to improve symbolic reasoning, mathematical derivation, proof-style generation, and structured chain-of-thought reasoning. A significant portion of these datasets contains explicit intermediate reasoning traces, which are particularly useful for downstream reinforcement learning stages. • Coding and Program Synthesis Data. We incorporate Nemotron-SFT-OpenCode-v1, The competitive-programming dataset Nemotron-SFT-Competitive-Programming-v2 and software engineering Nemotron-SFT-SWE-v2 to cover code generation, debugging, algorithmic reasoning, competitive programming, and software engineering tasks. • STEM and Scientific QA Data. Additional multilingual STEM-oriented instruction datasets (Nemotron-Science-v1) are included to preserve scientific knowledge, educational QA capability, and technical reasoning performance across physics, chemistry, biology, engineering, and computer science domains. • Safety and Alignment Data. We further retain Nemotron-SFT-Safety-v1, which is designed to improve safe assistant behavior, reduce toxic generations, and maintain alignment robustness during large-scale post-training. 18 The overall composition of the SFT corpus is summarized in Figure 5. 
+
+Vietnamese-Centric Instruction Data. To develop a sovereign Vietnamese assistant model with strong localized conversational capability, we construct a large-scale Vietnamese-centric instruction corpus spanning general conversation, reasoning, education, government, legal, business, coding, and domain-specific applications. Since publicly available Vietnamese instruction datasets remain substantially smaller and noisier than English resources, much of the Vietnamese SFT corpus is built through synthetic augmentation and iterative quality filtering. We construct our Vietnamese SFT dataset using three primary approaches: • Translation-Based Instruction Transfer. High-quality English instruction datasets, primarily derived from the Nemotron-Cascade-2-SFT-Data, are translated into Vietnamese using Qwen3-235B-A22B-Instruct-2507 . This process transfers instruction-following, reasoning, mathematics, science, safety, and agentic capabilities into Vietnamese while preserving the diversity and complexity of the original supervision signals. • Conversation Generation from Raw Vietnamese Corpora. We use Qwen3-235B-A22B-Instruct-2507 and Gemma3-27B-Instruct to generate assistant-style conversations from raw Vietnamese corpora, including books, news, legal documents, educational materials, and admin-istrative content. The generated conversations cover open-domain chatting, educational tutoring, government and legal assistance, summarization, rewriting, lifestyle assistance, and domain-specific Vietnamese interactions. This process improves conversational fluency, instruction-following behavior, and adaptation to Vietnamese linguistic and cultural contexts. • Reasoning and Answer Generation for MCQ Data. For multiple-choice question datasets, we generate both final answers and structured reasoning traces using GPT-OSS and Qwen3-235B-A22B-Instruct-2507 . This pipeline is used to construct Vietnamese reasoning supervision for mathematics, science, academic QA, and logical reasoning tasks. Including explicit reasoning traces improves step-by-step reasoning capability and prepares the model for subsequent RLVR training. The resulting Vietnamese instruction corpus covers the following task categories: • General Conversation and Assistant Interaction. Open-domain conversations, question answering, summarization, rewriting, brainstorming, and everyday assistant-style interactions designed to improve Vietnamese conversational fluency, naturalness, and instruction-following behavior. • Educational and Academic QA. Instruction-following and reasoning data covering education, university-level subjects, STEM tutoring, reading comprehension, and exam-style question answering to improve factual recall, pedagogical explanation quality, and academic reasoning capability. • Government and Legal Instruction. Instruction data derived from Vietnamese legal docu-ments, governmental procedures, administrative workflows, and public-service information to improve understanding of formal Vietnamese language, institutional terminology, and adminis-trative reasoning. • Mathematics and Science. Datasets containing mathematical reasoning, scientific problem solving, logical reasoning, and explicit chain-of-thought style responses generated from MCQ 19 and reasoning-oriented datasets. These examples improve structured reasoning and analytical capability in Vietnamese. • Agentic. Assistant-style task decomposition, planning, and multi-step interaction data designed to improve agentic reasoning and complex instruction execution. • Safety and Brand Identity. Safety alignment data and brand-specific conversational instruc-tion designed to improve response safety, behavioral consistency, and alignment with the intended assistant identity. 
+
+Data Formatting and Quality Control: All SFT samples are converted into a unified conversa-tional format compatible with the backbone tokenizer and chat template. Each sample may contain system prompts, multi-turn user-assistant interactions, reasoning traces, tool-use annotations, or structured formatting depending on the task type. To improve overall dataset quality, we apply several filtering stages such as exact and semantic deduplication, language identification, formatting normalization, toxicity and unsafe-content filtering, response-length balancing, low-quality synthetic data removal, and consistency validation for reasoning and code outputs. 
+
+4.1.2 SFT Training 
+
+We perform supervised fine-tuning using the Megatron Bridge framework, which enables efficient large-scale distributed training for long-context frontier-scale MoE models. All instruction samples are serialized into a unified chat template containing system prompts, user turns, assistant responses, reasoning traces, and structured tool annotations. Training uses role-based loss masking, where the loss is computed only over assistant-generated tokens. To improve training efficiency, we employ sequence packing [16] to reduce padding overhead and improve GPU utilization for heterogeneous multi-turn conversational data. Optimization is performed using AdamW with β1 = 0 .9, β2 = 0 .95, weight decay 0 .1, and BF16 mixed precision. We use a constant learning rate of 1 × 10 −5 after a linear warmup phase of 30K samples. The global batch size is 64 with micro-batch size 1. Throughout SFT, multilingual replay instruction data is retained alongside Vietnamese-centric instruction data to preserve the backbone model’s multilingual, coding, and reasoning capabilities while improving Vietnamese instruction-following and conversational quality. 
+
+4.1.3 Long-Context Extension 
+
+SFT-128K is initialized from the previously trained VAI-1.3-SFT checkpoint. To improve long-context behavior while preserving the instruction-following, Vietnamese, reasoning, coding, safety, and tool-use capabilities acquired during the first SFT stage, we construct a new training mixture consisting of 85% replay data and 15% newly curated long-context data. The replay component reuses the original instruction mixture employed during the first SFT stage and serves as a behavioral anchor against catastrophic forgetting. The long-context component contains examples with realized sequence lengths ranging from approximately 16K to 128K tokens, providing targeted supervision for tasks that require integrating evidence distributed across substantially longer inputs. The long-context component covers multi-document question answering, evidence-grounded gen-eration, long-form summarization, long conversational histories, long tool-interaction traces, and document-intensive legal and product-domain tasks. Samples are grouped into length buckets 20 spanning 16K-32K, 32K-64K, and 64K-128K tokens. We apply quality filtering to remove truncated targets, unanswerable examples, duplicated documents, and samples whose target response is not supported by the supplied context. For retrieval-oriented examples, the relevant evidence is placed at diverse positions so that training does not overfit to information located only near the beginning or end of a sequence. All samples use the same chat template and assistant-only loss masking as the first SFT stage. Because long examples contain many more tokens than ordinary conversations, naïve token-level averaging can cause a small number of long samples to dominate the update. Following the sample-normalized stage used in the Nemotron 3 Super post-training recipe [8], we optimize 
+
+LSFT-2 (θ) = 1
+
+|B|  
+
+> ∑
+> c∈B
+> 
+
+1
+
+|O c|
+
+> ∑
+> t∈O c
+
+− log pθ (yc,t | xc, y c,<t ) 
+
+> 
+
+, (11) where B is a batch of conversations and Oc denotes the assistant-token positions of conversation c.This objective gives each conversation equal weight after normalizing by its number of supervised output tokens, reducing length-induced gradient imbalance. We train with dynamic sequence packing and context parallelism, while keeping the optimizer and assistant-token masking strategy consistent with the first SFT stage. We first stabilize training with maximum sequence lengths up to approximately 64K tokens and subsequently continue training with packed sequences up to 128K tokens. 
+
+4.2 Reinforcement Learning with Verifiable Rewards (RLVR) 
+
+Following SFT-128K, VAI-1.3 undergoes a multi-environment reinforcement learning stage designed to improve the reliability of reasoning, instruction following, and agentic task completion. The training environments cover mathematical and scientific reasoning, coding, long-context question answering, structured instruction following, and interactive tool use. Reward signals are obtained from deterministic verifiers, executable tests, environment-state checks, and, where deterministic verification is unavailable, LLM-based evaluators. Although these signals differ in their degree of verifiability, their combination enables optimization across diverse task structures and interaction settings. 
+
+4.2.1 Data Mixture and Training Environments 
+
+An overview of the RLVR phase’s data mixture is provided in Table 2. The mixture is designed to exercise policy reliability under several complementary forms of evaluation feedback, including answer-level correctness, constraint satisfaction, executable outcomes, and environment-state transitions. Collectively, these environments expose the model to settings in which successful behavior must remain robust under its own generation and interaction dynamics, including across long contexts and sequences of actions. We construct the mixture from the following environment classes: • Long-context question answering and retrieval. These tasks require the model to identify, synthesize, and reason over information distributed across long documents or multiple evidence sources. Model responses are evaluated using an LLM judge, which compares the generated answer against a provided ground-truth answer. 21 Environment class Share of RLVR data 
+
+Long-context question answering and retrieval 8.38% Reasoning-heavy tasks English 15.27% Vietnamese 28.54% Instruction-following and structured problem solving 26.01% Tool-use and interactive tasks 21.80% Table 2: Data mixture used during the RLVR training phase. • Reasoning-heavy tasks. This category includes domains such as mathematics, multiple-choice reasoning, science, and coding, typically presented in a direct, single-turn question-answer format. Model outputs are parsed into task-specific answer representations and verified using deterministic or domain-specific procedures whenever possible. For example, multiple-choice and other tasks with canonical answers are checked against their ground-truth labels; mathematical answers are evaluated for mathematical equivalence; and code-generation problems are executed against provided test cases. Thus, correctness is determined by the appropriate task-specific verifier rather than by surface-form string matching alone. • Instruction-following and structured problem solving. These tasks specify explicit target outcomes, formatting requirements, or other clear machine-checkable constraints (such as requirements to refuse particular requests). Responses are deterministically evaluated by checking whether the model satisfies the prescribed output conditions and task-specific constraints. • Tool-use and interactive tasks. These are agentic tasks in which the model must interact with tools or APIs over one or more turns in order to reach a valid environment state or complete a specified objective. Verification is based on task-dependent criteria such as schema validation, environment state-transition checks, and explicit task-completion conditions. 
+
+4.2.2 Reward Shaping 
+
+We distinguish optimization signals according to whether they describe the quality of a trajectory or its validity . Quality deficiencies should affect the relative utility of otherwise usable trajectories and are therefore incorporated at the reward level. Validity violations, by contrast, indicate trajectories that should receive a negative optimization signal irrespective of their performance relative to other rollouts sampled from the same prompt. We therefore apply such penalties directly at the advantage level, after reward normalization. Under this distinction, repetitive reasoning is treated as a quality deficiency. A trajectory containing excessive repetition may remain structurally valid and may even reach the correct answer, but is less desirable than a comparable trajectory without such behavior. The corresponding penalty is therefore incorporated into the environment reward, allowing it to modify the relative utility of trajectories through the standard advantage-estimation procedure. Invalid model-internal formatting is instead treated as a hard usability constraint. A malformed trajectory is unsuitable for deployment regardless of how it performs relative to other trajectories sampled from the same prompt. We therefore apply the formatting penalty directly at the advantage level, as described in Section 4.2.3. This ensures that malformed trajectories always receive a negative policy-gradient signal even when it would otherwise be removed by group-baseline subtraction. 22 To detect and penalize outputs that exhibit excessive repetitive patterns, we adopt the Repetition Penalty Rrep introduced in Phi-4-Reasoning [2] without modification. The penalty is based on the frequency of repeated 5-grams and is defined as: 
+
+Rrep (τ ) = − max  
+
+> (
+
+#{5-grams with freq. > 5}
+
+#{5-grams } , max freq. of 5-grams with freq. > 5#{words }/5
+
+> )
+
+. (12) Here, # {·} denotes the number of elements satisfying the specified condition. This reward penalizes generations containing either a large proportion of frequently repeated 5-grams or an individual 5-gram that occurs excessively often. The final trajectory-level reward is therefore: 
+
+Rτ = Renv (τ ) + wrep Rrep (τ ), (13) where wrep = 0 .2 and Renv (τ ) is the environment-correctness reward associated with trajectory τ .
+
+4.2.3 Advantage Estimation 
+
+As the RLVR phase aims to stabilize and reinforce the long-context and multi-turn interactive behaviors acquired during SFT-128K, we adopt several of the stability and efficiency techniques introduced in ProRL [19]. For advantage estimation, we use REINFORCE++ with baseline [14]. For each rollout trajectory τ in a batch, with corresponding final reward Rτ , we first compute a base advantage: ˆAτ = Rτ − mean batch (Rτ )std batch (Rτ ) ,Rτ = Rτ − mean group (Rτ ).
+
+(14) where group refers to all generated candidate responses for the same prompt and batch refers to the global rollout batch. We then modify this base advantage for trajectories with invalid formatting, yielding the final advantage: 
+
+Aτ =
+
+> 
+
+min  
+
+> (
+
+ˆAτ + winvalid , w invalid 
+
+> )
+
+, if τ has invalid formatting ,
+
+ˆAτ , otherwise . (15) Here, invalid format refers exclusively to malformed model-internal output structure, including malformed thinking traces (for example, missing closing thinking tokens or multiple thinking tokens) and malformed tool calls. It does not include failures to satisfy formatting requirements specified by the prompt or user; such failures are instead scored by the corresponding task environment. This construction provides an explicit auxiliary policy-gradient signal whose strength is independently controlled and cannot be eliminated by a favorable group baseline. Finally, the policy is optimized using the clipped PPO-objective [26], broadcasting the trajectory-level advantage Aτ across all generated tokens in trajectory τ :
+
+JPPO (θ) = Eτ,t 
+
+> [
+
+min (ρτ,t Aτ , clip( ρτ,t , 1 − εlow , 1 + εhigh ) Aτ
+
+> )]
+
+, (16) where ρτ,t = πθ (τt|τ<t )  
+
+> πθold (τt|τ<t )
+
+.
+
+23 4.2.4 Training Details 
+
+The VAI-1.3 RL stack is built on NVIDIA NeMo RL 2 and NeMo Gym 3. Training is performed on a cluster of 13 NVIDIA DGX B200 nodes, of which five are dedicated to online rollout generation and the remaining eight support policy optimization. At each optimization step, we sample 512 prompts with a global batch size of 4,096 trajectories. Optimization uses Adam with a learning rate of 3 .0 × 10 −6, together with a 10-step cosine warm-up schedule. We train with a maximum context length of 64K tokens and set ( εlow , ε high ) = (0 .2, 0.28). For tasks requiring model-based verification, we use Qwen3-235B-A22B-Instruct-2507-FP8 4 as the LLM judge. Policy optimization uses Megatron-based distributed training with a tensor-parallel degree of 4 and an expert-parallel degree of 16. Online rollout generation is served by vLLM inference servers deployed across 5 dedicated generation nodes, each using a tensor-parallel degree of 8. We select this allocation based on rollout-throughput scaling analysis, which showed that the marginal benefit of additional generation nodes became negligible beyond 5 nodes. We calibrate winvalid against the group-relative signal induced by a hypothetical reward-level invalid-format penalty. For the RLVR rollout group size G = 8, the strongest single-prompt-batch configuration yields a penalty reference scale of √G − 1 = √7 ≈ 2.65. We therefore choose 
+
+winvalid = −2.5 as a slightly conservative magnitude. The derivation is provided in Appendix C. 
+
+4.3 On-Policy Distillation with Joint Teacher-Environment Optimization 
+
+4.3.1 Motivation for On-Policy Distillation 
+
+Immediately after RLVR, VAI-1.3 enters the On-Policy Distillation (OPD) stage. In this phase, a stronger teacher model provides supervision on rollouts generated by the student’s policy. Our goal is to use this interaction not merely to preserve and consolidate the acquired capabilities, but to transfer behaviors that the student would be unlikely to discover reliably through its own exploration. This intended role for OPD differs from that of the common “Multi-teacher OPD” pattern adopted by LLMs such as MiMo-V2-Flash [31], DeepSeek-V4 [11], Nemotron 3 Ultra [24], and Kimi-K3 [28]. This paradigm does not begin with teacher models trained independently of the student. Instead, given a student policy S and a set of domains, separate domain-specialized teachers Ti are first obtained by applying RL to copies of S using only the data associated with domain i. The resulting teachers are then used jointly during OPD: the student is simultaneously trained across all domains, with the corresponding Ti providing token-level supervision for examples in its domain. Our working view is that the RL used to produce each Ti predominantly sharpens behaviors already accessible to S, converting latent pass@ k capability into more reliable pass@1 performance rather than substantially introducing qualitatively new modes of behavior [9]. Each teacher may therefore largely represent a domain-specific sharpening of the original student. The subsequent distillation stage therefore tends to concentrate on reinforcing behaviors that were already sufficiently discoverable under the original student policy. Viewed this way, this form of Multi-teacher OPD is naturally suited for merging domain-specific sharpenings back into a single policy. This does not preclude capability gains during such distillation; rather, capability expansion is not the central mechanism the construction is designed to exploit. 
+
+> 2https://github.com/NVIDIA-NeMo/RL
+> 3https://github.com/NVIDIA-NeMo/Gym
+> 4https://huggingface.co/Qwen/Qwen3-235B-A22B-Instruct-2507-FP8
+
+24 Environment class Share of OPD data 
+
+Reasoning-heavy tasks 25.76% Tool-use and interactive tasks 1.62% Harness-based tasks 30.67% Instruction-following and structured problem solving 28.79% RLHF data 13.16% Table 3: Data mixture used during the OPD training phase. In VAI-1.3, we design OPD to serve a broader role. We treat OPD as a teacher-guided learning phase . The teacher is intended to provide useful learning signals especially where the student’s current policy is unlikely to discover appropriate behaviors through its own rollouts. On-policy interaction is valuable not only because it reduces distribution shift, but because it exposes the student’s current capability boundary to the teacher. OPD can then provide targeted supervision at that boundary and, ideally, expand the effective support of the student policy beyond what would be achieved by simply reinforcing its pre-existing high-reward modes. 
+
+4.3.2 Data Mixture and Training Environments 
+
+An overview of the OPD data mixture is provided in Table 3. OPD reuses several of the environment classes introduced for RLVR, including reasoning-heavy tasks, instruction-following and structured problem solving, and tool-use and interactive tasks; we refer to Section 4.2.1 for their definitions. In addition, the OPD mixture includes harness-based tasks and RLHF data, described below: • Harness-based tasks. These tasks are executed within an interactive evaluation harness that permits multi-turn reasoning and tool use before the model produces a final answer. Intermediate invalid or unsuccessful tool calls are tolerated and do not by themselves cause the rollout to fail, provided that the model ultimately returns a final answer within the task-specific interaction budget. Rollouts that fail to produce a final answer before the token or turn limit is reached are truncated. For completed rollouts, the final response is evaluated by an LLM judge against the corresponding ground-truth label or reference answer. • RLHF data. These tasks cover instruction-following and open-ended response settings for which quality is not naturally captured by a deterministic verifier. Unlike the deterministically evaluated instruction-following environments described in Section 4.2.1, responses in this category are evaluated using an LLM-based reward model trained specifically for this purpose. The reward model compares the generated response against a baseline response according to a task-specific evaluation rubric, providing a model-based quality signal for the rollout. 
+
+4.3.3 Teacher-Environment On-Policy Distillation 
+
+The objective of the OPD stage is not merely to imitate a stronger teacher, but to combine dense token-level teacher supervision with an independent, environment-derived signal of trajectory quality. Conventional OPD alone does not fully satisfy our objective. Teacher supervision is necessarily relative to the teacher distribution and therefore provides no independent mechanism for preferring a student trajectory simply because it achieves a high-quality environment outcome. A valid alternative solution may receive unfavorable teacher feedback despite solving the task, while a 25 trajectory that improves upon the teacher’s typical behavior is not explicitly rewarded for doing so. We address this by combining the token-level OPD advantage with a group-relative environment advantage. Intuitively, the environment signal evaluates the trajectory-level outcome, while the teacher provides dense token-level guidance within the sampled trajectory. 
+
+Combined GRPO-OPD Advantage. For each prompt x, we sample G on-policy trajectories 
+
+τ1, . . . , τ G ∼ πθold (· | x), and obtain an environment outcome reward Renv (τi) for each trajectory τi.We then compute the group-relative advantage portion of the base advantage: ˆAGRPO  
+
+> i
+
+= Renv (τi) − mean j=1 ,...,G [Renv (τj )] std j=1 ,...,G [Renv (τj )] , (17) while degenerate groups receive zero environment advantage. The second component requires token-level teacher supervision aligned to the student’s generated tokens. Existing work has demonstrated the feasibility of OPD across different tokenizers [23]; however, cross-tokenizer OPD remains comparatively underexplored at the scale of VAI-1.3 and requires an explicit alignment procedure between teacher and student token representations. We avoid this additional source of complexity by using a teacher that shares identical tokenizer artifacts with VAI-1.3. The teacher then provides the OPD advantage for each generated token: ˆAOPD  
+
+> i,t
+
+= log πteacher (τi,t | x, τ i,<t ) − log πθold (τi,t | x, τ i,<t ) (18) where t indexes a token in trajectory τi. We use the same advantage formulation as in standard OPD; the distinction here lies only in how this signal is combined with environment feedback. Because ˆAGRPO  
+
+> i
+
+is trajectory-level while ˆAOPD  
+
+> i,t
+
+is token-level, we broadcast the former across all generated tokens belonging to τi. The base advantage is then defined as ˆAi,t = clip 
+
+> (
+
+wGRPO ˆAGRPO  
+
+> i
+
++ wOPD ˆAOPD  
+
+> i,t
+
+, −Amax , A max 
+
+> )
+
+, (19) where clipping is applied element-wise over token positions. This decomposition gives the two advantage terms distinct roles. The GRPO component supplies an environment-grounded signal shared by the entire trajectory, while the OPD component supplies token-specific credit assignment within that trajectory. Thus, two trajectories receiving the same environment reward may still receive substantially different token-level updates, while a trajectory that reaches a high-quality environment outcome may retain explicit positive supervision even when its reasoning differs from the teacher’s preferred generation. 
+
+Turn-level Invalid-Format Penalization. We retain the invalid-format penalization introduced in Section 4.2.3, but exploit the token-level structure of OPD to localize the penalty’s effect. In multi-turn interactions such as harness-based tasks, a formatting violation occurring in one turn need not imply that all other turns within the trajectory are invalid. Applying a trajectory-wide penalty would therefore discard otherwise useful token-level supervision. Instead, formatting penalties are applied only to tokens belonging to turns that violate the required output format. Let InvalidFormat i,t ∈ { 0, 1} indicate whether the interaction turn containing token t of trajectory 
+
+τi has invalid formatting. We obtain the final token-level advantage by applying the RLVR 26 formatting-penalty operator only to invalid turns: 
+
+Ai,t =
+
+> 
+
+min  
+
+> (
+
+ˆAi,t + winvalid , w invalid 
+
+> )
+
+, InvalidFormat i,t = 1 ,
+
+ˆAi,t , InvalidFormat i,t = 0 . (20) The subsequent policy optimization objective follows the same clipped PPO formulation used during RLVR. The distinction is that RLVR broadcasts a trajectory-level advantage Aτ across all generated tokens, whereas OPD supplies the token-specific advantage Ai,t directly. 
+
+Why Directly Combine Environment and Teacher Advantages? We intentionally do not introduce additional reward shaping during this stage. First, the preceding RLVR stage is explicitly designed to reinforce and stabilize such behavior through environment-derived rewards. Reintroducing a separate collection of heuristic intermediate rewards during OPD would partially duplicate the role of that stage. Second, dense credit assignment is itself one of the primary motivations for using a teacher. A scalar environment reward can indicate whether a complete trajectory ultimately succeeds, but provides limited information about which portions of the generation contributed positively or negatively to that outcome. OPD instead provides token-level supervision throughout the sampled trajectory. Accordingly, we use the two signals for complementary purposes: ˆAGRPO   
+
+> i
+> ︸︷︷ ︸
+> environment outcome
+
++ ˆAOPD 
+
+> i,t
+> ︸ ︷︷ ︸
+> token-level generation quality
+
+.
+
+The purpose of the combined estimator is therefore not to make the environment reward approximate the teacher, nor to make the teacher replace the environment feedback. Rather, the environment signal anchors optimization to task-level outcomes, while the teacher provides substantially denser local guidance along the generated trajectory. 
+
+On the Choice of the Group-Relative Estimator. We retain GRPO for the environment-derived component rather than replacing it with a batch-level baseline estimator. The environment reward in our setting is inherently conditioned on the environment instance associ-ated with a prompt. Consequently, the most meaningful comparison with respect to performance in an environment is between alternative trajectories sampled for the same prompt rather than between trajectories belonging to unrelated environment instances. Group-relative normalization provides this comparison directly. This property is particularly useful in the case of different environments that vary substantially in difficulty or in their attainable reward distributions. A baseline estimated across a heterogeneous batch can mix these prompt-specific reward scales, whereas GRPO constructs the environment advantage entirely from rollouts corresponding to the same underlying instance. 
+
+4.3.4 Training Details 
+
+The OPD stage retains the same basic online rollout structure established during RLVR. Each optimization step processes 512 generated trajectories, comprising 128 prompts. The rollout group 27 size G = 4 is primarily determined by training-time memory and compute constraints. For RLHF data, the reward model Qwen3-Nemotron-235B-A22B-GenRM-2603 5 was deployed. All remaining hyperparameters and optimization settings follow the RLVR stage unless explicitly stated. We set winvalid = −1.5, using the group-size-dependent calibration described in Appendix C. For 
+
+G = 4, the corresponding reference scale is √3 ≈ 1.73. 
+
+Handling Advantage Scale Mismatch. The two advantages differ in their numerical support. For a fixed finite group size G, the GRPO advantage in Eq. 17 is bounded for every non-degenerate reward group: 
+
+−√G − 1 ≤ ˆAGRPO  
+
+> i
+
+≤ √G − 1. (42) A proof is provided in Appendix D. For G = 4, this gives ˆAGRPO  
+
+> i
+
+∈ [−√3, √3]. By contrast, the OPD advantage has no finite theoretical bound. In preliminary measurements on sampled OPD rollouts, most token-level teacher-derived advantages were concentrated within [ −1, 1], while a smaller fraction exhibited substantially larger magnitudes. This observation motivates retaining the original OPD advantage scale and applying a broad clipping threshold only after combining teacher-derived and environment-derived advantages. We therefore do not normalize or truncate the OPD component to match the support of the GRPO advantage. Instead, these rare large-magnitude signals are retained because they allow the teacher to express strong preferences over particular token-level decisions. Rather than compressing the full OPD distribution, we apply a broad clip after combining the two advantage terms. Specifically, we set Amax = 20, which limits pathological updates of the combined teacher-environment advantage while leaving the central mass of the empirical OPD distribution effectively unchanged. 
+
+Weighting of the two Advantage Terms. Given the empirical scale of the OPD advantage previously mentioned, we leave the teacher term unscaled and set wOPD = 1. We instead control the relative contribution of the environment signal through wGRPO = 0 .8. For G = 4, the GRPO advantage bound (Eq. 42 in Appendix D) implies: 
+
+wGRPO ˆAGRPO  
+
+> i
+
+∈
+
+> [
+
+−0.8 × √3, 0.8 × √3
+
+> ]
+
+≈ [−1.39 , 1.39] .
+
+This places the bounded environment-derived contribution on a scale comparable to, and slightly wider than, the interval containing approximately 95% of observed OPD advantages. Under ordinary teacher feedback, the two signals therefore operate on similar numerical scales. The comparatively rare high-magnitude OPD advantages nevertheless remain capable of dominating the local update when the teacher assigns a sufficiently strong token-level signal. 
+
+Teacher Selection and Compatibility. We use Nemotron 3 Ultra [24], a Mixture-of-Experts model with approximately 550B total parameters and 55B active parameters per token, as the sole teacher throughout the OPD stage. Compared with the VAI-1.3-120B-A12B student, the teacher has substantially greater total and active parameter capacity, making it suitable for providing more capable token-level supervision. Importantly, Nemotron 3 Ultra and VAI-1.3 use identical tokenizer 
+
+> 5https://huggingface.co/nvidia/Qwen3-Nemotron-235B-A22B-GenRM-2603
+
+28 artifacts, satisfying the tokenizer-compatibility condition described in Section 4.3.3 without requiring an explicit cross-tokenizer alignment procedure. Their chat templates, however, are not byte-identical. In particular, the two templates differ by two newline delimiters. This difference is small, but is nevertheless relevant because the teacher evaluates sequences generated according to the VAI-1.3 interaction format. Tokenizer identity alone does not guarantee that a teacher behaves identically under a different chat-template convention. Therefore, before training, preliminary compatibility checks were performed by forcing Nemotron 3 Ultra to consume and generate under the VAI-1.3 chat-template convention. We observed no obvious instability or anomalous generation behavior in these tests. Nevertheless, we treat the template mismatch as a potential implementation-level source of unexpected behavior and explicitly preserve the student’s formatting convention throughout the distillation pipeline. 
+
+4.4 Experimental Results 
+
+Benchmarks. We evaluate VAI-1.3 across three complementary groups of benchmarks: general capabilities , advanced reasoning , and long-context and agentic capabilities . The general evaluation suite measures broad assistant performance, including English knowledge, instruction following, coding, mathematics, Vietnamese language understanding, Vietnamese conversational quality, and Vietnamese safety alignment. The reasoning suite focuses on more challenging problem-solving tasks, including academic reasoning, mathematical reasoning, scientific reasoning, and code generation. Finally, the long-context and agentic suite evaluates the model’s ability to process extended contexts, interact with external tools, and complete multi-step tasks in interactive environments. In addition to established long-context and agentic benchmarks, we evaluate models on our in-house Vietnamese Legal Harness Benchmark, which requires long-horizon search and reasoning over Vietnamese legal sources through custom skills and MCP-based tool calls. Together, these evaluations assess not only the model’s general and reasoning capabilities, but also its ability to operate effectively in complex, deployment-oriented Vietnamese environments. 
+
+Baseline. We evaluate three checkpoints from successive stages of the VAI-1.3 training pipeline: (i) 
+
+VAI-1.3-SFT , obtained after continual pretraining followed by the two supervised fine-tuning stages (SFT-8K and SFT-128K); (ii) VAI-1.3-SFT-RLVR , which further undergoes multi-environment reinforcement learning; and (iii) VAI-1.3 , the final checkpoint after on-policy distillation with integrated GRPO-based alignment. For external comparisons, we consider Nemotron 3 Super 120B-A12B, Qwen3.5 122B-A10B, GPT-OSS 120B-A5B, and SEA-LION-V4.8 120B-A12B, as reported in Tables 4–6. In particular, Nemotron 3 Super provides a relevant reference because VAI-1.3 is initialized from its pretrained foundation model, while SEA-LION-V4.8 provides an additional Vietnamese and multilingual adaptation reference at a similar base model. 
+
+Performance on General Tasks. Table 4 summarizes the general capability performance of VAI-1.3 across English and Vietnamese benchmarks. Of particular interest is the comparison with Nemotron 3 Super, since VAI-1.3 is developed from the same Nemotron 3 Super pretrained backbone. This comparison provides a reference for assessing the performance of VAI-1.3 relative to an independently post-trained model derived from the same pretrained foundation. Although both models share the underlying pretrained backbone, differences in their subsequent training pipelines prevent direct attribution of performance differences to individual adaptation stages. 29 Benchmark Nemotron 3 Super 120B-A12B GPT-OSS 120B-A5B Qwen3.5 122B-A10B SEA-LION-v4.8 120B-A12B VAI-1.3-SFT 120B-A12B VAI-1.3-RLVR 120B-A12B VAI-1.3 120B-A12B General Tasks (English)                                                                
+
+> MMLU 86.03 83.88 90.95 89.80 89.16 86.80 90.45 MMLU-Pro 76.65 74.86 83.61 83.51 81.92 82.81 84.43
+> MBPP (Code) 81.60 -81.80 -80.80 82.00 82.60
+> MATH500 95.80 96.40 99.20 98.80 98.40 98.40 99.00 MT-Bench 91.25 90.00 92.50 90.00 92.50 95.00 95.00
+> IFEval 84.04 82.84 90.45 87.30 91.52 91.34 91.37
+> General Tasks (Vietnamese)
+> VMLU 76.56 74.81 84.71 76.48 78.78 83.47 85.47
+> Vi-Safety 81.54 87.58 94.30 81.21 97.99 97.32 97.99
+> Content-ViSafety 90.91 91.91 93.80 92.28 94.96 93.43 95.33
+
+Table 4: Performance on general English and Vietnamese benchmarks On the six evaluated English general-purpose benchmarks, VAI-1.3 consistently outperforms the Nemotron 3 Super instruction-tuned baseline. Specifically, VAI-1.3 improves MMLU from 86.03 to 90.45, MMLU-Pro from 76.65 to 84.43, MBPP from 81.60 to 82.60, MATH500 from 95.80 to 99.00, MT-Bench from 91.25 to 95.00, and IFEval from 84.04 to 91.37. These results suggest that Vietnamese-centric adaptation and subsequent post-training can improve localized capabilities while maintaining, and in several cases enhancing, general-purpose performance relative to the evaluated reference model. The improvement is substantially larger on Vietnamese tasks. Starting from the same underlying pretrained backbone, VAI-1.3 increases VMLU from 76.56 to 85.47, Vi-Safety from 81.54 to 97.99, and Content-ViSafety from 90.91 to 95.33 relative to Nemotron 3 Super. In particular, the +8.91-point gain on VMLU demonstrates a considerable improvement in Vietnamese knowledge and understanding, while the +16.45-point gain on Vi-Safety reflects the effectiveness of Vietnamese-specific alignment and safety training. The comparison with Nemotron 3 Super is particularly informative because both models share the same pretrained foundation. The observed performance differences therefore reflect differences in their subsequent adaptation and post-training pipelines rather than model scale or pretrained architecture. However, these comparisons do not isolate the contribution of individual training components. Overall, VAI-1.3 substantially strengthens Vietnamese capabilities while maintaining or improving performance on several evaluated general-purpose benchmarks. 
+
+Performance on Reasoning and Tool-Call Tasks. Table 5 reports performance on a di-verse set of reasoning, coding, and tool-use benchmarks. Overall, VAI-1.3 achieves competitive performance across the suite, with particularly strong results in mathematical reasoning while remaining competitive on general reasoning, coding, and tool-use tasks. Among the evaluated models, VAI-1.3 achieves the best AIME score of 93.33, exceeding Qwen3.5 (86.67), Nemotron 3 Super (80.00), GPT-OSS (76.67), and SEA-LION-v4.8 (86.67). On AGIEval, VAI-1.3 obtains 91.41, outperforming Nemotron 3 Super (89.02), GPT-OSS (86.03), and SEA-LION-v4.8 (89.56), although remaining below Qwen3.5 (93.04). A similar pattern is observed on LiveBench Reasoning, where VAI-1.3 reaches 94.00, substantially above Nemotron 3 Super (84.00), GPT-OSS (84.50), and SEA-LION-v4.8 (88.50), while Qwen3.5 achieves the strongest result at 95.00. On code-oriented reasoning, VAI-1.3 achieves 50.59 on LiveCodeBench-v6, outperforming Nemotron 3 Super (49.49), Qwen3.5 (49.96), and SEA-LION-v4.8 (48.26), but trailing GPT-OSS, which achieves the highest score of 62.46. On GPQA Diamond, VAI-1.3 reaches 80.30, higher than 30 Model AGIEval AIME-25 GPQA Diamond LiveCode Bench-v6 LiveBench (Reasoning) BFCL (Single-Turn) Baselines                                           
+
+> Nemotron 3 Super 120B-A12B 89.02 80.00 79.79 49.49 84.00 91.33
+> Qwen3.5 122B-A10B 93.04 86.67 86.87 49.96 95.00 90.00 GPT-OSS 120B-A5B 86.03 76.67 71.21 62.46 84.50 -SEA-LION-V4.8 120B-A12B 89.56 86.67 85.34 48.26 88.50 89.33
+> VAI-1.3 (Ours)
+> VAI-1.3-SFT 120B-A12B 90.11 80.00 76.26 55.38 76.50 88.67 VAI-1.3-RLVR 120B-A12B 91.33 86.67 72.73 51.80 89.00 88.67 VAI-1.3 120B-A12B 91.41 93.33 80.30 50.59 94.00 91.33
+
+Table 5: Performance on reasoning, coding, and tool-calling benchmarks GPT-OSS (71.21) and Nemotron 3 Super (79.79) but below Qwen3.5 (86.87), and SEA-LION-v4.8 (85.34). For tool calling, VAI-1.3 obtains 91.33 on BFCL, matching the best result (Nemotron 3 Super, 91.33) and exceeding Qwen3.5 (90.00) and SEA-LION-v4.8 (89.33). These results indicate that VAI-1.3 is competitive across different reasoning domains, although the relative strengths of the models vary substantially by benchmark. The intermediate checkpoints further illustrate how different post-training stages affect the model’s reasoning profile. Relative to SFT, RLVR improves AGIEval from 90.11 to 91.33, AIME from 80.00 to 86.67, and LiveBench Reasoning from 76.50 to 89.00, while GPQA Diamond and LiveCodeBench-v6 decrease. The final OPD stage further raises AIME to 93.33, GPQA Diamond to 80.30, LiveBench Reasoning to 94.00, and BFCL to 91.33, with AGIEval essentially unchanged (91.41), while LiveCodeBench-v6 decreases slightly (51.80 → 50.59). Thus, the post-training stages do not yield uniform improvements across every benchmark, but progressively reshape the model toward a strong overall balance of mathematical reasoning, general problem solving, coding, and tool-use capability. Overall, VAI-1.3 is competitive with strong recent open-weight models of comparable scale. It achieves the strongest result on AIME, performs strongly on AGIEval and LiveBench Reasoning, and remains competitive across coding and scientific reasoning benchmarks. Meanwhile, Qwen3.5 retains an advantage on several challenging general and scientific reasoning tasks; GPT-OSS performs particularly strongly on LiveCodeBench-v6, while VAI-1.3 and Nemotron 3 Super share the best BFCL (tool call) result. SEA-LION-V4.8 also provides a strong multilingual baseline, with competitive performance across several general capability benchmarks. Taken together, these results suggest that VAI-1.3 develops a competitive and well-balanced capability profile across reasoning, coding, and general tasks, rather than optimizing for a single benchmark family. 
+
+Performance on Long-Context and Agentic Tasks. Table 6 evaluates VAI-1.3 on long-context understanding and agentic task completion. Overall, the final model achieves competitive long-context performance and particularly strong agentic capability. VAI-1.3 reaches 66.85 on LongBench-V2, the best result among all compared models, and 20.51 on HLE, outperforming Nemotron 3 Super, GPT-OSS, and SEA-LION-v4.8 and remaining below only Qwen3.5 (26.00). On AA-LCR, VAI-1.3 obtains 68.00, above Nemotron 3 Super (65.00) and GPT-OSS (48.00), on par with SEA-LION-v4.8 (68.00), and below Qwen3.5 (71.00). The strongest result is observed on Tau2 (Airline), where VAI-1.3 achieves 78.00, outperforming 31 Model AA-LCR LongBench-V2 HLE Tau2 (Airline) Baselines 
+
+Nemotron 3 Super 120B-A12B 65.00 61.24 12.00 50.00 Qwen3.5 122B-A10B 71.00 66.00 26.00 66.00 GPT-OSS 120B-A5B 48.00 57.30 13.20 46.00 SEA-LION-V4.8 120B-A12B 68.00 66.17 20.29 64.00 
+
+VAI-1.3 (Ours) 
+
+VAI-1.3-SFT 120B-A12B 46.00 63.48 15.19 56.00 VAI-1.3-RLVR 120B-A12B 47.00 58.99 13.00 62.00 VAI-1.3 120B-A12B 68.00 66.85 20.51 78.00 
+
+Table 6: Performance on long-context and agentic benchmarks all compared baselines, including Qwen3.5 (66.00) by 12 points. Across post-training stages, RLVR improves Tau2 from 56.00 to 62.00, while the final OPD stage produces substantial gains across all four benchmarks, increasing AA-LCR from 47.00 to 68.00, LongBench-V2 from 58.99 to 66.85, HLE from 13.00 to 20.51, and Tau2 from 62.00 to 78.00. These results demonstrate substantial improvements in long-context understanding and agentic task completion following the final alignment and distillation stage. 
+
+Performance on in-house Vietnamese Legal Harness Benchmark. We further evaluate VAI-1.3 using an in-house Vietnamese Legal Harness Benchmark designed to assess its ability to conduct end-to-end legal research in the context of the Vietnamese legal system. Unlike conventional legal question-answering benchmarks, which primarily evaluate the correctness of a model’s direct response, our benchmark focuses on the model’s ability to identify, retrieve, and appropriately use relevant legal evidence when answering a legal query. The evaluation is conducted through a custom legal harness equipped with a dedicated Vietnamese Legal Skill. This skill provides domain-specific instructions and workflows that guide the model in conducting legal research according to the structure, terminology, and requirements of the Vietnamese legal system. The harness provides access to two complementary information sources: (i) an internal database containing Vietnamese legal documents and (ii) external internet search for locating additional legal information. Through these capabilities, the model must iteratively formulate search queries, retrieve and inspect candidate sources, identify applicable legal provisions, and select relevant documents and articles to support its final response. The evaluation therefore measures not only the model’s ability to interact with search tools, but also its ability to navigate legal information sources and incorporate relevant evidence into the final answer. A typical evaluation trajectory involves more than 60K tokens of interaction and approximately 7–10 tool calls, reflecting the long-horizon nature of practical legal research. The primary evaluation objective is to maximize the coverage of relevant legal evidence: the more relevant legal documents and articles the model successfully identifies and uses in its final response, the lower the risk of overlooking applicable regulations, amendments, or legal provisions. Accordingly, we report fuzzy-matching precision (P), recall (R), and F1 at three levels: legal articles, legal documents, and their combined evaluation. Recall is particularly important in this setting because it measures the proportion of relevant ground-truth legal sources successfully identified and incorporated into the model’s final response, while precision reflects the relevance of the sources included by the model. 32 Article Document Combined Model P ↑ R ↑ F1 ↑ P ↑ R ↑ F1 ↑ P ↑ R ↑ F1 ↑                           
+
+> DeepSeek-V4-Flash 284B-A13B 59.44 85.97 70.29 54.82 87.19 67.31 51.61 85.57 64.39 VAI-1.3-RLVR 120B-A12B 68.95 74.71 71.71 57.62 80.15 67.04 58.16 76.94 66.25
+> VAI-1.3 120B-A12B 58.81 87.83 70.45 53.98 88.78 67.14 51.55 87.64 64.92
+
+Table 7: Performance on the in-house Vietnamese Legal Harness Benchmark. The benchmark evaluates end-to-end legal research and evidence retrieval through a custom Vietnamese legal harness. We report fuzzy-matching precision (P), recall (R), and F1 for legal articles, legal documents, and their combined evaluation, based on the relevant legal sources identified and used in the model’s final response. Higher is better. Best results are shown in bold. F1 provides a complementary measure of the precision–recall trade-off. As shown in Table 7, the final VAI-1.3 checkpoint achieves the highest recall across all three evaluation levels, reaching 87.83 for legal articles, 88.78 for legal documents, and 87.64 for the combined evaluation. In particular, its document recall exceeds that of DeepSeek-V4-Flash (87.19) by 1.59 points and the RLVR checkpoint (80.15) by 8.63 points. These results indicate that the final post-training stages improve the model’s ability to identify and incorporate a broader range of relevant legal sources into its responses. In terms of the precision–recall trade-off, VAI-1.3 achieves a Document F1 of 67.14, comparable to DeepSeek-V4-Flash (67.31), while providing slightly higher document recall. In contrast, the RLVR checkpoint achieves the highest precision at all three evaluation levels and the best Article and Combined F1, but exhibits comparatively lower recall, particularly at the document level. This suggests that RLVR encourages more selective evidence retrieval, whereas subsequent alignment and distillation favor broader retrieval coverage. Overall, these results demonstrate the complementary contributions of different post-training stages to legal research capabilities. Given that comprehensive identification and use of relevant legal sources is the primary objective of our benchmark, the final VAI-1.3 checkpoint provides the strongest retrieval coverage. This capability is particularly valuable in practical legal research workflows, where comprehensive evidence retrieval is an important prerequisite for subsequent legal analysis and response generation. 
+
+## 5 MTP Healing 
+
+The post-training stages of VAI-1.3, consisting of RLVR and the subsequent OPD stage with integrated RLHF and GRPO-based alignment, are performed without enabling the MTP head. These updates modify the autoregressive backbone distribution while leaving the MTP head calibrated to an earlier checkpoint. We therefore introduce a separate MTP healing stage that adapts the MTP head to the final post-trained backbone while keeping the backbone parameters fixed. This procedure follows the post-training MTP correction strategy described in the Nemotron 3 Super technical report [8]. 33 5.1 Healing Data and Training Procedure 
+
+The healing corpus consists of MTP-disabled on-policy rollouts from the RLVR, RLHF, and OPD data distributions. RLVR contributes reasoning, coding, tool-use, planning, and environment-mediated trajectories, while the OPD stage incorporates teacher-guided supervision, preference-based feedback, and deployment-oriented interaction trajectories. The MTP head is trained on generated assistant and action tokens, excluding prompt and padding positions. To reduce the mismatch between training and inference, hidden-state inputs at later recursive MTP steps are sampled from earlier MTP states rather than being constructed exclusively through teacher forcing. The backbone remains frozen throughout healing, and only the MTP-head parameters are updated, with no reinforcement learning, preference optimization, or language-modeling objective applied to them. The head is trained with a five-token draft horizon and used with a maximum three-token draft horizon at inference. 
+
+5.2 MTP Objective 
+
+Let y = ( y1, . . . , y L) denote a generated response or action sequence, and let q(k)
+
+> θ,ϕ
+
+(yt+k | x, y ≤t)denote the probability assigned by the MTP head to the target token at recursive step k. Following the Nemotron 3 Super healing procedure, we train only the MTP parameters ϕ with an SFT-style negative log-likelihood objective on the generated responses: 
+
+LMTP-heal (ϕ) = − 1
+
+Nmtp |A| 
+
+> Nmtp
+> ∑
+> k=1
+> ∑
+> t∈A
+
+log q(k)
+
+> θ,ϕ
+
+(yt+k | x, y ≤t), (21) where Nmtp = 5 and A denotes the generated assistant and action-token positions with valid future targets. This objective is equivalent to applying supervised next-token training to the MTP predictions at multiple future offsets. It uses the generated rollout tokens as targets and does not introduce a teacher-logit, temperature-scaled, or forward-KL term. 
+
+5.3 Results on NVIDIA SpeedBench 
+
+We evaluate the unhealed and healed MTP heads on NVIDIA SpeedBench using a maximum draft horizon of three tokens. Table 8 reports the average acceptance length returned by the speculative-decoding evaluation. This metric should be distinguished from the number of accepted draft tokens, which cannot exceed the configured draft horizon. The reported mean acceptance length increases from 2 .5031 to 2 .8760 after MTP healing, with improvements observed across all evaluated categories. At the same evaluation setting, throughput is 786 tokens per second per GPU for VAI-1.3, 1361 tokens per second per GPU for VAI-1.3 + MTP, corresponding to a 1 .73 × speedup, and 1673 tokens per second per GPU for VAI-1.3 + MTP-Healing, corresponding to a 2 .13 × speedup over the no-MTP configuration. 
+
+## 6 Model Quantization 
+
+We apply post-training quantization (PTQ) to VAI-1.3 to reduce checkpoint size and serving resource requirements while preserving the capabilities acquired during adaptation and post-training. 34 Category VAI-1.3 + MTP VAI-1.3 + MTP-Healing 
+
+Coding 2.6107 2.9730 
+
+Humanities 2.5378 2.9678 
+
+Math 2.6690 3.0456 
+
+Multilingual 2.4766 2.8713 
+
+QA 2.3861 2.7736 
+
+RAG 2.4954 2.9800 
+
+Reasoning 2.5361 2.9109 
+
+Roleplay 2.3632 2.5882 
+
+STEM 2.5670 2.9265 
+
+Summarization 2.5621 2.9359 
+
+Writing 2.3298 2.6635 AVG 2.5031 2.8760 
+
+Table 8: Average number of output tokens committed per target-model verification step on NVIDIA SpeedBench, including the target-model bonus token when applicable, with a maximum three-token draft horizon. We produce FP8 and NVFP4 variants from the same BF16 checkpoint. Quantization complements the MTP healing procedure in Section 5 by addressing model storage and numerical precision. Following the evaluation-driven approach described in the Nemotron Ultra technical report [24], we select configurations using downstream task performance and assess deployment efficiency separately. 
+
+6.1 Quantization Recipe and Selection 
+
+Our recipe uses mixed precision: components containing a large share of the model weights are prioritized for compression, while sensitive components can retain higher precision. Consequently, the NVFP4 checkpoint includes both higher-precision tensors and quantization scales. Format selection also considers the target hardware, with FP8 prioritized for Hopper GPUs and NVFP4 for Blackwell GPUs. AutoQuant-LLM packages checkpoint and hardware inspection, recipe configuration, PTQ execution, and export into a reusable workflow; final candidate selection is based on evaluation. For NVFP4, we compare MSE-based calibration with MAX and Four-Over-Six (4o6) alternatives. MAX selects scales using the largest absolute values, whereas MSE-based calibration seeks to minimize quantization reconstruction error. Across the 15 metrics available for all three candidates, the MSE configuration obtains the highest mean score, 83.32 , compared with 82.96 for 4o6 and 82.43 for MAX. We therefore select the MSE-based configuration. Individual tasks favor different alternatives: 4o6 reaches 96.67 on AIME-25, while MAX reaches 91.59 on IFEval. These results motivate selecting the recipe through task-level evaluation rather than reconstruction error alone. We also explore quantization-aware distillation (QAD), using the original BF16 model as teacher, as an optional recovery procedure. The selected FP8 and NVFP4 deployment candidates use PTQ without subsequent QAD, as their aggregate evaluation scores already remain close to the BF16 reference. 35 6.2 Quality Evaluation 
+
+We compare BF16, FP8, and NVFP4 versions of VAI-1.3 across 20 quality metrics covering Vietnamese capability, general knowledge, instruction following, reasoning, coding, long-context understanding, and application-specific tasks. Table 9 presents selected results and the reported mean over the full suite. This 20-metric evaluation is distinct from the 15-metric calibration comparison above. 
+
+Benchmark / metric BF16 FP8 NVFP4 VMLU 85.47 83 .18 ↓2.29 83 .22 ↓2.25 
+
+IFEval 91.37 91 .22 ↓0.15 91 .04 ↓0.33 
+
+AIME-25 93.33 93 .33 ↕0.00 93 .33 ↕0.00 
+
+GPQA Diamond 80.30 80 .30 ↕0.00 79 .80 ↓0.50 
+
+AA-LCR 68.00 58 .00 ↓10.00 61 .00 ↓7.00 
+
+Document Recall 88.78 86 .52 ↓2.26 83 .70 ↓5.08 
+
+Mean over 20 metrics 81.37 79 .69 ↓1.68 79 .63 ↓1.74 
+
+Table 9: Quality evaluation of VAI-1.3 and its PTQ variants. Higher is better. Arrows and adjacent values indicate changes relative to BF16. The final row reports the mean over all 20 evaluated metrics, not only the six displayed above. Across the full 20-metric evaluation suite, FP8 and NVFP4 achieve mean scores of 79.69 and 79.63, respectively, compared with 81.37 for BF16, corresponding to decreases of 1.68 and 1.74 points. Both quantized variants retain the BF16 score on AIME-25 (93.33), while FP8 also matches BF16 on GPQA Diamond (80.30). However, quantization introduces substantial degradation on selected long-context and retrieval benchmarks. AA-LCR decreases by 10.00 points under FP8 and 7.00 points under NVFP4, while document recall decreases by 2.26 and 5.08 points, respectively. These findings indicate that aggregate quality retention can conceal significant task-specific regressions. Consequently, long-context and evidence-retrieval workloads should undergo dedicated validation before deployment of the quantized checkpoints. 
+
+6.3 Memory Footprint and Serving Efficiency 
+
+The measured checkpoint sizes are 247.23 GB for BF16, 128.35 GB for FP8, and 80.32 GB for NVFP4, corresponding to reductions of 48.1% and 67.5%. In the tested B200 serving configurations, BF16 uses two GPUs with tensor parallelism of two (TP2), whereas FP8 and NVFP4 each run on one GPU (TP1). To evaluate serving efficiency, we follow the measurement methodology described in prior work [8] and apply it to our VAI-1.3 checkpoints. Specifically, we conduct serving experiments using vLLM 0.30.0, an FP8 KV cache, FP32 Mamba state, and a concurrency of 128. Table 10 reports the per-replica output-token throughput and per-request latency of our BF16 and quantized VAI-1.3 checkpoints under two input-length settings. This evaluation enables a direct comparison of the serving efficiency of BF16, FP8, and NVFP4 deployments under the tested B200 configurations. Using half as many GPUs per replica, NVFP4 retains 99.8% of BF16 throughput at 8K input length and 91.4% at 61K. The measured latency increases show that the principal benefit in these settings is reduced GPU requirements at comparable aggregate throughput. Deployment configuration should therefore account for both throughput and latency constraints. 36 Serving metric BF16 FP8 NVFP4                                 
+
+> 2×B200, TP2 1×B200, TP1 1×B200, TP1
+> 8K input tokens
+> Output throughput (tokens/s) ↑3006 2532 3000 TTFT, p95 (s) ↓18.02 22.40 20.42 TPOT, p50 (ms) ↓40.30 48.10 40.76
+> 61K input tokens
+> Output throughput (tokens/s) ↑747 590 683 TTFT, p95 (s) ↓144.77 183.44 159.40 TPOT, p50 (ms) ↓156.17 194.75 173.72
+> Notes. Throughput is measured per replica. TTFT: time to first token; TPOT: time per output token. Arrows indicate the preferred direction.
+
+Table 10: Measured serving performance of VAI-1.3 under different precision configurations at concurrency 128, using vLLM 0.30.0, FP8 KV cache, and FP32 Mamba state. 
+
+## 7 Conclusion 
+
+We presented VAI-1.3, a sovereign Vietnamese large language model developed from the Nemotron 3 Super 120B-A12B Base model through a comprehensive adaptation and post-training pipeline. Our approach combines Vietnamese-centric continual pretraining, two-stage supervised fine-tuning, multi-environment reinforcement learning, and on-policy distillation with integrated reward-based optimization. Together, these stages aim to strengthen Vietnamese language understanding, reason-ing, and deployment-oriented interaction capabilities while maintaining competitive general-purpose performance. Extensive evaluations demonstrate substantial improvements in Vietnamese knowledge and safety compared with the Nemotron 3 Super instruction-tuned baseline. VAI-1.3 also achieves competitive results across mathematical reasoning, coding, instruction following, long-context understanding, and agentic benchmarks. Notably, the final model achieves 93.33 on AIME, 66.85 on LongBench-V2, and 78.00 on Tau2-Airline. Intermediate checkpoint evaluations further reveal that different training stages contribute differently across capability domains, with the final distillation and alignment stage yielding substantial gains on the evaluated long-context and agentic tasks. On our in-house Vietnamese Legal Harness Benchmark, the final checkpoint achieves the highest document recall of 88.78, while the intermediate RLVR checkpoint achieves the highest Combined F1 of 66.25. These findings highlight a precision–recall trade-off in deployment-oriented legal research and suggest that checkpoint selection should account for application-specific objectives rather than aggregate benchmark performance alone. We additionally investigate deployment-oriented optimization through multi-token prediction head recalibration and post-training quantization. MTP healing increases the average number of com-mitted output tokens per verification step and improves speculative-decoding throughput under the evaluated settings. FP8 and NVFP4 quantization substantially reduce checkpoint size while retaining much of the model’s aggregate benchmark performance, although selected long-context and retrieval-oriented tasks exhibit notable degradation. Overall, VAI-1.3 demonstrates a practical approach to developing sovereign language models by adapting a frontier-scale open-weight foundation model rather than pretraining one from scratch. Our findings also emphasize the importance of balancing language specialization, general-purpose 37 capability preservation, reasoning optimization, and deployment efficiency. Future work will focus on improving long-context reliability, strengthening agentic interaction capabilities, and extending the model to domain-specialized and multimodal applications. 
+
+## References 
+
+[1] The claude 3 model family: Opus, sonnet, haiku. [2] Marah I Abdin, Sahaj Agarwal, Ahmed Awadallah, Vidhisha Balachandran, Harkirat S. Behl, Lingjiao Chen, Gustavo de Rosa, Suriya Gunasekar, Mojan Javaheripi, Neel Joshi, Piero Kauffmann, Yash Lara, Caio César Teodoro Mendes, Arindam Mitra, Besmira Nushi, Dimitris Papailiopoulos, Olli Saarikivi, Shital Shah, Vaishnavi Shrivastava, Vibhav Vineet, Yue Wu, Safoora Yousefi, and Guoqing Zheng. Phi-4-reasoning technical report. CoRR , abs/2504.21318, 2025. [3] Josh Achiam, Steven Adler, Sandhini Agarwal, Lama Ahmad, Ilge Akkaya, Florencia Leoni Aleman, Diogo Almeida, Janko Altenschmidt, Sam Altman, Shyamal Anadkat, et al. Gpt-4 technical report. arXiv preprint arXiv:2303.08774 , 2023. [4] Anton Alexandrov, Veselin Raychev, Mark Niklas Müller, Ce Zhang, Martin Vechev, and Kristina Toutanova. Mitigating catastrophic forgetting in language transfer via model merging. In Yaser Al-Onaizan, Mohit Bansal, and Yun-Nung Chen, editors, Findings of the Association for Computational Linguistics: EMNLP 2024 , pages 17167–17186, Miami, Florida, USA, November 2024. Association for Computational Linguistics. [5] Aaron Blakeman, Aaron Grattafiori, Aarti Basant, Abhibha Gupta, Abhinav Khattar, Adi Renduchintala, Aditya Vavre, Akanksha Shukla, Akhiad Bercovich, Aleksander Ficek, et al. Nemotron 3 nano: Open, efficient mixture-of-experts hybrid mamba-transformer model for agentic reasoning. arXiv preprint arXiv:2512.20848 , 2025. [6] Aaron Blakeman, Aaron Grattafiori, Aarti Basant, Abhibha Gupta, Abhinav Khattar, Adi Renduchintala, Aditya Vavre, Akanksha Shukla, Akhiad Bercovich, Aleksander Ficek, et al. Nvidia nemotron 3: Efficient and open intelligence. arXiv preprint arXiv:2512.20856 , 2025. [7] Nhat Bui, Giang Nguyen, Nguyen Nguyen, Bao Vo, Luan Vo, Tom Huynh, Arthur Tang, Van Nhiem Tran, Tuyen Huynh, Huy Quang Nguyen, et al. Fine-tuning large language models for improved health communication in low-resource languages. Computer Methods and Programs in Biomedicine , 263:108655, 2025. [8] Aakshita Chandiramani, Aaron Blakeman, Abdullahi Olaoye, Abhibha Gupta, Abhilash Somasamudramath, Abhinav Khattar, Adeola Adesoba, Adi Renduchintala, Adil Asif, Aditya Agrawal, et al. Nemotron 3 super: Open, efficient mixture-of-experts hybrid mamba-transformer model for agentic reasoning. arXiv preprint arXiv:2604.12374 , 2026. [9] Zhiqi Chen, Rui Lu, Andrew Zhao, Zhaokai Wang, Yang Yue, Shiji Song, and Gao Huang. Does reinforcement learning really incentivize reasoning capacity in llms beyond the base model? In Danielle Belgrave, Cheng Zhang, Laura N. Montoya, Hsuan-Tien Lin, Razvan Pascanu, Piotr Koniusz, Marzyeh Ghassemi, Nancy Chen, Iván Vladimir Meza Ruíz, and Arturo Loaiza-Bonilla, editors, Advances in Neural Information Processing Systems 38: Annual Conference on Neural Information Processing Systems 2025, NeurIPS 2025, San Diego, CA, USA, December 2-7, 2025 / Mexico City, Mexico, November 30 - December 5, 2025 , 2025. 38 [10] Gheorghe Comanici, Eric Bieber, Mike Schaekermann, Ice Pasupat, Noveen Sachdeva, Inderjit Dhillon, Marcel Blistein, Ori Ram, Dan Zhang, Evan Rosen, et al. Gemini 2.5: Pushing the frontier with advanced reasoning, multimodality, long context, and next generation agentic capabilities. arXiv preprint arXiv:2507.06261 , 2025. [11] DeepSeek-AI. Deepseek-v4: Towards highly efficient million-token context intelligence. CoRR ,abs/2606.19348, 2026. [12] Aaron Grattafiori, Abhimanyu Dubey, Abhinav Jauhri, Abhinav Pandey, Abhishek Kadian, Ahmad Al-Dahle, Aiesha Letman, Akhil Mathur, Alan Schelten, Alex Vaughan, et al. The llama 3 herd of models. arXiv preprint arXiv:2407.21783 , 2024. [13] Daya Guo, Dejian Yang, Haowei Zhang, Junxiao Song, Peiyi Wang, Qihao Zhu, Runxin Xu, Ruoyu Zhang, Shirong Ma, Xiao Bi, et al. Deepseek-r1 incentivizes reasoning in llms through reinforcement learning. Nature , 645(8081):633–638, 2025. [14] Jian Hu. REINFORCE++: A simple and efficient approach for aligning large language models. 
+
+CoRR , abs/2501.03262, 2025. [15] Suhas Kotha, Jacob Mitchell Springer, and Aditi Raghunathan. Understanding catastrophic forgetting in language models via implicit inference. In The Twelfth International Conference on Learning Representations, ICLR 2024, Vienna, Austria, May 7-11, 2024 . OpenReview.net, 2024. [16] Achintya Kundu, Rhui Dih Lee, Laura Wynter, Raghu Kiran Ganti, and Mayank Mishra. Enhancing training efficiency using packing with flash attention. CoRR , abs/2407.09105, 2024. [17] Aixin Liu, Bei Feng, Bing Xue, Bingxuan Wang, Bochao Wu, Chengda Lu, Chenggang Zhao, Chengqi Deng, Chenyu Zhang, Chong Ruan, et al. Deepseek-v3 technical report. arXiv preprint arXiv:2412.19437 , 2024. [18] Danni Liu and Jan Niehues. Conditions for catastrophic forgetting in multilingual translation. In David Ifeoluwa Adelani, Catherine Arnett, Duygu Ataman, Tyler A. Chang, Hila Gonen, Rahul Raja, Fabian Schmidt, David Stap, and Jiayi Wang, editors, Proceedings of the 5th Workshop on Multilingual Representation Learning (MRL 2025) , pages 347–359, Suzhou, China, November 2025. Association for Computational Linguistics. [19] Mingjie Liu, Shizhe Diao, Ximing Lu, Jian Hu, Xin Dong, Yejin Choi, Jan Kautz, and Yi Dong. Prorl: Prolonged reinforcement learning expands reasoning boundaries in large language models. In Danielle Belgrave, Cheng Zhang, Laura N. Montoya, Hsuan-Tien Lin, Razvan Pascanu, Piotr Koniusz, Marzyeh Ghassemi, Nancy Chen, Iván Vladimir Meza Ruíz, and Arturo Loaiza-Bonilla, editors, Advances in Neural Information Processing Systems 38: Annual Conference on Neural Information Processing Systems 2025, NeurIPS 2025, San Diego, CA, USA, December 2-7, 2025 / Mexico City, Mexico, November 30 - December 5, 2025 , 2025. [20] Yun Luo, Zhen Yang, Fandong Meng, Yafu Li, Jie Zhou, and Yue Zhang. An empirical study of catastrophic forgetting in large language models during continual fine-tuning. IEEE Transactions on Audio, Speech and Language Processing , 2025. [21] Minh Thuan Nguyen, Khanh Tung Tran, Nhu Van Nguyen, and Xuan-Son Vu. ViGPTQA - state-of-the-art LLMs for Vietnamese question answering: System overview, core models training, and evaluations. In Mingxuan Wang and Imed Zitouni, editors, Proceedings of the 2023 Conference on Empirical Methods in Natural Language Processing: Industry Track , pages 754–764, Singapore, December 2023. Association for Computational Linguistics. 39 [22] Quan Nguyen, Huy Pham, and Dung Dao. Vinallama: Llama-based vietnamese foundation model. arXiv preprint arXiv:2312.11011 , 2023. [23] Yifan Niu, Han Xiao, Dongyi Liu, Zelong Wang, Dihong Gong, Yasheng Wang, and Jia Li. Breaking the tokenizer barrier: On-policy distillation across model families. CoRR ,abs/2606.09456, 2026. [24] NVIDIA. Nemotron 3 ultra: Open, efficient mixture-of-experts hybrid mamba-transformer model for agentic reasoning. CoRR , abs/2606.15007, 2026. [25] Xiangyu Qi, Yi Zeng, Tinghao Xie, Pin-Yu Chen, Ruoxi Jia, Prateek Mittal, and Peter Henderson. Fine-tuning aligned language models compromises safety, even when users do not intend to! In The Twelfth International Conference on Learning Representations, ICLR 2024, Vienna, Austria, May 7-11, 2024 . OpenReview.net, 2024. [26] John Schulman, Filip Wolski, Prafulla Dhariwal, Alec Radford, and Oleg Klimov. Proximal policy optimization algorithms. CoRR , abs/1707.06347, 2017. [27] Gemini Team, Rohan Anil, Sebastian Borgeaud, Jean-Baptiste Alayrac, Jiahui Yu, Radu Soricut, Johan Schalkwyk, Andrew M Dai, Anja Hauth, Katie Millican, et al. Gemini: a family of highly capable multimodal models. arXiv preprint arXiv:2312.11805 , 2023. [28] Kimi Team. Kimi K3: open frontier intelligence. CoRR , abs/2607.24653, 2026. [29] Hugo Touvron, Thibaut Lavril, Gautier Izacard, Xavier Martinet, Marie-Anne Lachaux, Timothée Lacroix, Baptiste Rozière, Naman Goyal, Eric Hambro, Faisal Azhar, et al. Llama: Open and efficient foundation language models. arXiv preprint arXiv:2302.13971 , 2023. [30] Hugo Touvron, Louis Martin, Kevin Stone, Peter Albert, Amjad Almahairi, Yasmine Babaei, Nikolay Bashlykov, Soumya Batra, Prajjwal Bhargava, Shruti Bhosale, et al. Llama 2: Open foundation and fine-tuned chat models. arXiv preprint arXiv:2307.09288 , 2023. [31] LLM-Core Xiaomi. Mimo-v2-flash technical report. CoRR , abs/2601.02780, 2026. [32] Atsuki Yamaguchi, Terufumi Morishita, Aline Villavicencio, and Nikolaos Aletras. Mitigating catastrophic forgetting in target language adaptation of llms via source-shielded updates. CoRR ,abs/2512.04844, 2025. [33] An Yang, Anfeng Li, Baosong Yang, Beichen Zhang, Binyuan Hui, Bo Zheng, Bowen Yu, Chang Gao, Chengen Huang, Chenxu Lv, et al. Qwen3 technical report. arXiv preprint arXiv:2505.09388 , 2025. 40 A Authors and Contributors 
+
+This technical report is a joint research effort between Viettel AI and NVIDIA. The following individuals contributed to the research, engineering, technical direction, and preparation of this work. 
+
+Author list 
+
+Viettel AI Team: Manh Quy Nguyen, Ngoc Dung Nguyen, Dinh Hoan Trinh, Manh Quan Tran, Hoang Hung Nguyen, Xuan Duy Ta, Quang Huy Phung, Hoang Hiep Lai, Minh Duc Truong, Ngoc Mai Thieu, Ha Dinh, Duy Tung Doan, Xuan Tuyen Dinh, Tien Dung Vu, Khac-Hoai Nam Bui. 
+
+NVIDIA Team: Evan Acharya, Van Le, Rakesh Paul, Quan Tran Minh, Que Nguyen, Vu Tong, Thanh Do, Utkarsh Vaidya, Ha Nguyen, Raunak Kalani, Thuc Vu, Ngoc Hoang Nguyen, Viet Hoang Nguyen, Huyen Do, Shyamala Prayaga. 
+
+Author Contributions 
+
+The Viettel AI and NVIDIA teams jointly contributed to the research and development presented in this technical report. The Viettel AI team led the development of VAI-1.3, including Vietnamese-centric data construction, continual pretraining, post-training, large-scale experimentation, and evaluation. The NVIDIA team contributed research and technical expertise in large-scale model training, the Nemotron ecosystem, post-training methodologies, and experimental design. All authors contributed to technical discussions, analysis of experimental results, and preparation of the technical report. 
+
+## B Proofs for Continual Pretraining Analysis 
+
+Throughout this appendix, LP denotes the per-token loss defined in Section 3. The proofs do not require θ to be a minimizer of the training objective. It is sufficient that the objective value at θ
+
+does not exceed that at the initial checkpoint θ0. This condition is satisfied, in particular, by any exact minimizer. 
+
+B.1 Proof of Proposition 1 
+
+Proof. By assumption, Jα(θ) ≤ J α(θ0), or equivalently, (1 − α)LP0 (θ) + αLPvi (θ) ≤ (1 − α)LP0 (θ0) + αLPvi (θ0). (22) Rearranging the terms, we obtain (1 − α) F(θ) = (1 − α) [ LP0 (θ) − L P0 (θ0)] ≤ α [LPvi (θ0) − L Pvi (θ)] . (23) Since 1 − α > 0, division by 1 − α establishes the first inequality. The second inequality follows from LPvi (θ) ≥ L ∗
+
+> vi
+
+.41 The first inequality relates forgetting to the achieved reduction in Vietnamese loss, whereas the second uses the maximum possible reduction. As α → 1, the factor α/ (1 − α) diverges, consistent with the absence of a term involving P0 in the objective at α = 1. 
+
+B.2 Proof of Proposition 2 
+
+Proof. Suppose that ̂ Jα(θ) ≤̂ Jα(θ0). Applying the same rearrangement as in the preceding proof yields 
+
+L̂P0 (θ) − L ̂ P0 (θ0) ≤ α
+
+1 − α [LPvi (θ0) − L Pvi (θ)] . (24) Since θ, θ 0 ∈ Θ, the definition of δΘ implies 
+
+LP0 (θ) ≤ L ̂ P0 (θ) + δΘ and LP0 (θ0) ≥ L ̂P0 (θ0) − δΘ. (25) Combining these inequalities, we have 
+
+F(θ) = LP0 (θ) − L P0 (θ0) ≤ L ̂P0 (θ) − L ̂ P0 (θ0) + 2 δΘ (26) 
+
+≤ α
+
+1 − α [LPvi (θ0) − L Pvi (θ)] + 2 δΘ. (27) The proof only involves the loss discrepancies at θ0 and θ. Thus, it is sufficient to take Θ = {θ0, θ }.Alternatively, taking Θ to be the set of parameters visited during CPT allows δΘ to characterize the discrepancy between the replay distribution and P0 along the training trajectory. A smaller discrepancy over this set leads to a tighter bound. 
+
+## C Calibration of the Invalid-Format Advantage Penalty 
+
+Reward-level invalid-format penalty under the group baseline. We calibrate the magnitude of the invalid-format advantage penalty by comparing it against the group-relative signal that would be induced by an analogous reward-level penalty. Consider a group of G trajectories {τi}Gi=1 . For notational convenience, let Ri := Renv (τi) ∈ [0 , 1] denote the environment reward of trajectory τi,and let Ii ∈ { 0, 1} indicate whether trajectory i has invalid formatting. Let: 
+
+m =
+
+> G∑
+> i=1
+
+Ii (28) denote the number of trajectories with invalid formatting in the group. Suppose, counterfactually, that invalid formatting were instead penalized directly at the reward level using a unit penalty: ˜Ri = Ri − Ii. (29) Because the environment reward Ri is bounded in [0 , 1], a unit penalty spans the full reward range: it makes the shaped reward of any invalid trajectory non-positive while leaving the reward of any valid ones non-negative. Under the group baseline used by REINFORCE++ with baseline, let: 
+
+Bi = Ri − R, ˜Bi = ˜Ri − ˜R. (30) 42 Since: ˜R = R − mG , (31) the shaped group-centred reward can be written as: 
+
+> ˜
+
+Bi = Bi − Ii + mG . (32) The contribution induced solely by the invalid-format penalty is therefore: 
+
+Pi = −Ii + mG =
+
+> 
+
+− G − mG , if trajectory i has invalid formatting 
+
+mG , otherwise . (33) This expression illustrates a limitation of applying the invalid-format penalty at the reward level. The group baseline partially removes any penalty shared among trajectories from the same prompt. In particular, the magnitude of the penalty contribution received by each invalid trajectory is (G − m)/G , which decreases monotonically with the number of invalid trajectories m. In the extreme case m = G, the invalid-format penalty is cancelled by the group-baseline subtraction. The strongest per-trajectory signal therefore occurs when exactly one trajectory in the group is invalid. This conclusion does not require any assumption about the distribution of the underlying environment rewards. 
+
+Reference scale of the induced invalid-format penalty. To obtain a natural reference scale for the magnitude of this group-relative signal, we consider the standard deviation of the penalty component Pi within the group. Since Pi is group-centred by construction, its group mean is zero. Its variance is therefore, for 0 < m < G :
+
+σ2 
+
+> P
+
+= 1
+
+G
+
+> G∑
+> i=1
+
+P 2
+
+> i
+
+= mG 
+
+> (
+
+G − mG
+
+> )2
+
++ G − mG 
+
+> (
+
+mG
+
+> )2
+
+= m(G − m)
+
+G2 .
+
+(34) Consequently, the standardized penalty component for an invalid trajectory is: 
+
+Pi
+
+σP
+
+= −
+
+> √
+
+G − mm . (35) Its magnitude is strictly decreasing in m, and is therefore maximized at m = 1: 
+
+> ∣∣∣∣∣
+
+Pi
+
+σP
+
+> ∣∣∣∣∣max
+
+= √G − 1. (36) 
+
+Extension to GRPO. The same reference-scale analysis applies to the GRPO advantage estimator used during the OPD phase, as described in Section 4.3.3. In particular, GRPO is algebraically equivalent to the REINFORCE++ with baseline estimator used during RLVR when the latter is evaluated on a batch containing a single prompt group. After group-baseline subtraction, the 43 centred rewards Bi = Ri − R have zero group mean, while this subtraction leaves their standard deviation unchanged. Consequently: 
+
+Bi − mean( B)std( B) = Ri − R
+
+std( R) , (37) which is exactly the group-relative advantage used by GRPO. The same penalty-component reference scale √G − 1 therefore applies directly. 
+
+Interpretation. We emphasize that this derivation is used to calibrate the scale of the explicit advantage-level penalty rather than to claim an exact equivalence with reward-level shaping under the complete optimizer. REINFORCE++ with baseline performs batch-level normalization after group-baseline subtraction, so the exact normalized effect of a reward-level penalty additionally depends on the distribution of environment rewards and the composition of the global rollout batch. Applying the invalid-format penalty directly at the advantage level avoids this dependence and, more importantly, prevents the invalidity signal from being attenuated by group-baseline subtraction or cancelled entirely when all trajectories in a group exhibit the same failure. 
+
+## D Bound on GRPO Advantages 
+
+For a group of G trajectories, the GRPO advantage is bounded in magnitude by √G − 1, indepen-dently of the scale of the underlying rewards. We establish this bound below. 
+
+Proof. Let {τi}Gi=1 denote the trajectories in the group, each with associated environment reward 
+
+Ri := Renv (τi), and define: 
+
+di = Ri − ¯R, ¯R = 1
+
+G
+
+> G∑
+> j=1
+
+Rj .
+
+By construction, ∑Gj=1 dj = 0 . Hence, for any i, di = − ∑  
+
+> j̸=i
+
+dj .
+
+Applying the Cauchy-Schwarz inequality, we obtain: 
+
+d2 
+
+> i
+
+= 
+
+> ∑
+> j̸=i
+
+dj
+
+> 
+> 2
+
+= 
+
+> ∑
+> j̸=i
+
+1 × dj
+
+> 
+> 2
+
+≤ 
+
+> ∑
+> j̸=i
+
+12 
+
+> ∑
+> j̸=i
+
+d2 
+
+> j
+> 
+
+= ( G − 1) ∑ 
+
+> j̸=i
+
+d2 
+
+> j
+
+. (38) Adding ( G − 1) d2 
+
+> i
+
+to both sides gives: 
+
+Gd 2 
+
+> i
+
+≤ (G − 1) 
+
+> G∑
+> j=1
+
+d2 
+
+> j
+
+. (39) Using the population variance σ2 
+
+> R
+
+= 1 
+
+> G
+> ∑Gj=1
+
+d2 
+
+> j
+
+, we obtain: 
+
+d2 
+
+> i
+
+≤ (G − 1) σ2
+
+> R
+
+. (40) Therefore, for every non-degenerate group with σR > 0: 
+
+> ∣∣∣∣∣
+
+Ri − ¯RσR 
+
+> ∣∣∣∣∣
+
+≤ √G − 1. (41) 44 Thus, the group-normalized GRPO advantage satisfies: 
+
+−√G − 1 ≤ ˆAGRPO  
+
+> i
+
+≤ √G − 1. (42) 45
