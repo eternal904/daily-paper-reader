@@ -1,0 +1,281 @@
+{
+  "date": "20261212",
+  "date_label": "",
+  "generated_at": "2026-12-12 10:06:16 UTC",
+  "recommend_exists": true,
+  "run_count": 1,
+  "papers": [
+    {
+      "paper_id": "2612.14253v1",
+      "route": "202612/12/2612.14253v1-variance-aware-sequence-policy-optimization",
+      "title": "Variance-Aware Sequence Policy Optimization",
+      "section": "deep",
+      "tags": [
+        {
+          "kind": "query",
+          "label": "rl-posttrain"
+        }
+      ],
+      "score": 9.0,
+      "evidence": "面向强化学习训练的方差感知动态裁剪策略优化",
+      "first_seen_at": "2026-12-12 10:06:16 UTC",
+      "updated_at": "2026-12-12 10:06:16 UTC"
+    },
+    {
+      "paper_id": "2612.02327v1",
+      "route": "202612/12/2612.02327v1-a-pac-theory-of-post-training-feasibility-compounding-and-internalization",
+      "title": "A PAC Theory of Post-Training: Feasibility, Compounding, and Internalization",
+      "section": "deep",
+      "tags": [
+        {
+          "kind": "query",
+          "label": "rl-posttrain"
+        }
+      ],
+      "score": 8.0,
+      "evidence": "基于可验证奖励强化学习的大模型后训练PAC理论",
+      "first_seen_at": "2026-12-12 10:06:16 UTC",
+      "updated_at": "2026-12-12 10:06:16 UTC"
+    },
+    {
+      "paper_id": "2612.02557v1",
+      "route": "202612/12/2612.02557v1-neso-unlocking-robot-use-capability-in-llms-efficiently-via-reinforcement-learning",
+      "title": "Neso: Unlocking Robot-Use Capability in LLMs Efficiently via Reinforcement Learning",
+      "section": "deep",
+      "tags": [
+        {
+          "kind": "query",
+          "label": "rl-posttrain"
+        }
+      ],
+      "score": 8.0,
+      "evidence": "以可验证进度奖励对LLM进行强化学习后训练",
+      "first_seen_at": "2026-12-12 10:06:16 UTC",
+      "updated_at": "2026-12-12 10:06:16 UTC"
+    },
+    {
+      "paper_id": "2612.06002v2",
+      "route": "202612/12/2612.06002v2-rlvr-makes-agents-win-more-but-not-necessarily-reason-more-reliably",
+      "title": "RLVR Makes Agents Win More, but Not Necessarily Reason More Reliably",
+      "section": "deep",
+      "tags": [
+        {
+          "kind": "query",
+          "label": "rl-posttrain"
+        }
+      ],
+      "score": 8.0,
+      "evidence": "在RLVR下评估交互式智能体推理轨迹的可靠性",
+      "first_seen_at": "2026-12-12 10:06:16 UTC",
+      "updated_at": "2026-12-12 10:06:16 UTC"
+    },
+    {
+      "paper_id": "2612.12367v1",
+      "route": "202612/12/2612.12367v1-maxsail-navigating-the-sea-of-web-information-with-agentic-search",
+      "title": "MaxSail: Navigating the Sea of Web Information with Agentic Search",
+      "section": "deep",
+      "tags": [
+        {
+          "kind": "query",
+          "label": "rl-posttrain"
+        }
+      ],
+      "score": 8.0,
+      "evidence": "面向工具使用智能体搜索的强化学习后训练",
+      "first_seen_at": "2026-12-12 10:06:16 UTC",
+      "updated_at": "2026-12-12 10:06:16 UTC"
+    },
+    {
+      "paper_id": "2612.13675v2",
+      "route": "202612/12/2612.13675v2-oscp-ordered-state-change-prediction-for-reinforcement-learning-of-agents",
+      "title": "OSCP: Ordered State-Change Prediction for Reinforcement Learning of Agents",
+      "section": "deep",
+      "tags": [
+        {
+          "kind": "query",
+          "label": "rl-posttrain"
+        }
+      ],
+      "score": 8.0,
+      "evidence": "面向基础模型智能体强化学习的辅助预测方法",
+      "first_seen_at": "2026-12-12 10:06:16 UTC",
+      "updated_at": "2026-12-12 10:06:16 UTC"
+    },
+    {
+      "paper_id": "2612.16393v1",
+      "route": "202612/12/2612.16393v1-coroll-fast-and-memory-efficient-mixed-version-rollout-for-asynchronous-rl-post-training",
+      "title": "CoRoll: Fast and Memory-Efficient Mixed-Version Rollout for Asynchronous RL Post-Training",
+      "section": "quick",
+      "tags": [
+        {
+          "kind": "query",
+          "label": "rl-posttrain"
+        }
+      ],
+      "score": 8.0,
+      "evidence": "面向大模型异步强化学习后训练的系统",
+      "first_seen_at": "2026-12-12 10:06:16 UTC",
+      "updated_at": "2026-12-12 10:06:16 UTC"
+    },
+    {
+      "paper_id": "2612.16930v1",
+      "route": "202612/12/2612.16930v1-carter-capability-aware-reinforcement-for-tool-efficient-visual-reasoning",
+      "title": "CARTER: Capability-Aware Reinforcement for Tool-Efficient visual Reasoning",
+      "section": "quick",
+      "tags": [
+        {
+          "kind": "query",
+          "label": "rl-posttrain"
+        }
+      ],
+      "score": 8.0,
+      "evidence": "面向工具使用视觉智能体的选择性调用强化学习框架",
+      "first_seen_at": "2026-12-12 10:06:16 UTC",
+      "updated_at": "2026-12-12 10:06:16 UTC"
+    },
+    {
+      "paper_id": "2612.08167v1",
+      "route": "202612/12/2612.08167v1-learning-set-valued-generation-for-language-models-through-structured-deliberation-and-attribution",
+      "title": "Learning Set-Valued Generation for Language Models through Structured Deliberation and Attribution",
+      "section": "quick",
+      "tags": [
+        {
+          "kind": "query",
+          "label": "rl-posttrain"
+        }
+      ],
+      "score": 7.0,
+      "evidence": "RLVR下集合式生成的奖励与优势设计",
+      "first_seen_at": "2026-12-12 10:06:16 UTC",
+      "updated_at": "2026-12-12 10:06:16 UTC"
+    },
+    {
+      "paper_id": "2612.08317v1",
+      "route": "202612/12/2612.08317v1-stress-testing-rl-based-capability-elicitation-with-randomized-underperformance",
+      "title": "Stress-Testing RL-based Capability Elicitation with Randomized Underperformance",
+      "section": "quick",
+      "tags": [
+        {
+          "kind": "query",
+          "label": "rl-posttrain"
+        }
+      ],
+      "score": 7.0,
+      "evidence": "压力测试基于GRPO的大模型强化学习能力诱导",
+      "first_seen_at": "2026-12-12 10:06:16 UTC",
+      "updated_at": "2026-12-12 10:06:16 UTC"
+    },
+    {
+      "paper_id": "2612.09666v1",
+      "route": "202612/12/2612.09666v1-gradient-eligibility-is-not-learning-utility-hidden-curricula-in-vision-language-rl",
+      "title": "Gradient Eligibility Is Not Learning Utility: Hidden Curricula in Vision-Language RL",
+      "section": "quick",
+      "tags": [
+        {
+          "kind": "query",
+          "label": "rl-posttrain"
+        }
+      ],
+      "score": 7.0,
+      "evidence": "分析GRPO组相对优势与强化学习中的隐式课程",
+      "first_seen_at": "2026-12-12 10:06:16 UTC",
+      "updated_at": "2026-12-12 10:06:16 UTC"
+    },
+    {
+      "paper_id": "2612.10058v1",
+      "route": "202612/12/2612.10058v1-on-policy-counterfactual-influence",
+      "title": "On-Policy Counterfactual Influence",
+      "section": "quick",
+      "tags": [
+        {
+          "kind": "query",
+          "label": "rl-posttrain"
+        }
+      ],
+      "score": 7.0,
+      "evidence": "面向语言模型在策略强化学习训练的影响归因方法",
+      "first_seen_at": "2026-12-12 10:06:16 UTC",
+      "updated_at": "2026-12-12 10:06:16 UTC"
+    },
+    {
+      "paper_id": "2612.13580v3",
+      "route": "202612/12/2612.13580v3-flashrua-slow-early-fast-late-robot-use-agents-via-amortized-action-queues-quick-preemption-and-queue-level-rl",
+      "title": "FlashRUA: Slow-Early, Fast-Late Robot-Use Agents via Amortized Action Queues, Quick Preemption, and Queue-Level RL",
+      "section": "quick",
+      "tags": [
+        {
+          "kind": "query",
+          "label": "rl-posttrain"
+        }
+      ],
+      "score": 7.0,
+      "evidence": "面向机器人使用智能体的队列级后训练与强化学习",
+      "first_seen_at": "2026-12-12 10:06:16 UTC",
+      "updated_at": "2026-12-12 10:06:16 UTC"
+    },
+    {
+      "paper_id": "2612.16864v1",
+      "route": "202612/12/2612.16864v1-tree-msa-eliminating-prefix-recomputation-in-production-scale-agent-rl-with-minimax-sparse-attention",
+      "title": "Tree-MSA: Eliminating Prefix Recomputation in Production-Scale Agent RL with MiniMax Sparse Attention",
+      "section": "quick",
+      "tags": [
+        {
+          "kind": "query",
+          "label": "rl-posttrain"
+        }
+      ],
+      "score": 7.0,
+      "evidence": "面向多轮分支轨迹的智能体强化学习训练系统",
+      "first_seen_at": "2026-12-12 10:06:16 UTC",
+      "updated_at": "2026-12-12 10:06:16 UTC"
+    },
+    {
+      "paper_id": "2612.07748v1",
+      "route": "202612/12/2612.07748v1-distillation-without-completion-decoupling-on-policy-distillation-from-full-vocabularies-and-full-rollouts",
+      "title": "Distillation Without Completion: Decoupling On-Policy Distillation from Full Vocabularies and Full Rollouts",
+      "section": "quick",
+      "tags": [
+        {
+          "kind": "query",
+          "label": "rl-posttrain"
+        }
+      ],
+      "score": 6.0,
+      "evidence": "大模型后训练中同策略蒸馏与完整回调解耦",
+      "first_seen_at": "2026-12-12 10:06:16 UTC",
+      "updated_at": "2026-12-12 10:06:16 UTC"
+    },
+    {
+      "paper_id": "2612.07822v1",
+      "route": "202612/12/2612.07822v1-a-successor-measure-based-framework-for-unsupervised-rl",
+      "title": "A Successor-Measure-Based Framework for Unsupervised RL",
+      "section": "quick",
+      "tags": [
+        {
+          "kind": "query",
+          "label": "rl-posttrain"
+        }
+      ],
+      "score": 6.0,
+      "evidence": "基于后继度量的无监督强化学习算法框架",
+      "first_seen_at": "2026-12-12 10:06:16 UTC",
+      "updated_at": "2026-12-12 10:06:16 UTC"
+    },
+    {
+      "paper_id": "2612.12802v1",
+      "route": "202612/12/2612.12802v1-capturing-inter-task-reinforcement-learning-dynamics-for-adaptive-task-sampling",
+      "title": "Capturing Inter-Task Reinforcement Learning Dynamics for Adaptive Task-Sampling",
+      "section": "quick",
+      "tags": [
+        {
+          "kind": "query",
+          "label": "rl-posttrain"
+        }
+      ],
+      "score": 6.0,
+      "evidence": "多任务强化学习的自适应任务采样算法",
+      "first_seen_at": "2026-12-12 10:06:16 UTC",
+      "updated_at": "2026-12-12 10:06:16 UTC"
+    }
+  ]
+}

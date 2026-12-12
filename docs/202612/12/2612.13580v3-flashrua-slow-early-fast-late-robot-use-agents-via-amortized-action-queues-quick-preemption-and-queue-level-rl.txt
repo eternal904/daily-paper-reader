@@ -1,0 +1,620 @@
+Title: FlashRUA: Slow-Early, Fast-Late Robot-Use Agents via Amortized Action Queues, Quick Preemption, and Queue-Level RL
+
+URL Source: https://arxiv.org/pdf/2612.13580v3
+
+Published Time: Fri, 11 Dec 2026 03:30:19 GMT
+
+Number of Pages: 21
+
+Markdown Content:
+## FlashRUA: Slow-Early, Fast-Late Robot-Use Agents via Amortized Action Queues, Quick Preemption, and Queue-Level RL 
+
+Lin Yao 
+
+School of Computer Science, Shanghai Jiao Tong University, Shanghai, China Zhongguancun Academy, Beijing, China 
+
+lin.yao@sjtu.edu.cn 
+
+Abstract 
+
+Robot-Use Agents (RUAs) let coding and vision-language models control robots through perception-and-motion harnesses, yet coupling low-level motion with visual termination forces either slow step-by-step replanning or brittle open-loop scripts. We introduce FlashRUA ,a slow-early, fast-late framework uniting a preemptible execution harness with queue-level post-training and reinforcement learning. Externalizing stopping to a 1-token ternary Quick Spotter ( GO /PASS /ABORT ) and 0 ms contact reflexes strips perception out of skills into blind-folded micro-actions, enabling automatic AST Parameter Lifting into a compact Action Library and amortized multi-stage Action Queues. For compact 7B planners, we pair Joint Visual-Spatial SFT with Preemption-Aware Policy GRPO (PAP-GRPO) and Hindsight Queue Stitching (HQS) (with optional intra-block dead-turn pruning) under a unified wakeup- and step-efficiency reward. Training-free, FlashRUA compresses physical Tower of Hanoi from 82 to 5 wakeups (5.60 × faster), cuts wakeups by 2.77 × and wall time by 2.13 × across libero 10 and RoboSuite 1.4.1, and reaches 60.0% (3.0 × Step-Wise RUA) on libero spatial . On unseen randomized Tower of Hanoi layouts, Joint Visual-Spatial SFT lifts a local 7B planner from 0.0% to 50.0% greedy (66.7% sampled) strict zero-violation success (7.0 wakeups), enabling online PAP-GRPO+HQS wakeup and step compression. 
+
+1 Introduction 
+
+Generalist robot manipulation has long centered on end-to-end Vision-Language-Action (VLA) and World-Action Models (WAM) trained on large-scale teleoperation datasets [1–3]. Recently, pure Robot-Use Agents (RUAs), in which coding models control robots directly through perception and motion harnesses, have emerged as a compelling alternative that inherits strong zero-shot reasoning without training monolithic action weights [4–7]. 
+
+Two Regimes of Robot-Use Agents. When deploying RUAs in continuous physical control, latency and reliability force a fundamental architectural fork into two regimes: 1. Fast RUAs (minimize per-call latency). One approach shrinks or distills the controller so every individual planning call takes milliseconds, enabling frequent visual replanning at short 
+
+1arXiv:2612.13580v3 [cs.RO] 10 Dec 2026 FlashRUA: Slow-Early, Fast-Late Robot-Use Agents              
+
+> (a) Intuition: Three-Role Blindfolded Game (b) FlashRUA System Architecture
+> Figure 1: Overview of FlashRUA. (a) Blindfolded manipulation intuition: the Slow Planner composes an ordered Action List from an Action Library while Quick Spotters call GO ,PASS! , or ABORT! .(b) System architecture pairing spatial calibration, AST-lifted Action Library V∗, multi-step Action Queues, ternary monitoring, and 0 ms reflexes.
+
+fixed horizons. However, aggressively shrinking per-call reasoning limits multi-step spatial planning, 3D geometry calibration, and long-horizon error recovery without task-specific post-training. 2. Amortized Slow-Planner RUAs (minimize wakeup count: “Slow Early, Fast Late”). The complementary approach preserves a strong, deliberate Slow Planner that naturally takes tens of seconds per wakeup, and instead slashes total episode time by minimizing how many times the Slow Planner is invoked . Naive open-loop scripting fails here because packing many steps into one blind script causes catastrophic overruns once execution deviates midway, while existing skill libraries [8–12] bundle rigid multi-step trajectories with brittle embedded checks and recent VLM monitors such as MotorMind [13] cancel only at blocking action boundaries. 
+
+Amortized Action Queues and Quick Preemption. This paper investigates a specific design question: can decoupling visual termination from low-level motion convert repeated Python code generation over raw 6-DoF deltas into selecting from a dynamically consolidated, step-preemptible Action Library, enabling a deliberate Slow Planner to operate in a “slow-early, fast-late” regime? 
+
+Consider how humans play a three-role blindfolded manipulation game (Figure 1a). One player moves smoothly while blindfolded. A deliberate planner draws from a compact Action Library 
+
+to compose an ordered Action List (“1. Move Down, 2. Grasp, 3. Lift Up, 4. Release” ), while attentive spotters watch continuously with three crisp calls: let the player glide ( GO ), advance cleanly to the next queued move ( PASS! ), or halt immediately on deviation ( ABORT! ). We formalize this joint representation–termination design in FlashRUA (Figure 1b) through a three-step causal chain: 
+
+• Quick Preemption simplifies control code into blindfolded micro-actions. Because exter-nal visual preemption ( GO /PASS /ABORT ) and 0 ms encoder contact reflexes ( empty grasp ,
+
+proprio slip , proprio stall ) guard every control step, micro-actions require zero em-bedded perception checks or multi-step branching and collapse to 3–10 line pure-motion loops. 
+
+> 2FlashRUA: Slow-Early, Fast-Late Robot-Use Agents
+
+• Blindfolded micro-actions enable AST Parameter Lifting into a compact Action Library (Slow Early). Because micro-actions share uniform pure-motion AST structure, automatic AST Parameter Lifting extracts hardcoded numeric velocities into formal parameters and dedupli-cates by structural hash, turning repeated code generation into low-token tool selection from a bounded Action Library V∗. In the opening wakeups, the Slow Planner calibrates workspace geometry into persistent spatial memory ( landmarks.json ) and sets optional task-specific 
+
+spotter guidance .
+
+• Amortized Action Queues with ternary progression compress Slow Planner wakeups (Fast Late). Once calibrated, the Slow Planner composes primitives from V∗ into a multi-stage Action Queue [ q1, . . . , q m] in one wakeup and sleeps: PASS auto-advances to qj+1 without waking the Slow Planner, while ABORT or a 0 ms reflex brakes in one step and returns an 
+
+InterruptReceipt plus the unexecuted queue tail for one-pass cascade repair. 
+
+From Training-Free Frontier Execution to Learned Local Queue Autonomy. While the FlashRUA harness alone enables frontier coding models to execute multi-stage queues training-free, cloud Slow Planners remain costly and still spend opening wakeups on manual geometric calibration, whereas compact local 7B VLMs fail zero-shot 3D metric coordinate regression on randomized scenes (0 .0% strict success). Because FlashRUA standardizes manipulation into com-pact JSON Action Queues guarded by step-level preemption receipts, the same harness interface unlocks a two-stage learning pipeline for local 7B planners: (i) Joint Visual-Spatial SFT pairs dense 3D coordinate grounding with Spatial-CoT Action-Queue supervision (unfreezing the vision-language projector) to calibrate millimeter-accurate perception and reliable multi-turn execution; and (ii) Preemption-Aware Queue-Level RL (PAP-GRPO + HQS) then freezes the calibrated vi-sual encoder and optimizes the planner online under a unified wakeup- and step-efficiency reward, combining preemption-aligned credit assignment with physics-verified hindsight queue stitching to compress both Slow Planner wakeups and physical execution steps. 
+
+Contributions. Our work makes four contributions spanning execution harness, visual-spatial post-training, and queue-level reinforcement learning: (1) we decouple low-level motion from step-level termination ( GO /PASS /ABORT + 0 ms contact reflexes) and apply automatic AST Pa-rameter Lifting over raw 6-DoF deltas to consolidate cold-start code generation into a compact, reusable Blindfolded Action Library V∗; (2) we pair this library with front-loaded spatial calibration (landmarks.json ) and multi-stage Amortized Action Queues in a slow-early, fast-late asynchronous harness that compresses Slow Planner wakeups training-free while supporting cascade queue repair; (3) we extend FlashRUA to compact open-weight 7B planners via Joint Visual-Spatial SFT fol-lowed by Preemption-Aware Policy GRPO (PAP-GRPO) with Hindsight Queue Stitching (HQS) (supporting optional intra-block dead-turn pruning), assigning targeted breakpoint blame, masking unexecuted queue suffixes, and harvesting physics-verified shorter-wakeup and shorter-step trajec-tories under a unified reward; and (4) we validate both the training-free harness (5-generation Tower of Hanoi compression 82 → 5 wakeups, zero-shot transfer to libero 10 and RoboSuite 1.4.1, and 10-task libero spatial binary-stop ablations) and the 7B post-training + RL pipeline on a deterministically randomized Tower of Hanoi benchmark (lifting strict 0-violation success from 0 .0% → 50 .0% greedy / 66 .7% sampled via SFT and demonstrating online PAP-GRPO+HQS wakeup and step compression). 
+
+> 3FlashRUA: Slow-Early, Fast-Late Robot-Use Agents
+
+2 Related Work 
+
+Robot-Use Agents and Code-as-Policies. Code-as-Policies [14] pioneered generating Python control programs from language instructions over fixed APIs. Recent 2026 systems scaled this paradigm into interactive coding harnesses and post-trained RUAs, including CaP-X [4], HexaAny-thing [15], RoboHarness [5], CaPtain [6], RoboUniverse-10K [7], RoboHarness-RL [16], and X-Harness [17]. While CaPtain and RoboHarness-RL pursue the Fast RUA regime via multi-turn RL post-training of open-weight VLMs over fixed harnesses, FlashRUA addresses both the training-free 
+
+Amortized Slow-Planner regime and Queue-Level RL : first aligning action representation, multi-stage queuing, and asynchronous stopping with Transformer latency so frontier models execute smoothly with minimal wakeups, and then training compact 7B planners via preemption-aware credit assignment (PAP-GRPO) and physics-verified hindsight queue stitching (HQS) to directly compress both Slow Planner wakeups and physical execution steps. 
+
+From-Scratch Skill Libraries and Program Consolidation. Accumulating executable skills from interaction has been explored in Voyager [8], BOSS [18], LRLL [9], ASD [19], ASPIRE [10], HERO [20], SkillComposer [21], HaReCAP [22], RACaP [11], ACE-CaP-0 [12], and Pixel Code Policy [23]. These methods either embed perception checks inside each skill, rely on human demon-strations or pre-built skills, or target discrete symbolic or macro-sequence abstractions (e.g., Skill-Composer abstracts recurring function-call sequences into higher-level macros). FlashRUA differs by keeping every library entry strictly visually blindfolded and applying automatic AST parameter lifting directly over continuous 6-DoF velocity literals so a handful of step-preemptible kinematic primitives cover diverse manipulation phases. 
+
+Runtime Monitoring, Early Termination, and Asynchronous Robot Agents. Decou-pling execution from termination echoes the Options framework [24] and recent robotic monitoring and asynchronous agent systems: Code-as-Monitor [25], FIPER [26], RTC [27], AgentChord [28], VLA-Corrector [29], Zetta [30], React When You Need To [31], ProAct-VLM [32], MotorMind [13], PICA [33], ARC [34], RA-RT [35], and ReSOAR [36]. Zetta, PICA, VLA-Corrector, and ARC train or govern vision-action policy backbones instead of cold-start code generation. MotorMind emits VLM STOP signals only at blocking action boundaries rather than inside continuous control loops, whereas ProAct-VLM focuses on symbolic task replanning. Two contemporaneous sys-tems are closest in asynchronous agent motivation: (i) RA-RT [35] coordinates perception, plan-ning, motion, and failure recovery under a shared wall-clock budget via learned asynchronous skill scheduling over pre-built reusable skill interfaces: while a skill executes, the planner can commit conditional follow-up skills, wait for fresh observations, or react to intermediate execution feedback, and achieves low-latency local deployment by distilling a compact 9B planner via embodied SFT, latency-aligned DAgger, filtered success refinement, and output-aligned speculative decoding across LIBERO, RoboCasa, RoboTwin, and real-robot setups; and (ii) ReSOAR [36] keeps slow MLLMs out of the loop via concurrent event–condition–action task graphs and background reflexes over high-level humanoid navigation APIs ( drive , turn , follow ), using a custom RGB-depth-thermal-audio sensor head (Razmo), a cloud fast model ( jev-1.14 ), and natural-language skills that embed perception calls directly in code. FlashRUA complements both by targeting the lower-level repre-sentation and learning boundary: it synthesizes and AST-lifts strictly blindfolded, step-preemptible micro-actions from raw 20–50 Hz 6-DoF deltas, pairs them with a local open-weight 7B ternary (GO /PASS /ABORT ) monitor, 0 ms proprioceptive reflexes, and amortized online 3D spatial calibra-tion ( landmarks.json ) for training-free frontier execution, and further demonstrates that the exact 
+
+> 4FlashRUA: Slow-Early, Fast-Late Robot-Use Agents
+
+same preemptible queue interface supports visual-spatial SFT and preemption-aware queue-level RL on compact 7B planners. Following EgoOddball [37], which highlights duration confounds in runtime failure warnings, we explicitly include a clock-only stopping baseline in our evaluation. 
+
+3 Method 
+
+3.1 Two-Regime Latency Analysis and Action–Stop Factorization 
+
+We consider tabletop manipulation controlled at frequency fctrl = 20–50 Hz over discrete control steps indexed by t, using clipped normalized end-effector pose deltas ut = ( vx, v y, v z , ω x, ω y, ω z , g ) ∈
+
+R7, where ( vx, v y, v z ) are translational velocities, ( ωx, ω y, ω z ) are rotational velocities, and g ∈{− 1, +1 } is the gripper command. At each step, the system observes only non-privileged RGB cameras (third-person agentview and eye-in-hand wrist ) and robot encoder proprioception qt
+
+(end-effector position eef pos , orientation eef quat , and finger width gripper width ). To elimi-nate first-turn coordinate-sign ambiguity without depth maps or privileged object poses, we render two lightweight, non-privileged visual overlays directly onto the RGB inputs: base-frame axis border labels ( -x/+x/-y/+y ) on agentview from known fixed camera extrinsics, and a hollow center align-ment reticle on wrist . No privileged object poses, depth maps, pre-trained VLA/WAM policies, or task-level primitives ( pick , place ) are provided. Consider an episode requiring S total control steps, executed across Nwake Slow Planner wakeups that collectively dispatch Nact micro-actions with per-action horizons Hk (∑︁ Nact  
+
+> k=1
+
+Hk = S). At wakeup w ∈ { 1, . . . , N wake }, the Slow Planner processes a prompt of Pw tokens (encoding the task instruction ℓ, current Action Library Vw, persistent spatial memory Mw, receipt history Hw, and stop-boundary observations ow) and generates Dw serial output tokens: 
+
+Tep =
+
+> Nwake
+
+∑︂ 
+
+> w=1
+
+(︂ 
+
+Tprefill (Pw) + Tdecode (Dw))︂ +
+
+> Nact
+
+∑︂ 
+
+> k=1
+
+Texec ,k . (1) Equation (1) reveals two distinct regimes for making Robot-Use Agents fast: (i) Fast RUAs min-imize per-call inference time Tprefill + Tdecode while keeping Nwake ≈ S/h large; (ii) Amortized Slow-Planner RUAs (“Slow Early, Fast Late”) retain a strong, high-reasoning Slow Planner and instead drive Nwake ≪ Nact ≪ S by investing early wakeups in spatial calibration and reusable primitives, then executing long multi-stage Action Queues without waking the Slow Planner. 
+
+Action–Queue and Ternary-Stop Factorization. FlashRUA realizes this slow-early, fast-late 
+
+regime by factorizing control into a deliberate Slow Planner πslow and a fast ternary Quick Spotter 
+
+πstop coupled through an evolving Action Library Vw and spatial memory Mw:(Qw, ∆Mw, Gw) ∼ πslow (Vw, Mw, ℓ, Hw, o w), (2) 
+
+yt ∼ πstop (ct, Gw) ∈ { GO , PASS , ABORT }, (3) where Qw = [ q1, . . . , q m] is a multi-stage Action Queue (collapsing to a single action m = 1 in binary single-action mode, where PASS and ABORT merge into STOP ), ∆ Mw updates persistent workspace landmarks ( landmarks.json ), and Gw optionally sets task-specific spotter guidance .Each queued item qj = ( aj , θ j , ϕ j , b j , γ j ) specifies a primitive aj ∈ V w (or new gen action ), con-tinuous arguments θj , a phase tag ϕj ∈ { coarse , fine , hold , push }, an intent brief bj , and an optional keyframe gate γj ∈ {∅ , spotter , slow }. This factorization reduces every dominant term in Eq. (1): 
+
+> 5FlashRUA: Slow-Early, Fast-Late Robot-Use Agents
+
+• Wakeup Compression ( Nwake ≪ Nact ): Clean sub-stage completions ( PASS or converged hold )advance directly from qj to qj+1 inside the executor without waking πslow ; πslow wakes only when the queue finishes, a slow checkpoint is requested, or an ABORT /contact reflex fires. 
+
+• Decode Compression ( Dw ↓): Exposing the AST-lifted Action Library Vw in a KV-cached prefix replaces repeated code generation with compact select calls; batch register tools 
+
+lets πslow initialize multiple primitives in a single early wakeup. 
+
+• 1-Token Ternary Spotter ( Dspot = 1 ) and 0 ms Reflexes: Offloading continuous monitoring to a sub-second local embodied VLM plus deterministic encoder reflexes keeps πslow idle throughout motion while eliminating blind overruns. 
+
+3.2 Blindfolded Action Library and Front-Loaded Spatial Calibration 
+
+At cold start ( w = 0), the Action Library is empty ( V0 = ∅) and the preemptible executor exposes strictly non-privileged actuation and encoder queries: step ee vel , set gripper (with early convergence exit once finger width stabilizes), should stop , eef pos() , eef quat() , and 
+
+gripper width() . Zero vision or privileged object state is accessible inside any micro-action. 
+
+AST Sandbox and Parameter Lifting. A key empirical obstacle uncovered in early pilots is 
+
+literal fragmentation : even when πslow writes the same 2-line velocity loop across turns, hardcoding task-specific floats causes exact-AST hashing to stall at 0% reuse. Every newly generated micro-action ( gen action or batch register tools ) passes two deterministic stages: 1. Strict AST Sandbox. Each micro-action body must satisfy ≤ 12 non-comment lines, scalar argument types {float, int } with finiteness checks, no imports, no private attribute access or mutation, no nested loops, no vision calls, and a mandatory bounded exit guarded by 
+
+should stop() .2. AST Parameter Lifting and Bounded Promotion. After any error-free execution, a determin-istic operator L : c ↦ → (˜ c, Θ, key) inspects step ee vel : zero-velocity holds canonicalize to 
+
+close gripper hold() / open gripper hold() , while numeric translational literals lift into formal parameters Θ = ( vx , vy , vz ) keyed by gripper mode ( move ee open , move ee closed ,
+
+move ee hold grip ). Entries merge by key = SHA256(AST(˜ c), sorted(Θ)), promote into Vw
+
+after fmin clean executions ( fmin = 2 for cold-start discovery; fmin = 1 for batch-registered queue primitives), stay bounded at Vmax = 16 via frequency-weighted LRU pruning ( < 500-token prefix), and auto-demote if error rate exceeds 50% over ≥ 4 calls. In multi-stage queue tasks, πslow can also batch-register ≤ 12-line encoder-feedback primitives (e.g., proportional 
+
+move to calling only eef pos() and step ee vel ) directly into Vw. We denote the converged library by V∗.
+
+Front-Loaded Spatial Calibration (Slow Early) and Cascade Repair. To execute long queues without privileged object poses, πslow receives both the current stop-boundary observa-tion and the last three executed stop-boundary keyframes (dual-view RGB paired with exact encoder poses and gripper widths), enabling it to infer 3D motion scale, camera parallax, and alignment trends from motion without depth sensors or extra probing wakeups. Using these ob-servations during opening wakeups, πslow self-calibrates workspace geometry purely from RGB and 
+
+eef pos and persists key 3D coordinates into landmarks.json (Mw): (i) workspace geometry :table height ztable , clearance height zclear , container/peg centers, and per-layer stack thickness; 
+
+> 6FlashRUA: Slow-Early, Fast-Late Robot-Use Agents
+
+(ii) grasp-offset compensation : when gripping an off-center rim or handle, recording the grasp-to-center offset δgrasp = pgrasp eef − pobj so downstream placements target pplace eef = ptarget + δgrasp directly; and (iii) self-recorded release coordinates : storing each object’s release pose upon gripper opening so multi-stage tasks (such as re-grasping a previously placed disk in Tower of Hanoi or reusing a calibrated basket center in libero 10 ) dispatch subsequent queues without re-searching visu-ally. If an ABORT or contact reflex halts the queue at item qj , the executor returns the structured 
+
+InterruptReceipt rj = ( ostop , q stop , H j , reason j ) (stop observation, proprioception, executed step count Hj , and termination cause) together with the unexecuted suffix Qw[j + 1 :], allowing πslow to mark affected landmarks stale, update Mw, and cascade-patch all downstream targets in a single recovery wakeup. 
+
+3.3 Quick Preemption: Ternary Spotters, 0 ms Reflexes, and Clock Alignment 
+
+While the executor runs item qj inside an isolated run context (owning its action ID, step counter, and preemption flag so stale verdicts from action k can never halt action k +1), two complementary monitors guard execution: 
+
+4-Frame Ternary Visual Spotter and Keyframe Gates. The Quick Spotter evalu-ates a fixed-size multi-frame context ct: (1) task instruction ℓ and optional Slow-provided 
+
+spotter guidance Gw, (2) a 3-turn receipt summary, (3) active Function Call signature and 
+
+intent brief bj , (4) temporal agentview frames ( Istart , I prev , I agent  
+
+> t
+
+) capturing motion trajectory, and (5) current eye-in-hand wrist frame Iwrist  
+
+> t
+
+plus end-effector displacement ∆ pt. Strict 1-token decoding accepts only GO , PASS , or ABORT (with binary single-action mode mapping STOP →
+
+ABORT ); any timeout or malformed output logs a monitor error and safely halts the arm. Through 
+
+Gw (spotter guidance ), πslow dynamically programs task-specific stopping and hazard criteria in natural language (e.g., permitting normal wrist occlusion during grasps or drawer entry while aborting on obstacle contact or slips), specializing a frozen general-purpose 7B VLM into a task-aware monitor without fine-tuning. For critical sub-stage transitions (e.g., confirming a clean grasp or centered hover), the Slow Planner can attach a lightweight keyframe gate ( γj = spotter ), which queries the local VLM on the before/after frame pair ( ∼0.6–0 .7 s) to pass or abort without waking 
+
+πslow .
+
+Phase-Adaptive Polling and Spotter Backends. Safe stationary holds ( ϕj = hold ) bypass redundant visual polling; moving actions default to fine unless tagged coarse or push . At 20 Hz with calibrated vel clip=0.9 (∼1.0 cm/step), coarse glides check at steps 18 and 30 (maximum step budget Hmax = 42), whereas fine alignment checks every ∆ s = 6 steps up to 18 steps (or up to 26–45 steps in multi-stage queue benchmarks). We evaluate two contrasting Spotter backends: 
+
+• Cloud Hedged Spotter ( gpt-6.2-sol low): dispatches K = 2 parallel workers with per-worker response latencies L1, L 2 per checkpoint under Hedged First-to-Respond , adopting the first valid verdict and canceling the sibling to cut checkpoint tail latency from max( L1, L 2) to min( L1, L 2). 
+
+• Local Embodied Spotter ( BAAI/RoboBrain2.0-7B ): served on a single local GPU with direct 1-token decoding (0 .70 s/call mean latency), supporting both synchronous checkpoint evaluation and non-blocking asynchronous background polling. 
+
+> 7FlashRUA: Slow-Early, Fast-Late Robot-Use Agents
+
+0 ms Proprioceptive Contact Reflexes. Independent of VLM latency, the executor enforces three deterministic encoder guards at every control step: (1) empty grasp : after any closing hold, if gripper width() < 3.0 mm (distinguishing empty shut Panda fingers ≤ 2.5 mm from thin 3 .8–5 .5 mm rims), immediately abort before lifting; (2) proprio slip : during closed-gripper transport ( g > 0.5, step ≥ 2, exempt for push actions), if gripper width() drops below 2 .6 mm, immediately brake and abort; and (3) proprio stall : during active translation ( ∥v∥1 > 0.25, step 
+
+≥ 10), if net end-effector displacement over 10 steps is < 5 mm, immediately brake and abort to prevent wrist-limit grinding. 
+
+Real-Robot Asynchronous Execution vs. Simulator Checkpoint Pausing. On a physical robot operating at fctrl = 20–50 Hz, motion unfolds in real time: the arm never pauses at check-points to wait for the Spotter, gliding continuously while a local sub-second Spotter (or K staggered workers with mean inference latency L, yielding effective polling rate feff = K/L ) evaluates frames asynchronously. Because MuJoCo advances physics far faster than real time, our simulator harness uses deterministic synchronous checkpoint pausing ( sync poll ) strictly as an evaluation device so simulated steps align with Spotter queries ( Texec ,k = Tsim ,k + Tspot wait ,k ). Conversely, physical asynchronous deployment incurs finite motion during inference, governed by the braking inequality: 
+
+Tvisible lead > T capture + Tinfer + Tdispatch + Tbrake , (4) where Tvisible lead is the lead time between visual onset of a target/hazard event and physical overshoot, Tcapture is frame capture latency, Tinfer is Spotter inference time, Tdispatch is command dispatch latency, and Tbrake is actuator braking time. 
+
+3.4 Visual-Spatial Post-Training and Queue-Level RL (PAP-GRPO + HQS) 
+
+While frontier coding models execute FlashRUA training-free, compact open-weight 7B VLMs fail zero-shot 3D metric coordinate regression on randomized tabletop geometries (0 .0% strict success). Because FlashRUA standardizes control into compact JSON Action Queues over a fixed promoted primitive set, the exact same preemptible harness supports a unified two-stage learning pipeline: (1) Joint Visual-Spatial SFT (pairing 3D spatial grounding with Spatial-CoT Action-Queue su-pervision) to calibrate millimeter-accurate perception and reliable multi-turn execution, followed by (2) Preemption-Aware Queue-Level RL (PAP-GRPO + HQS) to compress both Slow Planner wakeups and physical execution steps while preserving calibrated visual grounding. 
+
+Stage 1: Joint Visual-Spatial SFT (3D Grounding + Spatial-CoT Action Queues). 
+
+Direct end-to-end SFT from pixels to 4-decimal action coordinates generalizes poorly across ran-domized disk heights, table elevations, and pad layouts: even a 2–3 cm vertical error in grasp height causes multi-disk lift violations. We resolve this through three tightly coupled design choices: 1. Strict-Filtered Full-Horizon Data Synthesis. Across deterministically randomized training seeds ( seed ≥ 100, strictly disjoint from unseen test layouts), an automated physics-verified oracle generates complete task trajectories spanning three regimes: (a) full-horizon remaining-task queues , supervising every decision state t with the complete remaining plan and action queue from t to the final goal (plus k-partitioned multi-move bundles); (b) fault-injection re-covery , injecting a ∼ 5 cm grasp offset and supervising the corrective full-horizon queue from the post-abort state; and (c) wrist-servoing , hovering with ±2.2 cm XY jitter before relative 
+
+> 8FlashRUA: Slow-Early, Fast-Late Robot-Use Agents
+
+Algorithm 1 FlashRUA Execution Loop (Slow-Early Calibration and Fast-Late Action Queue) 
+
+Require: Task instruction ℓ, initial Action Library V0 (∅ or V∗), Slow Planner πslow , Quick Spotter 
+
+πstop  
+
+> 1:
+
+Reset environment; observe o0; initialize M0 ← ∅ , H0 ← ∅ , G0 ← ∅ , wakeup w ← 0 
+
+> 2:
+
+while episode not done do  
+
+> 3:
+
+Query Slow Planner ( Qw, ∆Mw, Gw) ∼ πslow (Vw, Mw, ℓ, Hw, o w) 
+
+> 4:
+
+Update spatial memory Mw+1 ← M w ∪ ∆Mw; initialize Vw+1 ← V w and register any batch primitives into Vw+1  
+
+> 5:
+
+if Qw = done then  
+
+> 6:
+
+break  
+
+> 7:
+
+end if  
+
+> 8:
+
+for each queued item qj = ( aj , θ j , ϕ j , b j , γ j ) in Qw do  
+
+> 9:
+
+Retrieve fj from Vw+1 (select ) or AST-validate and compile aj .body code ( gen action ) 
+
+> 10:
+
+Run blindfolded fj (θj ) in an isolated run context with 4-frame πstop (·, Gw) and 0 ms reflexes  
+
+> 11:
+
+Collect receipt rj = ( ostop , q stop , H j , reason j ); if gen action succeeded, lift L(fj ) into Vw+1  
+
+> 12:
+
+if reason j ∈ {PASS , completed } or (ϕj = hold and reason j = budget and not 
+
+empty grasp ) then  
+
+> 13:
+
+if γj = spotter and verify keyframe (ostop , b j ) = ABORT then  
+
+> 14:
+
+break (wake πslow with rj and Qw[j + 1 :])  
+
+> 15:
+
+else if γj = slow then  
+
+> 16:
+
+break (planned calibration wakeup)  
+
+> 17:
+
+end if  
+
+> 18:
+
+continue to qj+1 without waking πslow  
+
+> 19:
+
+else  
+
+> 20:
+
+break (preempted by ABORT / 0 ms reflex; return rj and Qw[j + 1 :] to πslow ) 
+
+> 21:
+
+end if  
+
+> 22:
+
+end for  
+
+> 23:
+
+Append executed receipts to Hw+1 ; set ow+1 ← rlast .o stop ; advance w ← w + 1  
+
+> 24:
+
+end while 
+
+eye-in-hand centering ( move delta ) and guarded placement ( descend until contact ). Ev-ery episode is filtered through our strict zero-violation physics evaluator; failed episodes are discarded. 2. Joint 3D Spatial Grounding and Spatial-CoT Queue Supervision. At every decision step t, we emit two aligned supervision records from the same dual-view observation ( Iagent  
+
+> t
+
+, I wrist  
+
+> t
+
+, q t, ℓ ): 
+
+ygrd  
+
+> t
+
+={︁ table z , peg xy , stacks , remaining moves , next move , pick z }︁ , (5) 
+
+yact  
+
+> t
+
+={︁ thought : “ Stacks = . . . ; table z = . . . ; peg xy = . . . ; pick z = . . . ; Plan (N )” ,
+
+queue : Qfull 
+
+> t
+
+}︁ . (6) Equation (5) provides dense 3D visual-spatial calibration (turning the VLM into a metric tabletop ruler), while Eq. (6) vocalizes the grounded coordinates and complete remaining plan inside thought immediately before emitting the full remaining Action Queue Qfull  
+
+> t
+
+.3. Unfreezing the Vision-Language Projector for 3D Spatial Calibration. Adapting only LLM text projections leaves the vision-to-language projector ( visual.merger ) frozen, causing per-sistent 2–3 cm vertical pick z miscalibration and multi-disk rule violations. We therefore 
+
+9FlashRUA: Slow-Early, Fast-Late Robot-Use Agents 
+
+jointly unfreeze visual.merger (modules to save ) and apply LoRA ( r = 64 , α = 128) across both ViT self-attention ( qkv , proj ) and LLM attention/MLP layers, training on paired visual-spatial grounding and pure Spatial-CoT Action-Queue records (20.9k records across 1,086 randomized seeds) to obtain a calibrated local planner πsft .
+
+Stage 2: Freezing Vision and Unified Wakeup/Step Reward for Online RL. Start-ing from the calibrated post-trained policy πref = πsft , we transition to online queue-level RL to simultaneously raise strict success, reduce Slow Planner wakeups Nwake , and shorten physi-cal simulation steps S. A critical stability requirement during RL is freezing the visual encoder and visual.merger (updating only the LLM LoRA parameters, 161 .5M /1.84% of weights, at lr = 5 × 10 −6 with KL regularization βKL = 0 .04), preventing noisy policy-gradient spikes from corrupting Stage-1 3D coordinate calibration. Every trajectory τ (whether sampled online by πθ or synthesized by Hindsight Queue Stitching below) is scored strictly by the same unified, task-agnostic efficiency reward: 
+
+R(τ ) = 1strict (τ )(︂ rsucc + λw ψwake (Nwake ) + λs ψstep (S))︂ 
+
++ λp Pmax + λc∑︂ 
+
+> t
+
+(∆Φ t)α − λvV − λoO − λf I, (7) where 1strict (τ ) gates the completion and efficiency bonuses on strict zero-violation task success, 
+
+ψwake (Nwake ) ∈ (0 , 1] and ψstep (S) ∈ [0 , 1] are strictly decreasing normalized efficiency functions of Slow Planner wakeups Nwake and physical control steps S (e.g., power-law ψwake (Nwake ) = N −γ
+
+> wake
+
+or budget-normalized 1 − Nwake /N max , and horizon-normalized ψstep (S) = max(0 , 1 − S/S max )), 
+
+Pmax ∈ [0 , 1] is maximum task progress, ∆Φ t ≥ 0 is per-wakeup progress gain with superlinear exponent α > 1 (rewarding multi-subgoal progress per wakeup), and ( V, O, I ) count safety/rule violations, off-target placements, and invalid queue outputs. Because both ψwake and ψstep are normalized and scale-free, Eq. (7) transfers across tasks with very different wakeup and hori-zon distributions without retuning to a single step range; in our Tower of Hanoi experiments, we instantiate ψwake (Nwake ) = N −0.7wake , ψstep (S) = max(0 , 1 − S/S max ), ( rsucc , λ w, λ s, λ p, λ c, α ) = (1 .0, 1.0, 0.6, 0.8, 0.4, 1.5), and ( λv, λ o, λ f ) = (0 .15 , 0.10 , 0.10). 
+
+Stage 3: Preemption-Aware Policy GRPO (PAP-GRPO) and Hindsight Queue Stitch-ing (HQS). For each training seed, we sample G parallel rollouts (retaining both failed and winning trajectories) and score each rollout τi via Eq. (7). When Quick Preemption halts a multi-step Action Queue Q = [ q1, . . . , q m] midway at breakpoint item qj∗ , standard episode-level GRPO assigns uniform credit across all tokens in Q, falsely penalizing or rewarding unexecuted suffix items Q[j∗ + 1 :] that never touched physics while failing to isolate the actual failing item qj∗ .PAP-GRPO aligns token-level credit with physical PASS /ABORT execution boundaries via a clipped surrogate objective: 
+
+LPAP-GRPO (θ) = − 1
+
+Z∑︂ i,t,m 
+
+ωt,m (︂ min (︁ ρt,m ˆAt,m , clip( ρt,m , 1−ϵ, 1+ ϵ) ˆAt,m )︁ −βKL DKL (πθ ∥ πref ))︂ , (8) where ρt,m = πθ(yt,m |xt, y t,<m )/π old (yt,m |xt, y t,<m ) and Ai = ( Ri −μgroup )/(σgroup +ε) is the group-standardized advantage. For every queued item qj in a turn halted at qj∗ , its token span receives 
+
+10 FlashRUA: Slow-Early, Fast-Late Robot-Use Agents 
+
+piecewise preemption-aware credit: (ωt,m , ˆAt,m ) = 
+
+⎧⎪⎨⎪⎩
+
+(1 , A i), j < j ∗ (cleanly PASS ed / executed prefix) ,
+
+(1 , min( Ai, 0) − δabort ), j = j∗ (ABORT ed breakpoint penalty) ,
+
+(0 , 0) , j > j ∗ (unexecuted suffix masked) ,
+
+(9) where δabort > 0 ( δabort = 0 .30 in our experiments). Thus, cleanly PASS ed prefix actions keep their full trajectory credit, the exact item that triggered an ABORT receives targeted negative punishment even on a winning episode, and unexecuted suffix tokens contribute zero noisy gradient. While PAP-GRPO sharpens failure credit on sampled rollouts, random exploration alone rarely stumbles upon 1–3 wakeup solutions from a 7-wakeup SFT policy. We therefore pair PAP-GRPO with Hindsight Queue Stitching (HQS), which transforms each strict-winning N -turn rollout ( N ≥
+
+2) into a physically verified, shorter-horizon k-turn trajectory while preserving full lookahead con-sistency and realistic preemption semantics: 1. Random k-Partition Without Train–Inference Truncation Mismatch. HQS samples a tar-get wakeup count k ∼ Uniform {1, . . . , N − 1} and partitions the N executed turns into k
+
+contiguous blocks [ b0, b 1), . . . , [bk−1, b k). Non-final blocks are never truncated at their stop boundary, since truncating a stitched queue to only its executed prefix would create a train– inference mismatch by teaching the planner to stop predicting future moves. For example, given a 3-turn winner executing Turn 1 [ a, b ] (aborted at b, predicted tail [ c, d, e ]), Turn 2 [bnew , f ] (aborted at f , predicted tail [ k, d ]), and Turn 3 [ fnew , o, p, end], sampling k = 2 merges Turns 1–2 into Block 1 while retaining Turn 2’s full original forward-predicted tail [k, d ] (masking only the unexecuted tail [ k, d ] with ω = 0 during updates), and k = 1 merges all turns into one complete queue. 2. Intra-Block Cleanup (Stitched k-Turn Trajectory Only). Leaving all G original sampled roll-outs completely unmodified for PAP-GRPO, HQS cleans only the stitched k-turn candi-date inside each merged block via two operations: (a) Receipt-Grounded Action Tightening :any executed action shortened or altered by an early PASS or ABORT has its step budget or reached target coordinates/deltas tightened from its physical execution receipt; and (b) Op-tional Intra-Block Dead-Turn Pruning ( Unpruned vs. Intra-Pruned ): Unpruned HQS keeps all turns inside each block verbatim, whereas Intra-Pruned HQS removes strictly wasted in-terior turns inside a merged block (e.g., pruning interior aborted b in Block 1 above to yield [a, b new , f, k, d ]) whenever ∆Φ t ≤ 0 and the turn either aborted ( empty grasp /collision ) or performed no gripper hold/release before an absolute transit to . By design, Intra-Pruned 
+
+HQS never removes turns with ∆Φ t > 0, pick/place transitions, obstacle-avoidance detours, or inter-block boundary aborts (t = bend − 1, such as f between Block 1 and Block 2), so preemption wakeups between separate blocks remain physically meaningful. 3. End-to-End MuJoCo Replay Verification with Auto-Fallback. After block construction and intra-block cleanup, the candidate k-turn trajectory is replayed end-to-end in MuJoCo from 
+
+init sim state and accepted only if it passes 1strict = 1 (0 violations, 0 off-peg, 5-step settled). In Intra-Pruned mode, if pruning causes replay to fail (e.g., a downstream relative move depended on the pruned pose), HQS automatically falls back to replaying the Unpruned 
+
+blocks, guaranteeing zero invalid stitched trajectories. 4. Retaining All Original Rollouts in a Unified (G + c) GRPO Group. Because HQS only synthesizes positive shorter-horizon paths and cannot teach failure avoidance on its own, we 
+
+> 11 FlashRUA: Slow-Early, Fast-Late Robot-Use Agents
+
+Algorithm 2 FlashRUA Post-Training and Queue-Level RL ( Joint Visual-Spatial SFT →
+
+PAP-GRPO + HQS )
+
+Require: Base VLM π0, strict-filtered training seeds Strain , RL steps TRL , group size G, HQS option prune ∈ { False , True } 
+
+> 1:
+
+Stage 1 (Joint Visual-Spatial SFT): Collect strict 0-violation episodes on Strain emit-ting paired 3D grounding ygrd  
+
+> t
+
+(Eq. (5)) and Spatial-CoT queues yact  
+
+> t
+
+(Eq. (6)). Unfreeze 
+
+visual.merger + LoRA ( r = 64) on ViT qkv/proj and LLM layers to obtain calibrated πsft . 
+
+> 2:
+
+Stage 2 (RL Init): Initialize πθ ← πsft , πref ← πsft ; freeze visual encoder and visual.merger 
+
+(train LLM LoRA only).  
+
+> 3:
+
+for step = 1 , . . . , T RL do  
+
+> 4:
+
+Sample seed s ∈ S train ; collect G parallel rollouts {τi}Gi=1 , recording init sim state and exact PASS /ABORT receipts; score each τi via Eq. (7).  
+
+> 5:
+
+Bhqs ← ∅  
+
+> 6:
+
+for each strict-winning rollout τi with N ≥ 2 active turns do  
+
+> 7:
+
+Sample k ∼ Uniform {1, . . . , N − 1} and partition [0 , N ) into k contiguous blocks; preserve full forward tails on non-final blocks.  
+
+> 8:
+
+Tighten executed actions in the stitched blocks from PASS /ABORT receipts; if prune =True, prune wasted interior turns inside merged blocks (keeping inter-block boundaries 
+
+t = bend − 1 intact).  
+
+> 9:
+
+Replay candidate k-turn trajectory from init sim state in MuJoCo; if 1strict = 1, score via Eq. (7) and add to Bhqs (else if prune = True, fall back to unpruned replay).  
+
+> 10:
+
+end for  
+
+> 11:
+
+Compute unified GRPO mean/std ( μ, σ ) jointly over all G + |B hqs | rewards; update πθ with Eqs. (8)–(9) (breakpoint blame on qj∗ , unexecuted suffix mask ω = 0).  
+
+> 12:
+
+end for 
+
+keep all G original sampled rollouts (both failed rollouts and original N -wakeup winners) alongside the c verified HQS paths in a single GRPO group, scoring every trajectory with the exact same Eq. (7) using its true wakeups Nwake and true replayed steps S. Under shared normalization ( μgroup , σ group ), failed rollouts provide negative failure and abort credit via PAP-GRPO, original N -wakeup winners retain positive advantage to protect success rate, and verified k-wakeup shorter-step HQS paths earn strictly higher positive advantage to drive monotonic wakeup and step compression. 
+
+4 Experimental Setup 
+
+We evaluate FlashRUA across four complementary benchmark families under a unified non-privileged contract: (1) a 5-generation progressive study on a long-horizon 7-move physical 3-disk Tower of Hanoi benchmark (Table 1) quantifying training-free slow-early, fast-late wakeup compression ( Gemini-4-Argon Slow Planner); (2) cross-benchmark zero-shot transfer of the full Action-Queue harness to long-horizon libero 10 and official RoboSuite 1.4.1 precision assembly tasks (Table 2); (3) a controlled 10-task libero spatial single-action binary-stop component study (Table 3, m = 1, gpt-6.2-astra Slow Planner); and (4) a deterministically randomized flexible Tower of Hanoi post-training and RL benchmark (Table 4) evaluating Joint Visual-Spatial SFT and online PAP-GRPO + HQS ( Unpruned vs. Intra-Pruned ) on a local 7B planner (RoboBrain2.0-7B ) over unseen test layouts ( seed=1..12 ). 
+
+> 12 FlashRUA: Slow-Early, Fast-Late Robot-Use Agents
+
+Strictly Non-Privileged Contract and Benchmark Protocols. Across all three benchmark families, FlashRUA operates under strictly non-privileged observations and actuation: (i) Provided inputs : two 256 × 256 RGB views ( agentview with world-axis border labels -x/+x/-y/+y , and eye-in-hand wrist with a hollow center alignment reticle), robot encoder proprioception ( eef pos ,
+
+eef quat , and gripper qpos ), and low-level normalized OSC POSE velocity deltas ( step ee vel ,
+
+set gripper ); (ii) Excluded privileged information : no ground-truth 3D object poses, depth maps, segmentation masks, pre-built IK or privileged object-pose move to controllers, pre-trained VLA/WAM weights, demonstrations, or hand-coded task primitives ( pick , place ). In the multi-stage Action-Queue benchmarks (Tables 1–2), any proportional move to primitive is synthesized by the Slow Planner itself as a ≤ 12-line AST-sandboxed loop calling only step ee vel and robot-internal encoder eef pos() .
+
+Single-Action Binary-Stop Component Study Protocol (libero spatial ). To isolate pure visual stopping and AST-lifted tool reuse without Action Queues ( m = 1), we evaluate on all 10 tasks ( T0 –T9 , initial-state index 0) of the official libero spatial suite using its unmodified 
+
+OffScreenRenderEnv and check success() predicates. All matched methods use the exact same Slow Planner ( gpt-6.2-astra at medium reasoning effort via Codex), identical prompt calibration (empirically calibrated OSC POSE displacement ∼0.011 |v| m/step per translational axis for normal-ized velocity magnitude |v|, and rim-held object centering over the target plate), 400-step episode budget, and vel clip=0.9 . Under library capacity Vmax = 16, AST Parameter Lifting naturally converges from V = ∅ on T0 –T4 to three general primitives ( move ee open , close gripper hold ,
+
+move ee closed ). During evaluation, each task in the tool-reuse methods receives its own task-local writable copy of V∗ (so it may still generate and promote new tools without cross-task leakage), and runs execute at matched ≤ 5-task wave concurrency to prevent API-queue distortion. We compare five single-action ( m = 1) configurations spanning the horizon–latency and binary-stop design space: 
+
+• B0: Long-Horizon CaP (60-step open-loop scripts, gen only, no external stop() , unmatched 5-task reference on T0 –T4 with 300-step budget and vel clip=0.6 ): tests whether long open-loop scripts avoid mid-execution overruns. 
+
+• B1: Step-Wise RUA (8-step fixed horizon, gen only, stateless per-turn planning, 0 promoted tools): matches the standard h = 8 action-chunking scale on 20 Hz LIBERO ( ∼0.4 s per chunk), giving the Planner frequent visual replanning at high serial code-generation cost. 
+
+• B2: Clock-Only RUA (12-step fixed clock, persistent multi-turn thread, retained V∗, no visual Spotter): EgoOddball [37] duration-confound control isolating adaptive visual stopping from Function-Call reuse and persistent planner threads. 
+
+• Single-Action Binary Stop (Cloud Spotter: gpt-6.2-sol ): persistent planner thread, retained 
+
+V∗, phase-adaptive polling, and K = 2 hedged cloud gpt-6.2-sol binary Spotters (no Action Queues). 
+
+• Single-Action Binary Stop (Local Spotter: RoboBrain2.0-7B ): identical single-action proto-col, replacing the cloud Spotter with a single local GPU BAAI/RoboBrain2.0-7B embodied Spotter using the 5-item fixed-size context. We report Success Rate (counts), pooled Action Selection Rate (total select calls divided by total select plus gen calls summed across tasks in each split), Planner Turns, Planner Wall-Clock 
+
+> 13 FlashRUA: Slow-Early, Fast-Late Robot-Use Agents
+
+Time (s), End-to-End Episode Wall-Clock Time (s) including failures, and Logged Spotter Monitor Errors summed over total checkpoint checks. 
+
+Flexible Randomized Tower of Hanoi Post-Training and RL Protocol. To test general-ization beyond fixed tabletop layouts, we build a deterministically seeded ( seed ) Tower of Hanoi suite that randomizes all six ordered (start peg , goal peg) pairs across {A, B, C }, per-disk widths and independent heights, pad sizes/colors/non-overlapping 2D positions, and table height table z .Success is verified by a strict physics evaluator requiring MuJoCo contact verification (bottom disk on goal pad, disk-on-disk stacking, zero gripper contact), two-sided cumulative z-bounds, upright-ness ( R22 ≥ 0.95), static velocity thresholds, gripper clearance ≥ 5 cm held for 5 consecutive settling steps, zero multi-disk lift cheats, zero contact-grounded larger-on-smaller violations, and zero off-peg placements. Unseen test layouts seed=1..12 are strictly excluded from all training data ( seed 
+
+≥ 100). All 7B post-training and RL runs share the same six promoted primitives ( transit to ,
+
+move to , move delta , descend until contact , close gripper hold , open gripper hold ) and deterministic 0 ms contact reflexes ( empty grasp , collision ) without landmarks.json or an ex-ternal visual Spotter, isolating the contribution of visual-spatial SFT and queue-level RL under a clean 4-GPU DDP protocol ( G = 8 rollouts/step, 1400-step episode budget). 
+
+5 Experimental Results 
+
+5.1 Training-Free Amortization on Physical 3-Disk Tower of Hanoi 
+
+To test how far front-loaded spatial calibration and ternary ( GO /PASS /ABORT ) Action Queues com-press Slow Planner wakeups on a long-horizon multi-step task without privileged object state, we build a MuJoCo Franka Panda 3-disk Tower of Hanoi benchmark (3 rigid-body square disks of widths 6.2, 4.8, and 3.4 cm across three pegs spaced 18 cm apart, requiring 7 optimal pick-and-place transfers under real collisions and rule-violation checks, 1000-step horizon, Gemini-4-Argon Slow Planner + local RoboBrain2.0-7B Spotter, starting from V0 = ∅). Table 1 traces five progressive configurations: (1) the Single-Action cold-start baseline solves the full 7-move task on the first run (964 steps, 95.1% tool reuse, 0 Spotter errors), but spends 92.2% of its 1708.7 s wall time on 82 individual Slow Planner wakeups; (2) naive Open-Loop Queue execution cuts wakeups to 28 and wall time to 743.3 s, yet short fixed-step primitives bypass the Spotter (only 24 checks across 120 actions), causing cumulative drift and failure at the 120-action cap; (3) adding encoder-feedback 
+
+move to primitives and 0 ms contact reflexes ( Proprio Queue ) restores clean millimeter-accurate stacking while cutting wakeups by 8.2 × (10 wakeups, 512.5 s); (4) adding 4-frame temporal Spotter inputs and multi-frame Planner keyframes ( Multi-Frame Sync ) compresses wakeups to 5 (16.4 × vs. Single-Action) and wall time to 304.9 s (5.60 × speedup) with zero aborts or slips; and (5) enabling non-blocking async Spotter polling, early-exit gripper convergence, and an all-in calibrated queue for Moves 2–7 ( Async Unthrottled ) solves in 275.5 s (6.20 × speedup) and 799 sim steps, executing 50 queued primitives (Moves 2–7 nonstop) in 28 s with only 33.7 s total execution wall time. Un-der unthrottled faster-than-real-time MuJoCo stepping in Async Unthrottled , most in-flight 600 ms async Spotter queries cancel when short primitives finish in 150–300 ms (yielding 1 completed async Spotter call vs. 92 synchronous checks in Multi-Frame Sync ); consequently, Multi-Frame Sync (5 wakeups, 304.9 s, 92 visual checks, 0 runtime errors) is our clean visual-monitored queue benchmark, whereas Async Unthrottled (275.5 s, 33.7 s exec) illustrates upper-bound execution throughput un-der unthrottled simulation and motivates real-time 20 Hz pacing tests. 
+
+> 14
+
+FlashRUA: Slow-Early, Fast-Late Robot-Use Agents 
+
+Table 1: Progressive ablation on physical 3-disk Tower of Hanoi in MuJoCo (Franka Panda, 1000-step horizon, cold-start V0 = ∅, local RoboBrain2.0-7B Spotter). Wakeups count Slow Planner invocations (Nwake ); Turns count executed micro-actions ( Nact ).                                                                 
+
+> Configuration Key Mechanism Added Solved Wakeups Turns Sim Steps Planner (s) Exec+Spot (s) Total Wall (s) Single-Action Single-action binary Spotter (cold-start baseline) ✓82 82 964 1575.6 133.1 1708.7 + Open-Loop Queue Action queue + batch register (bypassed Spotter) ×28 120 824 674.4 68.9 743.3 + Proprio Queue +eef pos move to + 0 ms contact reflexes ✓10 67 925 389.0 123.5 512.5 + Multi-Frame (Sync) + 4-frame Spotter + multi-frame Slow keyframes ✓557 858 186.1 118.8 304.9 + Async (Unthrottled) + async Spotter + early-exit grip + all-in queue ✓563 799 241.8 33.7 275.5 0200 400 600 800 1000 Episode Progress (Simulation Steps, 20 Hz) 010 20 30 40 50 60 70 80 Cumulative Slow Planner Wakeups
+> 670-step nonstop calibrated queue (Moves 2 –7, 50 actions)
+> (a) Cumulative Wakeups vs. Control Steps
+> Hanoi Single-Action (82W) libero_10 T0 Step-Wise B1 (46W) libero_10 T0 FlashRUA (13W) Hanoi Proprio Queue (10W) Hanoi Multi-Frame Sync (5W) Hanoi Async Unthrottled (5W)
+> W1 W2 W3 W4 W5 Slow Planner Wakeup Index 0100 200 300 400 500 600 700 Sim Steps Executed per Wakeup
+> 17 110 237 241 253 14 28 86 670 Slow-Early (Calibrate: 14 –110 steps/W)
+> Fast-Late (Amortized: 237 –670 steps/W)
+> (b) Inter-Wakeup Step Interval: Slow-Early →Fast-Late
+> Hanoi Single-Action mean (11.8 steps/W) libero_10 Step-Wise B1 mean (7.9 steps/W) Hanoi Multi-Frame Sync (5W) Hanoi Async Unthrottled (W1 –W4)
+
+Figure 2: Empirical Slow-Early, Fast-Late wakeup dynamics. (a) Cumulative Slow Planner wakeups vs. 20 Hz control steps across Hanoi and libero 10 T0. (b) Simulation steps executed per wakeup on Tower of Hanoi, expanding from 14–110 steps during early calibration to 237–670 steps in late amortized queues. 
+
+Slow-Early, Fast-Late Temporal Dynamics (Wakeup Frequency and Inter-Wakeup Step Intervals). Figure 2 directly quantifies how FlashRUA shifts Slow Planner invocation frequency over the course of an episode: (1) without Action Queues, Single-Action Hanoi wakes at a flat rate from start to finish (39 wakeups in the first half at 12.5 steps/wakeup vs. 43 wakeups in the second half at 11.1 steps/wakeup, 1.0 action/wakeup), and libero 10 T0 Step-Wise B1 stays flat at 7.9 steps/wakeup across all 46 wakeups; (2) in visual-monitored Multi-Frame Sync , inter-wakeup intervals expand 14.9 × from early calibration (Wakeup 1: 17 steps, 1 action; Wakeup 2: 110 steps, 8 actions) to late amortized queues (Wakeups 3–5: 237, 241, and 253 steps, 16 actions each), dropping late-episode wakeup frequency to 0.40 wakeups per 100 steps (a 21.5 × reduction vs. Single-Action); (3) in Async Unthrottled , the first 16.0% of control steps (steps 0–128) absorb 60% of wakeups (3/5, intervals 14, 28, and 86 steps; 61.5% of total planner wall time), after which Wakeup 4 executes 670 continuous control steps (50 micro-actions, Moves 2–7 nonstop) before a 1-step final verification; and (4) the same pattern holds on multi-object libero 10 T0, where FlashRUA transitions from short opening calibration wakeups (16–25 steps/wakeup, 1 action each across steps 0–79) to calibrated multi-action queues spanning 42–77 steps/wakeup (3–4 actions each). 
+
+5.2 Cross-Benchmark Zero-Shot Generalization on libero 10 and RoboSuite 1.4.1 
+
+To verify whether the same Action-Queue architecture transfers zero-shot to multi-object, ar-ticulated, and 6-DoF precision assembly benchmarks without demonstrations or pre-built skills, we evaluate representative hard tasks from official libero 10 (LIBERO-Long, 520-step horizon) and RoboSuite 1.4.1 (500-step horizon, vel clip=0.65 , cold-start V0 = ∅, Gemini-4-Argon 
+
+15 FlashRUA: Slow-Early, Fast-Late Robot-Use Agents 
+
+Table 2: Cross-benchmark zero-shot transfer on libero 10 and RoboSuite 1.4.1 ( Gemini-4-Argon ,
+
+vel clip=0.65 ) against matched Default Step-Wise RUA (8-step, gen only, no queues or Spotter). FlashRUA starts cold ( V0 = ∅) with local RoboBrain2.0-7B .                                                                                         
+
+> Default Step-Wise RUA (8-step) FlashRUA (Action Queue + Spotter) Suite Task (Manipulation Challenge) Solved Wakeups Wall (s) Solved Wakeups Turns Wall (s) Select / Err
+> libero 10 T0: Alphabet soup + tomato sauce in basket ✓46 971.0 ✓13 (3.54 ×)25 431.4 (2.25 ×)100.0% / 0/25
+> libero 10 T2: Turn on stove + moka pot on burner ✓37 709.5 ✓13 (2.85 ×)16 323.1 (2.20 ×)100.0% / 0/11 RoboSuite 1.4.1 NutAssemblySquare (6-DoF nut on peg) ✓17 344.8 ✓10 (1.70 ×)13 359.5 (0.96 ×)100.0% / 0/9 RoboSuite 1.4.1 Door (lever unlatch + swing open) ✓17 361.7 ✓10 (1.70 ×)11 335.6 (1.08 ×)72.7% / 0/2 RoboSuite 1.4.1 ToolHang (frame slot + wrench hang) ×63 1614.9 ×19 (3.32 ×)27 427.7 (3.78 ×)100.0% / 0/6
+> Mean across All 5 Tasks (4/5 Solved Both) 4/5 36.0 800.4 4/5 13.0 (2.77 ×)18.4 375.5 (2.13 ×)96.7% / 0/53 Mean on Long-Horizon libero 10 (T0, T2) 2/2 41.5 840.2 2/2 13.0 (3.19 ×)20.5 377.3 (2.23 ×)100.0% / 0/36
+
+Slow Planner) alongside a matched Default Step-Wise RUA baseline (same Slow Planner, non-privileged RGB/encoder inputs and budgets, 8-step fixed horizon, gen only, no Action Queues, no landmarks.json , and no visual Spotter). Table 2 reveals a clear horizon-scaling amortization pattern: (1) on long-horizon libero 10 , FlashRUA solves both dual-object basket packing ( T0 ,reusing calibrated basket coordinates for the second can, 505 steps, 0/25 Spotter errors) and articulated stove-knob turning plus moka-pot placement ( T2 , registering rotate yaw to turn the burner on and clearing the handle/spout at 90 ◦ yaw, 343 steps, 0/11 Spotter errors) while cutting Slow Planner wakeups by 3.54 × (46 → 13) and 2.85 × (37 → 13) and wall-clock time by 2.25 ×
+
+(971.0 s → 431.4 s) and 2.20 × (709.5 s → 323.1 s); (2) on shorter single-stage official RoboSuite 1.4.1 tasks, adding eef quat() and initial pre-flight orientation checks solves NutAssemblySquare 
+
+(297 steps, 0 slips, 0 empty grasps, 100.0% tool reuse) and articulated Door unlatching/opening (242 steps, 0/2 Spotter errors) with 1.70 × fewer wakeups (17 → 10) and near-parity wall time (359.5 s vs. 344.8 s on NutAssemblySquare ; 335.6 s vs. 361.7 s on Door ), reflecting the front-loaded 
+
+slow-early calibration cost on short horizons; and (3) on two-stage 6-DoF ToolHang , both methods exhaust the 500-step budget, with FlashRUA achieving clean 67.5 ◦-yaw grasping and 90 ◦ vertical pitching of the L-frame within 5 mm of the 10 mm green slot in 3.32 × fewer wakeups and 3.78 ×
+
+less wall time (427.7 s vs. 1614.9 s), highlighting sub-centimeter single-view foreshortening after horizontal wrist pitching as a concrete failure boundary. Across all five tasks, FlashRUA reduces mean wakeups by 2.77 × (36.0 → 13.0) and mean wall time by 2.13 × (800.4 s → 375.5 s) with 96.7% pooled tool selection (0% for Step-Wise RUA) and 0/53 Spotter monitor errors. 
+
+5.3 Component Study: Single-Action Binary Visual Stopping on libero spatial 
+
+To isolate pure step-level visual stopping and AST-lifted tool reuse without Action Queues ( m = 1, binary GO /STOP ), Table 3 compares fixed-horizon baselines against cloud and local Quick Spotters across all 10 libero spatial tasks: 1. Local embodied Spotter delivers the strongest single-action accuracy–latency trade-off. Across the 10-task suite, single-action binary stopping with local RoboBrain2.0-7B achieves the highest observed success rate (60.0%, 6/10), tripling Step-Wise RUA B1 and outperforming both B2 Clock-Only and Cloud Spotter by +10 percentage points. Compared with B1 (which differs simultaneously in tool library, persistent thread, and stopping horizon), the combined single-action stack cuts planner turns by 1.82 ×, planner wall time by 2.04 ×, and end-to-end episode time by 3.15 ×, while running 1.92 × faster than Cloud Spotter with zero runtime monitor failures (0/290 timeouts, crashes, or parse errors; distinct from visual false-stop accuracy). By contrast, B0 Long-Horizon CaP fails all five reference tasks under 60-step open-loop execution. 
+
+16 FlashRUA: Slow-Early, Fast-Late Robot-Use Agents 
+
+Table 3: Single-action binary visual stopping ( m = 1, no Action Queues) on all 10 libero spatial tasks (gpt-6.2-astra , 400 steps, vel clip=0.9 ). Cells report outcome ( ✓/×), turns (T), and wall time (s); bottom rows give split success and pooled selection/error rates.                                                                                                                                   
+
+> Task / Metric Bowl Location / Summary Statistic B1: Step-Wise B2: Clock-Only Binary Stop (Cloud: gpt-6.2-sol )Binary Stop (Local: RoboBrain2.0-7B )T0 between the plate and the ramekin ×(50T, 1071.0 s) ✓(10T, 117.0 s) ×(18T, 630.0 s) ✓(15T, 424.0 s) T1 next to the ramekin ×(20T, 902.8 s) ×(16T, 550.0 s) ✓(16T, 575.9 s) ×(34T, 449.6 s) T2 from table center ✓(29T, 1626.7 s) ×(15T, 205.1 s) ×(10T, 353.1 s) ✓(13T, 201.3 s) T3 on the cookie box ×(50T, 2041.3 s) ✓(12T, 242.1 s) ✓(21T, 1015.1 s) ✓(24T, 509.7 s) T4 in the top drawer of the wooden cabinet ×(50T, 2283.6 s) ×(35T, 971.6 s) ✓(30T, 1338.4 s) ×(39T, 1028.0 s) T5 on the ramekin ×(50T, 1515.3 s) ×(15T, 326.6 s) ✓(10T, 326.3 s) ×(12T, 129.0 s) T6 next to the cookie box ×(35T, 669.8 s) ✓(11T, 147.8 s) ✓(11T, 320.7 s) ✓(10T, 138.1 s) T7 on the stove ✓(35T, 1240.5 s) ✓(10T, 197.8 s) ×(35T, 1328.0 s) ✓(14T, 162.7 s) T8 next to the plate ×(17T, 723.6 s) ✓(12T, 218.1 s) ×(15T, 1073.5 s) ✓(14T, 476.7 s) T9 on the wooden cabinet ×(50T, 1361.0 s) ×(34T, 402.4 s) ×(38T, 1256.6 s) ×(37T, 750.7 s)
+> Success Rate (Seen T0–T4 / Unseen T5–T9 / ALL) 20.0% / 20.0% / 20.0% (2/10) 40.0% / 60.0% / 50.0% (5/10) 60.0% / 40.0% / 50.0% (5/10) 60.0% /60.0% /60.0% (6/10)
+> Mean on Solved Tasks (Turns, Wall) 32.0T, 1433.6 s 11.0T, 184.6 s 17.6T, 715.3 s 15.0T, 318.7 s Mean on Failed Tasks (Turns, Wall) 40.2T, 1321.1 s 23.0T, 491.1 s 23.2T, 928.2 s 30.5T, 589.3 s Overall Mean across All 10 Tasks (Turns, Planner, Wall) 38.6T, 463.9 s, 1343.6 s 17.0T, 158.3 s, 337.9 s 20.4T, 223.4 s, 821.7 s 21.2T, 227.0 s, 427.0 s Pooled Action Selection Rate / Logged Spotter Errors 0.0% / – 100.0% / – 99.5% / 0/280 100.0% /0/290
+> Unmatched reference: B0 Long-Horizon CaP (60-step open-loop, 300 steps, vel clip=0.6 , T0–T4) scores 0.0% (0/5), 5.2T, 112.8 s planner, 155.9 s wall.
+
+2. Moving the Spotter to local GPU removes the cloud Spotter wait bottleneck. Under Mu-JoCo’s synchronous checkpoint evaluation, pausing for cloud gpt-6.2-sol averages 7.42 s per recorded decision, accumulating 207.8 s/task of estimated synchronous wait (25.3% of episode time). Serving RoboBrain2.0-7B locally cuts mean decision latency by 10.6 × (to 0.70 s/call) and lowers estimated synchronous wait by 10.2 × (to 20.4 s/task). On a physical robot moving at 20–50 Hz real-time speed, this simulator checkpoint pause is avoided because the Spotter evaluates asynchronously while the arm glides. 3. Natural 3-tool convergence generalizes zero-shot to unseen spatial tasks. AST Parameter Lift-ing converges from an empty library to three translational/gripper primitives ( move ee open ,
+
+close gripper hold , move ee closed ), sustaining 99.5% pooled selection for Cloud Spotter (198/199 actions; generating a one-off rotate open gripper action on top-drawer T4) and 100.0% for both B2 and Local Spotter across seen ( T0 –T4 ) and unseen ( T5 –T9 ) splits. 4. Clock-only control analysis and complementary Spotter coverage. Equipped with our AST-lifted tool library, persistent planner thread, and calibrated metric scale, B2 Clock-Only forms a strong static-tabletop control with the lowest mean episode time (337.9 s). Local binary stopping ( RoboBrain2.0-7B ) solves every task B2 solves plus T2, while taking 89.1 s/task longer overall: logged planner time explains 68.8 s (77%) of that gap and estimated local Spotter time accounts for the remaining 20.4 s (23%). Cloud Spotter and Local Spotter exhibit complementary task strengths: Cloud Spotter solves T1, T4, and T5 where B2 and Local Spotter fail, whereas Local Spotter solves T0, T2, T7, and T8 where Cloud Spotter fails, covering 9/10 tasks in union (all except T9, the elevated wooden cabinet task). 
+
+5.4 Joint Visual-Spatial SFT and Queue-Level RL on Randomized Tower of Hanoi 
+
+Table 4 evaluates our post-training and RL pipeline on unseen randomized layouts ( seed=1..12 ,1400-step budget, max 16 wakeups) using local RoboBrain2.0-7B as the Slow Planner: 1. Joint Visual-Spatial SFT unlocks millimeter-accurate 7B control on unseen randomized lay-outs. Base RoboBrain2.0-7B achieves 0 .0% (0/12) strict success and 0 .000 mean max progress under both greedy (20 .6% format valid, 15 .75 wakeups) and sampled ( T = 0 .6, p = 0 .92; 28 .7% format valid, 16 .0 wakeups) decoding. After Joint Visual-Spatial SFT on 20.9k pure Spatial-CoT + 3D grounding records across 1,086 randomized seeds (unfreezing visual.merger with ViT/LLM LoRA r = 64), strict 0-violation success jumps to 50 .0% (6/12) under greedy de-coding (100 .0% format valid, 11 /12 zero off-peg, 7 .0 winning wakeups, 1049 .3 winning steps) 
+
+17 FlashRUA: Slow-Early, Fast-Late Robot-Use Agents 
+
+Table 4: Joint Visual-Spatial SFT and queue-level RL on randomized 3-disk Tower of Hanoi (local 
+
+RoboBrain2.0-7B , unified SGLang 1.0.0 evaluation on unseen seed=1..12 , 1400 steps, max 16 wakeups).                                               
+
+> Model / Training Stage Strict Success Max Progress Valid JSON Wakeups (Win) Steps (Win) Success ( ≤5 / ≤8 Wakeups) 1-Wakeup Success Base RoboBrain2.0-7B (greedy / T= 0 .6) 0.0% / 0.0% 0.000 20.6% / 28.7% ––0.0% / 0.0% 0.0%
+> + Joint Visual-Spatial SFT (greedy) 50.0% (6/12) 0.845 100.0% 7.0 1049.3 0.0% / 50.0% 0.0%
+> + Joint Visual-Spatial SFT (T= 0 .6) 66.7% (8/12) 0.976 100.0% 7.0 1054.1 0.0% / 66.7% 0.0%
+> + PAP-GRPO + HQS (online RL) Online strict success 23.8% →51.2% (8 rollouts/step); aborts 3.08 →1.50; winning wakeups 7 →4; winning steps 1070 →984
+
+and 66 .7% (8/12) under matched sampling ( T = 0 .6; 97 .6% max progress, 100 .0% format valid, 7 .0 winning wakeups, 1054 .1 winning steps). All strict wins require 7 .0 wakeups on average (0 .0% succeed within 5 wakeups), motivating online RL to compress wakeup count and execution steps. 2. Unified-Reward PAP-GRPO + HQS online compression and replay verification. Initialized from the calibrated SFT planner with vision/ merger frozen (lr = 5 ×10 −6, βKL = 0 .04), online PAP-GRPO + HQS improves both reliability and efficiency under the unified wakeup- and step-efficiency reward (Eq. (7)). Across online rollouts ( G = 8 rollouts per step, T = 0 .75), 10-step rolling strict zero-violation success climbs from 23 .8% (Steps 1–10) to 40 .0%–43 .8% (Steps 11–20) and 51 .2% (Steps 21–30), reaching 8 /8 zero-violation completions on individual training seeds while mean aborts per episode halve from 3 .08 → 1.50 under tight KL control (max KL = 0 .0127 with intra-block pruning). Simultaneously, model-generated winning wake-ups compress monotonically from 7 → 6 → 5 → 4, while mean winning physical steps drop from 1070 .3 → 1041 .8 (down to 984 steps on winning rollouts). Across 74 observed RL winning rollouts, 31% contain aborted turns and 58% contain zero-progress turns (81 /566 = 14 .3% of turns); in a controlled MuJoCo replay test ( seed=3 with an injected empty-grasp turn, 1,031 original steps), unpruned stitching aborts at step 172 ( replay ok=False ), whereas 
+
+Intra-Block Pruned HQS passes end-to-end replay in 997 steps ( replay ok=True ). 
+
+6 Limitations and Conclusion 
+
+Limitations and Future Work. Four concrete boundaries frame our current results. First, single-seed evaluation across the 10 libero spatial tasks yields a descriptive 1-task margin over B2 (6/10 vs. 5/10), and additional controlled ablations (comparing AST-lifted discovery against hand-authored primitive sets, step-level preemption against action-boundary stopping, exact-AST hashing against parameter lifting, and multi-seed or dynamic-disturbance trials) are needed for full statistical and causal isolation. Second, our simulator harness pauses at checkpoints ( sync poll )to align with MuJoCo’s accelerated physics clock (and unthrottled async polling in Async Un-throttled outpaces 600 ms VLM inference); physical validation on a real-time 20–50 Hz robot under continuous asynchronous gliding, dynamic target shifts, and grasp slips is required to measure real-world reactive braking. Third, while eef quat() enables zero-shot 6-DoF orientation control on NutAssemblySquare and Door , automatic AST parameter lifting currently canonicalizes trans-lational literals and stationary holds rather than general quaternion-target loops, and single-view foreshortening under 90 ◦ wrist pitches ( ToolHang ) remains challenging. Fourth, our 7B post-training and RL experiments currently operate on the randomized Tower of Hanoi suite with 0 ms contact reflexes (omitting landmarks.json and visual Spotter preemption during RL rollouts); extending PAP-GRPO + HQS to multi-benchmark training with live visual Spotter preemption remains important next-stage work. 
+
+18 FlashRUA: Slow-Early, Fast-Late Robot-Use Agents 
+
+Conclusion. Framing Robot-Use Agents around the slow-early, fast-late regime resolves the horizon–latency dilemma across both training-free frontier execution and learned local 7B control. At the harness level, pairing front-loaded spatial calibration and an AST-lifted Action Library with multi-step Action Queues, ternary ( GO /PASS /ABORT ) local visual monitoring, and 0 ms propriocep-tive contact reflexes replaces both slow step-by-step code generation and brittle open-loop scripts with amortized, preemptible execution. At the learning level, Joint Visual-Spatial SFT lifts a lo-cal 7B planner from 0 .0% to 50 .0% greedy (66 .7% sampled) strict 0-violation success on unseen randomized Tower of Hanoi layouts, while Preemption-Aware Policy GRPO (PAP-GRPO) with Hindsight Queue Stitching (and optional intra-block dead-turn pruning) optimizes both wakeup count and physical execution steps under a unified reward. Together, FlashRUA provides an end-to-end harness + post-training + RL foundation for fast, reliable long-horizon Robot-Use Agents. 
+
+References 
+
+[1] Moo Jin Kim, Karl Pertsch, Siddharth Karamcheti, Ted Xiao, Ashwin Balakrishna, Suraj Nair, Rafael Rafailov, Ethan Foster, Grace Lam, Pannag Sanketi, et al. Openvla: An open-source vision-language-action model. In Conference on Robot Learning (CoRL) , 2024. [2] Kevin Black, Noah Brown, Danny Driess, Adnan Esmail, Michael Equi, Chelsea Finn, Niccolo Fusai, Lachy Groom, Karol Hausman, Brian Ichter, et al. π0: A vision-language-action flow model for general robot control. In Robotics: Science and Systems (RSS) , 2025. [3] NVIDIA. Gr00t n1: An open foundation model for generalist humanoid robots. arXiv preprint arXiv:2503.14734 , 2025. [4] CaP-X Team. Cap-x: A framework for benchmarking and improving coding agents for robot manipulation. In International Conference on Machine Learning (ICML) , 2026. arXiv:2603.22435. [5] Bince Qu et al. Roboharness: Minimal coding harness, general robot agents. arXiv preprint arXiv:2610.14018 , 2026. [6] CaPtain Team. Captain: Post-training open robot-use agents with a physics critic. arXiv preprint arXiv:2610.40799 , 2026. [7] RoboUniverse Team. Robouniverse-10k: Toward the scaling era of agentic robotics via real-to-sim environments. arXiv preprint arXiv:2611.31002 , 2026. [8] Guanzhi Wang, Yuqi Xie, Yunfan Jiang, Ajay Mandlekar, Chaowei Xiao, Yuke Zhu, Linxi Fan, and Anima Anandkumar. Voyager: An open-ended embodied agent with large language models. arXiv preprint arXiv:2305.16291 , 2023. [9] Z. Wang et al. Lifelong robot library learning: Bootstrapping composable and generalizable skills for embodied control with language models. arXiv preprint arXiv:2406.18746 , 2024. [10] ASPIRE Team. Aspire: Agentic /skills discovery for robotics. arXiv preprint arXiv:2607.00272 , 2026. [11] Zexi Li et al. Racap: Agentic reasoning, acting, and coding as policies for evolvable robot learning. arXiv preprint arXiv:2609.29394 , 2026. 
+
+> 19 FlashRUA: Slow-Early, Fast-Late Robot-Use Agents
+
+[12] ACE-CaP Team. Ace-cap-0: Real-world code-as-policies in the era of experience. arXiv preprint arXiv:2611.16872 , 2026. [13] MotorMind Team. Motormind: Scaffolding general vision language models for zero-shot robot manipulation. arXiv preprint arXiv:2609.38078 , 2026. [14] Jacky Liang, Wenlong Huang, Fei Xia, Peng Xu, Karol Hausman, Brian Ichter, Pete Florence, and Andy Zeng. Code as policies: Language model programs for embodied control. In IEEE International Conference on Robotics and Automation (ICRA) , 2023. [15] HexaFuture Team. Self-evolving coding agents: From digital programs to physical-world in-telligence. arXiv preprint arXiv:2609.35432 , 2026. [16] RoboHarness-RL Team. Roboharness-rl: Agentic reinforcement learning for vlm-based robot manipulation. arXiv preprint arXiv:2611.32016 , 2026. [17] Google Research. Toward agentic robotics: A large-scale study of harness design for robot-use agents. arXiv preprint arXiv:2611.34778 , 2026. [18] Jesse Zhang, Jiahui Zhang, Karl Pertsch, Ziyi Liu, Xiang Ren, Minsuk Chang, Shao-Hua Sun, and Joseph J. Lim. Bootstrap your own skills: Learning to solve new tasks with large language model guidance. In Conference on Robot Learning (CoRL) , 2023. [19] Y. Chen et al. Agentic skill discovery. arXiv preprint arXiv:2405.15019 , 2024. [20] Jialiang Li et al. Practice makes policies: Bootstrapping and consolidating robotic capabilities from zero human demonstrations. arXiv preprint arXiv:2607.26809 , 2026. [21] John Woods and Hasti Seifi. Skillcomposer: Learning reusable skills for natural-language robot programming. arXiv preprint arXiv:2608.14944 , 2026. [22] HaReCAP Team. Harecap: Habitual-action grounding for recursive large language model agents. arXiv preprint arXiv:2608.16447 , 2026. [23] Pixel Code Policy Team. Pixel code policy: Discovering simple visuomotor programs from demonstrations. arXiv preprint arXiv:2611.40331 , 2026. [24] Pierre-Luc Bacon, Jean Harb, and Doina Precup. The option-critic architecture. In Proceedings of the AAAI Conference on Artificial Intelligence , 2017. [25] Enshen Guo et al. Code-as-monitor: Constraint-aware visual programming for reactive and proactive robotic failure detection. In IEEE/CVF Conference on Computer Vision and Pattern Recognition (CVPR) , 2025. [26] C. Xu et al. Failure prediction at runtime for generative robot policies. In Advances in Neural Information Processing Systems (NeurIPS) , 2025. [27] Kevin Black et al. Real-time execution of action chunking flow policies. In Advances in Neural Information Processing Systems (NeurIPS) , 2025. [28] Y. Xu et al. From reaction to anticipation: Proactive failure recovery through agen-tic task graph for robotic manipulation. In Robotics: Science and Systems (RSS) , 2026. arXiv:2605.11951. 
+
+> 20 FlashRUA: Slow-Early, Fast-Late Robot-Use Agents
+
+[29] Yi Pan et al. Vla-corrector: Lightweight detect-and-correct inference for adaptive action horizon. arXiv preprint arXiv:2607.01804 , 2026. [30] Xin Ding et al. Zetta ζ: An efficient closed-loop embodied harness for self-evolving physical intelligence. arXiv preprint arXiv:2608.16590 , 2026. [31] React Team. React when you need to: Event-triggered asynchronous inference for vla policies. 
+
+arXiv preprint arXiv:2609.22587 , 2026. [32] ProAct-VLM Team. Proact-vlm: Pre-failure vision-language task replanning with continuous perception feedback. arXiv preprint arXiv:2609.37681 , 2026. [33] Jianli Sun et al. Pica: Make π0.5 learn to call astra for reliable and efficient robot manipulation. 
+
+arXiv preprint arXiv:2610.14117 , 2026. [34] Sombit Dey, Luc Van Gool, and Danda Pani Paudel. Asynchronous reasoning and control for efficient robot manipulation. arXiv preprint arXiv:2611.05155 , 2026. [35] Chi Zhang, Shumin Meng, Yingge Xie, Xiao Long, Zhaoxi Chen, Wanpeng Zhang, Sipeng Zheng, and Zongqing Lu. Ra-rt: Robot agents in real time via learned asynchronous skill scheduling. arXiv preprint arXiv:2611.40946 , 2026. [36] Jan Stiefel, Arthur Alleaume, Jonathan Allen, Qi Wu, Brendan Tidd, and Jiajun Liu. Resoar: Towards responsive and self-organizing agentic robot systems. arXiv preprint arXiv:2612.02952 , 2026. [37] EgoOddball Team. Egooddball: Watching or waiting? auditing early warning in robot failure detection. arXiv preprint arXiv:2611.38981 , 2026.

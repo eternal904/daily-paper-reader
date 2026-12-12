@@ -1,0 +1,689 @@
+Title: CoRoll: Fast and Memory-Efficient Mixed-Version Rollout for Asynchronous RL Post-Training
+
+URL Source: https://arxiv.org/pdf/2612.16393v1
+
+Published Time: Fri, 11 Dec 2026 02:28:39 GMT
+
+Number of Pages: 16
+
+Markdown Content:
+# CoRoll: Fast and Memory-Efficient Mixed-Version Rollout for Asynchronous RL Post-Training 
+
+## Zhiqiang Tan Sijie Wang Wenxiang Lin Shaohuai Shi ∗
+
+## Harbin Institute of Technology, Shenzhen 
+
+tanzhiqiang@stu.hit.edu.cn sijiewang@stu.hit.edu.cn wenxianglin@stu.hit.edu.cn shaohuais@hit.edu.cn 
+
+## Abstract 
+
+Reinforcement learning (RL) post-training alternates be-tween generating response trajectories during rollout and up-dating policy weights from completed trajectories. In asyn-chronous RL, new policy versions arrive while long-tailed trajectories from older versions are still decoding in shrink-ing batches. Because LLM serving engines bind each rollout instance to one policy version at a time, new-version requests cannot fill these idle batch slots, forcing existing systems ei-ther to interrupt unfinished trajectories and rebuild their KV caches or to isolate versions on separate instances. Yet policy consistency is required per trajectory, not per rollout instance. We present CoRoll, an asynchronous RL system that batches trajectories from multiple policy versions while keep-ing each on its bound policy. CoRoll builds on the observation that consecutive RL policies in our workloads differ in less than 1% of their BF16 weight bytes. Each instance stores its oldest active policy as a dense anchor and chains sparse BF16 updates across newer versions for exact reconstruction. Stage-aware kernels patch weights in place during prefill and fuse sparse reconstruction into shared-memory decode GEMMs to share anchor-tile reads across versions, while a version-aware scheduler consolidates stragglers and live-migrates KV caches. Across math and coding workloads on 2B–8B models and 8–64 GPUs, CoRoll achieves up to 2.90 × and 2.53 ×
+
+higher throughput than Laminar and PSRL, respectively, and reaches partial rollout’s peak reward in 24% less wall-clock time without mid-trajectory policy switches. 
+
+## 1 Introduction 
+
+Reinforcement learning (RL) post-training has become a key paradigm for improving large language models (LLMs) on mathematical reasoning, code generation, and multi-turn tool use [9, 15, 17, 51]. Each RL iteration alternates between two stages: rollout instances generate trajectories autoregressively, and training workers consume completed trajectories to up-date policy weights and synchronize them back to the rollout 
+
+> ∗
+
+Corresponding author. v0 v1 v2 v3 Policy (stale → fresh) Training Weight sync. r: Trajectory W: Policy weights                                                                                  
+
+> R0 Rollout instance TTraining workers KV re-prefill Trajectory migration Blocked
+> (a) Partial rollout
+> R0 R1
+> T
+> W0W1W2W3
+> W0W1W2W3
+> r1r1r1r10 r10 r12
+> r3r5r8r8r9r9r13
+> r2r2r7r7r11 r11 r14
+> r4r6r6r6r15
+> r3,r4r2,r5r8,r1
+> (b) Instance-level updates
+> R0 R1
+> T
+> W0W2W3
+> W0W1W3
+> r1
+> r3r2
+> r2
+> r4
+> r5r7r8
+> r6
+> r9
+> r10 r11
+> r14
+> r15
+> r12
+> r13
+> W0≠W1
+> r3,r4r2,r5r1,r7
+> (c) CoRoll
+> R0 R1
+> T
+> W0W0,W1W0–W2W2,W3
+> W0W1W1,W2W1–W3
+> r1r10 r12
+> r3r2r5r8r9r14
+> r2r5r7r11 r13
+> r4r6r15
+> r3,r4r2,r5r8,r1Time
+
+Figure 1: Asynchronous RL across three policy updates with two rollout instances and one trainer. Labels above each instance show resident policy weights. (a) Partial rollout switches all instances to each new policy, pausing r1 to rebuild its KV cache under W1.(b) Instance-level updates keep r1 on R0 under W0, so r5 (W1) cannot migrate into R0 ’s empty slot. (c) CoRoll adds W1 alongside W0 on 
+
+R0 and decodes r1 and r5 in one batch under their bound policies. 
+
+instances. In reasoning and agentic tasks, rollout dominates iteration time because trajectory lengths and tool-execution latencies follow a long-tailed distribution [13, 34, 36]. As shorter trajectories finish, stragglers continue decoding in shrinking batches. Each decode step still reads full model weights for only a few tokens, leaving GPU compute under-utilized [18, 48]. Synchronous RL waits for a full batch of trajectories from the current policy before updating weights, so these long-tail bubbles directly stall training [34, 37, 43, 56]. Asynchronous RL relaxes this barrier by allowing training workers to con-sume bounded-staleness trajectories generated under recent policies [6, 10, 14, 36]. Rollout and training then run concur-rently on separate GPU pools (Figure 1). Consequently, new policy weights arrive while rollout instances are still decoding unfinished trajectories from earlier versions. Existing asynchronous RL systems handle in-flight strag-glers in two ways. First, partial rollout interrupts unfinished 1arXiv:2612.16393v1 [cs.LG] 10 Dec 2026 012 24 248.4 s (1.00×)         
+
+> 15.8 ms/step
+> New wave waiting (117.6 s)
+> (a) Single-version
+> 012 24 240.4 s (1.03×)
+> (b) Naive multi-version (dense)
+> 2× dense reads (30.8 ms/step)
+> 050 100 150 200 250
+> Time since new wave became ready (s)
+> 012 24 154.0 s (1.61×)
+> 1× anchor + sparse (19.0 ms/step)
+> (c) CoRoll (fused mixed-version)
+> Mean decode batch size
+> Wave 1 ( v0, old) Wave 2 ( v1, new)
+
+Figure 2: Stacked decode batch size on one GPU across two 16-trajectory DAPO-Math-17k [51] waves bound to v0 and v1. Wave 2 (v1) becomes ready at t = 0 once half of Wave 1 ( v0) finishes. 
+
+trajectories at each update, switches all rollout instances to the new weights, and resumes generation under the new policy (Figure 1(a)). This approach, introduced in Kimi k1.5 [17] and adopted by AReaL [10], RollArt [14], and verl [37], keeps all instances on one policy version. However, it mixes to-kens from multiple policies within a single trajectory, which distorts off-policy importance weights and can degrade RL convergence [6, 10, 28, 29, 36, 41]. Moreover, each interrupted trajectory must re-prefill its prompt and generated prefix to rebuild its key–value (KV) cache, and this recomputation cost grows as contexts get longer [1, 14, 36]. Second, instance-level update systems such as DORA [16], PSRL [20], and Laminar [36] update rollout instances inde-pendently and consolidate stragglers onto instances holding their original policy (Figure 1(b)). Keeping each trajectory on one policy preserves trajectory-level policy consistency and maintains RL convergence [16, 36]. However, because under-lying serving engines such as vLLM [18] and SGLang [54] bind each instance to one weight version at a time, requests cannot join a decode batch or migrate onto an instance run-ning a different policy, forcing old-version instances to finish draining their stragglers before accepting new requests. Because trajectory-level policy consistency does not re-quire binding each rollout instance to one weight version, we propose serving multiple policy versions within each rollout instance so new requests and stragglers decode together in one batch, each under its bound policy (Figure 1(c)). Support-ing multiple versions per instance directly, however, hits both memory capacity and memory bandwidth bottlenecks. Keep-ing a full weight copy per version shrinks the KV cache, and launching separate decode kernels per version reads nearly identical weights repeatedly from global memory. For exam-ple, two dense versions achieve only a 1 .03 × speedup over single-version rollout (Figure 2). What makes mixed-version rollout practical is that policy versions in asynchronous RL are not independent models, but rather successive, nearly identical snapshots of one evolving policy [27, 31, 45, 49]. Recent systems exploit this similar-ity to compress weight transfers between training and roll-Qwen2.5-VL-3B · Geo3K Qwen3-VL-4B · CodeContests Qwen3-VL-4B · DAPO-Math Qwen3-VL-8B · DAPO-Math 10–11 11–12 12–13 13–14      
+
+> 0.0 0.5 1.0
+> Changed bytes (%)
+> (a) Adjacent version pairs 1234(b) Distance from v10
+
+Figure 3: BF16 language-backbone weight bytes modified between consecutive versions (a) and with distance from v10 (b). 
+
+out [25, 33], and across our RL workloads, fewer than 1% of BF16 weight bytes change between consecutive policy versions (Figure 3). CoRoll brings this sparsity inside each rollout instance to share not only weight storage across active versions, but also the weight reads that dominate memory-bound decoding. On the two-version trace in Figure 2, CoRoll reaches a 1 .61 × speedup with exact BF16 reconstruction. Building on this insight, CoRoll addresses the memory capacity, memory bandwidth, and load-balancing challenges of mixed-version rollout through three designs: • Sparse policy version store (§5). To keep multiple poli-cies in memory without shrinking the KV cache, each rollout instance stores its oldest active policy as a dense anchor and chains BF16 sparse updates across consecu-tive versions. Local oldest-first scheduling drains older versions first to advance the anchor sooner. • Stage-aware mixed-version inference (§6). CoRoll patches weights in place for compute-bound prefill GEMMs and fuses shared-memory weight reconstruc-tion into a pipelined decode kernel to share weight reads across versions. Fixed-address metadata buffers keep pre-captured CUDA Graphs valid across version mixes. • Inter-instance load balancing (§7). To keep most in-stances on the single-version fast path, the rollout manager consolidates old trajectories onto straggler instances under normal load and spills or live-migrates KV caches across compatible instances under pressure. We implement CoRoll on verl [37] and vLLM [18] and evaluate it across 2B–8B models, NVIDIA Ampere and Hop-per GPUs, and 8–64 GPUs on math reasoning and multi-turn coding. With four active policy versions, CoRoll cuts weight memory by 73.3% over dense copies with zero synchroniza-tion stall, reduces decode weight DRAM reads by 3 .75 ×,and accelerates full decoder blocks by 1 .96–2 .56 ×. CoRoll achieves up to 2 .90 × and 2 .53 × higher RL throughput than Laminar [36] and PSRL [20] without mid-trajectory policy switches, reaching partial rollout’s peak reward in 24% less wall-clock time. 22 Background 
+
+2.1 Agentic Rollout 
+
+A trajectory records one RL episode from an initial prompt through the model’s generated responses. We refer to model-generated tokens as policy tokens . In multi-turn agentic tasks, a response can invoke external tool execution , such as a code sandbox or Python interpreter [9, 21]. The trajectory pauses generation during tool execution and appends the returned feedback for another turn of prefill and decoding [18, 48]. Prefill processes prompt or tool-feedback tokens in parallel and amortizes weight reads across many tokens [1]. Decoding generates one policy token per active trajectory at each step, so GPU DRAM bandwidth becomes the bottleneck once short trajectories finish and batches shrink. On one RTX A6000 with Qwen3-VL-4B-Instruct [3] at a 4K context, shrinking the decode batch from 32 to 1 raises mean per-token latency from 1.44 to 15.29 ms. 
+
+2.2 Actor Update and Bounded Staleness 
+
+Disaggregated asynchronous RL overlaps rollout and training on separate GPU pools by allowing off-policy actor updates on recent trajectories [10, 36]. For a single-policy trajectory bound to version vg at generation and consumed when the actor is at version vt , its staleness is vt − vg. Most systems enforce a staleness bound 0 ≤ vt − vg ≤ S [10, 14, 20] and compensate for policy lag via off-policy importance sam-pling [6, 10, 28, 29, 41]. A larger S lets stragglers span more policy updates, but increases policy lag. If a system neither drops nor interrupts in-flight trajectories, training workers cannot advance from vt to vt+1 until all trajectories on vt − S
+
+finish. Otherwise, they would exceed the staleness bound S.
+
+## 3 Motivation 
+
+3.1 Limitations of Single-Version Rollout Engines 
+
+Binding each rollout instance to one policy version [18, 54] creates two bottlenecks. First, an instance decoding old strag-glers cannot admit newer-version requests into empty batch slots. Second, live KV migration works only between same-version instances, so N instances can serve at most N versions. In Figure 2, Wave 2 on v1 becomes ready once eight of the 16 Wave 1 trajectories on v0 finish. A single-version instance must drain Wave 1’s longest straggler before switching to 
+
+v1. This delays Wave 2 admission by 117.6 s and finishes in 248.4 s, whereas co-serving both versions admits Wave 2 immediately and lifts the peak decode batch size from 16 to 24. Admitting multiple versions onto one instance, however, hits GPU memory capacity and DRAM bandwidth walls when versions keep separate dense weights. Across the 7,361 mixed-version decode steps in Figure 2, reading two dense models from global memory averages 30.8 ms per step and finishes in 240.4 s for a 1 .03 × speedup. Sharing weight reads in Naive (serial) Naive (multi-stream) CoRoll (fused) Single-version wave V=2 V=3 V=4 0.0 0.5 1.0 1.5 2.0 2.5    
+
+> Decode speedup
+> 1.58× 2.00× 2.32×
+> (a) Decode speedup V=2 V=3 V=4 010 20 30
+> DRAM reads (GiB/step)
+> 14.8
+> 8.2
+> 22.2
+> 9.0
+> 29.7
+> 9.7 (b) DRAM reads
+> Figure 4: Decode speedup over sequential single-version waves (a) and 36-layer DRAM reads per step scaled from single-layer profil-ing (b) for 2–4 active Qwen3-VL-4B versions on one RTX A6000 with four trajectories and a 1K context per version.
+
+CoRoll cuts mean mixed-step latency to 19.0 ms and finishes in 154.0 s for a 1 .61 × speedup. Figure 4 shows how this DRAM bottleneck grows from two to four active versions when all dense copies fit in GPU memory. From two to four versions, DRAM reads per step double from 14.8 to 29.7 GiB under both serial and multi-stream execution, which limits four-version speedup to 1 .13 ×
+
+and 1 .23 ×. Reusing anchor tiles in shared memory keeps CoRoll’s DRAM reads at 8.2–9.7 GiB per step and achieves a 2 .32 × speedup at four versions. 
+
+3.2 Opportunity and Design Challenges 
+
+RL post-training updates modify only a small subset of pa-rameters per step [27,31,45,49]. Across Qwen2.5-VL [4] and Qwen3-VL [3] runs, consecutive policy versions differ in only 0.32–0 .43% of their BF16 language-backbone weight bytes (Figure 3(a)), whereas cumulative differences from a fixed version grow to 0 .95–1 .15% over four updates (Figure 3(b)). Because small updates usually change only the lower byte of a two-byte BF16 weight, 0 .65–0 .85% of BF16 elements change per step across the same checkpoints. This sparsity lets a rollout instance retain multiple versions in minimal GPU memory and share weight reads during decoding. Turning this opportunity into an efficient system raises three challenges. 
+
+Sliding-window version storage. How can a rollout in-stance retain and retire a moving window of policy versions without stalling decoding or shrinking the KV cache? Asyn-chronous RL continuously publishes new policies and retires old ones. Storing sparse updates relative to a fixed base ac-cumulates modified positions as version distance grows (Fig-ure 3(b)) and requires costly update rewriting when moving the base. Chaining updates between adjacent versions keeps each update small, but later updates cannot be freed until the oldest anchor version finishes. Under FIFO scheduling, old multi-turn trajectories returning from tool execution wait behind newer requests and delay anchor retirement (§5). 
+
+Stage-aware mixed-version execution. How can a rollout instance execute mixed-version batches efficiently across pre-
+
+3Data flow KV migration Dense anchor Prompt Response Param. flow Migrated traj. Sparse update Policy (stale → fresh)                          
+
+> Data module
+> Prompt pool
+> Experience buffer
+> Training
+> Training workers
+> Wt−1 Wt
+> Export Rt
+> 5RL batch
+> Async. weight sync.
+> Sparse transfer GPU layout Publish vt6
+> Per rollout instance
+> Rollout
+> Rollout manager Inter-instance load balancing (§7)
+> Staleness-aware admission 2Request dispatch
+> 1
+> Rollout instance j
+> Rollout instance i3Bind latest policy at first prefill
+> Local running queue Oldest version first (FIFO within version)
+> vavavavkvkvtvt……
+> KV migration (§7)
+> Sparse version store (§5)
+> WaRa+1
+> …
+> Rt
+> Anchor advancement
+> WaWa+1 …
+> After oldest version retires
+> Mixed-version inference (§6)
+> Prefill (serial by version)
+> Global memory Restore
+> GEMM
+> …
+> Mixed-version decode
+> Mixed batch Fused GEMM
+> 4Responses
+
+Figure 5: CoRoll architecture: trajectory lifecycle (steps 1–5) and asynchronous sparse weight publication (step 6). 
+
+fill and decoding without stalling Tensor Cores or breaking CUDA Graphs? Reconstructing dense weights in global mem-ory amortizes over many tokens in compute-bound prefill, but rereads full weights per version in memory-bound decod-ing (Figure 4). Fusing reconstruction into the decode GEMM avoids redundant DRAM reads, yet sequential patching across versions must not stall Tensor Cores or add costly block-wide barriers. In addition, the set of active versions changes across steps while CUDA Graphs require fixed buffer addresses (§6). 
+
+Version-aware cluster load balancing. How can cluster scheduling relieve KV-cache bottlenecks across versions while keeping most steps on the single-version fast path? Allowing multiple versions per instance removes single-version migra-tion barriers, but mixing versions on every instance keeps old anchors alive cluster-wide and gives up native single-version speed. Conversely, confining old trajectories to a fixed set of straggler instances lets other instances run at single-version speed, but stalls decoding once long contexts exhaust KV memory on those straggler instances while latest-version in-stances still have free space. The cluster scheduler must there-fore consolidate same-version trajectories under normal load, and mix or migrate trajectories across instances when KV memory becomes tight (§7). 
+
+## 4 Overview 
+
+CoRoll removes the single-version restriction on rollout in-stances while keeping each trajectory on its original policy (Figure 5). Inside each rollout instance, a sparse version store 
+
+with oldest-first scheduling keeps active policy versions in minimal memory and retires old anchors quickly (§5). A 
+
+stage-aware mixed-version inference engine shares weight reads across versions to increase decode batch sizes (§6). Be-cause mixed-version execution still adds reconstruction and padding overhead compared with single-version kernels, an 
+
+inter-instance load balancer in the rollout manager groups Dense anchor Position | BF16 value On-demand view Policy (old → new) Replaced / latest Apply edge                      
+
+> pos = 4 r+c
+> (0-based)
+> Ra+1
+> 30.75 10 −1.0
+> Ra+2
+> 31.25
+> 62.0
+> Ra+3
+> 12 0.5 15 −0.5
+> Ra+4
+> …
+> Wa
+> 012345678910 11 12 13 14 15
+> Wa+1
+> 0.75 −1.0
+> Wa+2
+> 1.25
+> 2.0
+> −1.0
+> Wa+3
+> 1.25
+> 2.0
+> −1.0
+> 0.5 −0.5
+> …
+
+Figure 6: Chain reconstruction from dense anchor Wa and sparse updates. Applying Ra+1 and Ra+2 in order updates position 3 to 0.75 in Wa+1 and 1 .25 in Wa+2.
+
+same-version trajectories onto the same instances under nor-mal load, and mixes or migrates trajectories across instances when KV memory is tight (§7). Steps 1–5 trace a trajectory’s lifecycle across the data mod-ule, rollout pool, and training pool. Prompts enter the roll-out manager (step 1), which limits how many prompts enter the rollout pool so that their trajectories can be consumed within the staleness bound S. Ready requests are dispatched oldest-version-first based on version affinity and free KV space (step 2). A queued prompt remains unbound until its first prefill, when it binds to the instance’s latest published policy vg (step 3). The trajectory keeps vg until completion, in-cluding across tool calls and live KV migrations. Completed trajectories enter the experience buffer and form bounded-staleness training batches (steps 4–5). Step 6 closes the update loop without pausing rollout. After each actor update, training workers extract the BF16 weights that changed from Wt−1 to Wt and broadcast one sparse update 
+
+Rt . Each rollout instance packs Rt into GPU tile records in the background and atomically appends vt to its update chain while active trajectories continue decoding (§5.1). 
+
+## 5 Sparse Policy Version Store 
+
+Each rollout instance retains a sliding window of active policy versions without shrinking its KV cache or stalling decoding. CoRoll combines a forward sparse update chain (§5.1) with oldest-first scheduling that retires old anchors quickly (§5.2). 
+
+5.1 Anchor-Chain Storage and Asynchronous Pub-lication 
+
+Each rollout instance stores only its oldest active policy ver-sion Wa as a full BF16 matrix in GPU global memory, called the dense anchor (Figure 6). Each newer version Wk stores a sparse update R k containing the position and new BF16 value of every weight that changed from Wk−1. Applying 
+
+Ra+1, . . . , Rk to Wa in order reconstructs Wk bit-exactly. Un-like keeping the newest policy dense, publishing Wt is append-only: the instance writes Rt into new memory without over-writing weights in use, and advancing Wa to Wa+1 leaves 
+
+Ra+2, . . . , Rt valid without rewriting. 
+
+Asynchronous weight publication. After each actor update under FSDP [53], every training worker compares its updated 4BF16 shard against a pinned host copy of Wt−1 and extracts each changed weight as a four-byte flat element index and a two-byte BF16 value. Training workers broadcast all non-empty updates in one collective message. Let p be the fraction of BF16 elements changed per update. Since each changed weight sends six bytes versus two in BF16, each broadcast transfers 3 p of dense model bytes, or 2 .4% at p = 0.8%. 
+
+Tile-aligned GPU storage. Storing six-byte flat-index records directly on the GPU would waste memory and pre-vent thread blocks from reading updates in tile order during decoding, requiring runtime coordinate division. Upon receiv-ing Rt in host memory, each rollout instance instead groups linear-layer updates into 16 × 64 tiles aligned with our decode kernel (§6.3) while leaving raw flat indices on the host. On the GPU, each tile stores one four-byte start offset, adding 0.2% of dense weight bytes per version. Because a 16 × 64 tile contains 1 ,024 elements, each changed weight fits in a four-byte record that pairs a two-byte in-tile offset with its two-byte BF16 value. Packing runs on a background CUDA stream before the instance atomically appends vt to its active chain. Across V ≤ S + 1 resident versions, the V − 1 sparse updates add about 2 p(V − 1) of one dense model’s bytes on the GPU, or 1 .6% per extra version at p = 0.8%. 
+
+5.2 Oldest-First Scheduling for Anchor Advance-ment 
+
+Because newer versions depend on earlier updates in the chain, an instance retires versions strictly from the oldest end. A version stays active on an instance while any running, waiting, or migrating trajectory uses it, and the rollout manager keeps an old version resident on at least one instance per machine while trajectories on that version execute external tools (§7.1). Once no trajectory needs va and in-flight GPU reads finish, the instance applies Ra+1 to Wa in place and frees Ra+1 in 
+
+O(1) time with respect to V .Conventional serving engines schedule requests in first-in, first-out (FIFO) order. In agentic RL, trajectories pause for tool execution or live KV migration and re-enter the queue later, so FIFO places returning old-version turns behind newly arrived prompts and keeps old anchors alive. To retire an-chors sooner, CoRoll prioritizes older policy versions locally. Running trajectories keep their allocated KV blocks and de-code together ordered by bound version from oldest to newest, breaking ties by arrival time and placing unbound prompts last. Waiting prompts and returning tool turns enter free slots in the same oldest-version-first order. If growing contexts exhaust free KV blocks, the scheduler evicts newest-version requests first so old multi-turn trajectories finish uninterrupted. Finishing older trajectories first benefits both rollout and training. Locally, draining va lets the instance advance its anchor, free Ra+1, and shorten reconstruction chains, returning the instance to native single-version execution once only the latest version remains. Cluster-wide, finishing trajectories on 
+
+vt −S lets training workers start the next policy update without Anchor W0 Patched / latest entry v1 v3 Policy rows GEMM In-place patch                          
+
+> Input X
+> x1v1
+> x2v3
+> x3v1
+> Sparse updates R
+> Pos. Val. Backup (2B)
+> 0→1p2.0 −0.5
+> 1→2q7.0 1.5
+> 2→3p5.0 2.0 Global-mem weight
+> W0−0.5 1.5
+> W12.0
+> 1.5
+> Patch in place
+> W35.0
+> 7.0
+> x1
+> x3v1
+> GEMM
+> skip v2
+> GEMM
+> x2v3
+> Restore W0(reverse order)
+> Scatter
+> Output Yy1
+> y2
+> y3
+
+Figure 7: Version-grouped in-place prefill in GPU global memory. CoRoll patches W0 to W1 for x1 and x3, applies R2 and R3 to form 
+
+W3 for x2 while skipping empty v2, and restores 2 .0 then −0.5 at position p in reverse order to recover W0.
+
+waiting at the staleness bound (§9.4). 
+
+## 6 Stage-Aware Mixed-Version Inference 
+
+In a mixed-version batch, each token row must run under the policy version bound to its trajectory. CoRoll handles small operators uniformly (§6.1) and reconstructs linear weights at the memory level where reuse is most effective: global memory for compute-bound prefill (§6.2) and shared memory for memory-bound decoding (§6.3). 
+
+6.1 Operator-Level Version Selection 
+
+CoRoll handles each Transformer operator according to its parameter size and memory access pattern. For embedding lookup , one kernel reads each token’s row from the dense an-chor table and applies sparse updates along the chain up to its bound policy. For one-dimensional norms and biases such as RMSNorm scales, parameters occupy negligible memory, so CoRoll caches one dense vector per resident version and selects each row’s vector inside a single kernel. Parameter-free operators such as attention, residual addition, and SiLU run native kernels unmodified. Prefix-cache keys [54] include the bound policy version so PagedAttention [18] shares KV blocks only within the same version. Linear projections ,including QKV, output, MLP, and LM head layers, dominate model memory and DRAM traffic and thus use stage-specific reconstruction. 
+
+6.2 Version-Grouped In-Place Prefill 
+
+Whenever a step includes prefill or chunked-prefill requests, vLLM packs their tokens and any co-scheduled decode to-kens into one large activation matrix, making linear layers compute-bound. CoRoll therefore runs all token rows in that step together via in-place prefill, while pure-decode steps use the fused kernel in §6.3. When all rows use anchor va or a layer has no sparse updates, CoRoll invokes the native dense GEMM directly. Otherwise, it groups token rows by policy version from oldest to newest and steps forward along the update chain from va in GPU global memory (Figure 7). Before overwriting a changed weight entry in place, CoRoll saves its previous two-byte BF16 value in a temporary buffer while keeping the target position from the update record. 5Anchor W0 Replacement Latest write v1 v3 Policy rows Tensor Core Registers Sparse prefetch Dataflow                                         
+
+> Tensor Core
+> Registers
+> Shared Memory
+> Global Memory
+> Bandwidth Capacity
+> Ktile k
+> N
+> pq
+> Anchor W0
+> Sparse updates
+> R
+> Position Value
+> 0→1p2.0
+> 1→2q7.0
+> 2→3p5.0
+> Ktile k
+> M
+> x1v1
+> x2v3
+> x3v1
+> Input X
+> Row map
+> v1: 1, 3
+> v3: 2
+> NM
+> y1
+> y2
+> y3
+> Output Y
+> Weight tile (warp) 8 warps
+> W0[k]
+> −0.5 1.5
+> W1[k]
+> 2.0
+> 1.5
+> W2[k]
+> 2.0
+> 7.0
+> W3[k]
+> 5.0
+> 7.0
+> 0→1 1→2 2→3
+> after
+> v1MMA
+> v1skip v2v3
+> Activation tile (shared)
+> v1
+> v3
+> x1
+> x3
+> x2
+> tile k
+> Wfragment Xfragment FP32 accum.
+> MMA: ×x1
+> x3v1skip v2×x2v3
+> 4
+> 12133
+> scatter
+
+Figure 8: Fused mixed-version decode across one K-tile: cooperative tile load into shared memory (step 1), warp-private 16 × 64 weight patching (step 2), fragment load (step 3), and per-version Tensor Core MMA (step 4). Empty version v2 skips steps 3–4.
+
+Whenever the reached version has active rows, CoRoll runs one dense GEMM and scatters outputs back to their origi-nal batch indices, whereas empty intermediate versions apply their updates and skip the GEMM. After the final group com-pletes, saved BF16 values are restored in reverse update order to recover Wa bit-exactly. Because each instance runs steps sequentially on one compute stream, stream order finishes this pass before the next layer or step reads Wa.
+
+6.3 Fused Mixed-Version Decode Kernel 
+
+In pure-decode steps, each trajectory contributes one token row, so separate per-version GEMMs would reread nearly identical weights from global memory. CoRoll eliminates these redundant DRAM reads by fusing shared-memory weight reconstruction with Tensor Core matrix multiplication (Figure 8). For each K-tile, a thread block loads the anchor tile once and reuses it across all active versions. To see how much weight traffic fused reuse saves, consider one weight tile of D bytes. Let A be the number of policy versions with active rows in this tile, and let L be the number of sparse updates from the anchor to the newest of these versions. Here L can exceed A − 1 when intermediate versions have no active rows: in Figure 8, only v1 and v3 have active rows ( A = 2), yet the kernel still applies all three updates from 
+
+v0 to v3 (L = 3). If each update changes a fraction p of the tile, running A separate GEMMs reads AD weight bytes. In our fused kernel, each changed weight reads one four-byte GPU record (§5.1), twice the size of a two-byte BF16 weight, so each sparse update reads 2 pD bytes. Reading one anchor tile and L updates transfers about D(1 + 2pL ) bytes, ignoring small tile-offset metadata: 
+
+Qserial 
+
+Qfused 
+
+≈ A
+
+1 + 2pL . (1) When four consecutive versions are active ( A = 4, L = 3) at 
+
+p = 0.8%, fused reuse reduces weight reads by 3 .82 ×, and approaches serial GEMM traffic only as 2 pL nears A − 1. 
+
+Warp-private weight slices and row grouping. Turning shared weight reads into kernel speedup requires updating weights in shared memory without stalling Tensor Cores on cross-warp barriers. If all warps in a thread block shared one weight tile, each version step would need two block-wide barriers: one before patching so no warp overwrites weights another warp is still reading, and one after patching before loading fragments. Instead, CoRoll splits the output tile across columns so each warp owns a separate weight slice while sharing the read-only activation tile. Each eight-warp thread block computes a 64 × 128 output tile over 64 input rows and steps along K in chunks of 64. All eight warps share one 64 × 64 activation tile in shared memory, while each warp owns a private 16 × 64 weight slice labeled Weight tile (warp) in Figure 8. Because each 32-bit record (§5.1) pre-encodes the offset within this slice along-side the new BF16 value, warps patch their slices without coordinate math and synchronize only within each warp. Along the row dimension, Tensor Core mma instructions run on 16-row groups. A row map gathers inputs from X and scatters outputs to Y from oldest to newest version without reordering matrices in global memory, forming up to four 16-row groups per block tile. Grouping bv rows of version v
+
+together uses 16 ⌈bv/16 ⌉ tile rows, ensuring that each active version has at most one partially filled 16-row group. However, mixing versions can still add padding that a single-version batch avoids, so the rollout manager prefers to run trajectories from the same version on the same instance whenever KV-cache space allows (§7). 
+
+Per-tile execution stages. Each K-tile iteration runs four stages (Figure 8). (1) Tile loading. Threads load anchor tile Wa[k] and mapped rows of X into shared memory via 
+
+cp.async . (2) Warp-local patching. Stepping forward from 
+
+va, each warp patches its private weight slice in shared mem-ory, using only warp-level synchronization between versions. 
+
+(3) Fragment loading. For versions with active rows in the block tile, warps load patched weight and activation fragments into registers. (4) Tensor Core computation. Tensor Cores 6Load (cp.async) SMEM resident Patch Prefetch MMA v1 v3 Policy rows 3 Reg read Dependency                                       
+
+> Initial loads Tile kin B0 Tile k+1 in B1
+> 1
+> SMEM
+> B1: X
+> B1: W
+> B0: X
+> B0: W
+> 2Prefetch
+> 4MMA
+> X[k+1]
+> W0[k+1]
+> async X[k+1] resident
+> 0→1 W1[k+1]
+> X[k]X[k] resident (for v1,v3)X[k+2]
+> W0[k]0→1 W1[k]1→2 W22→3 W3[k]W0[k+2]
+> 0→1 1→2 0→1 1→2
+> v1(x1,x3)No v 2
+> rows v3(x2)v1(x1,x3)
+> 333
+> Wait for B0
+> Reuse B0 Xslot
+> Wait for B1 Time
+
+Figure 9: Two-level software pipeline overlapping tile k + 1 loads with tile k compute across B0 /B1 and prefetching next-version update records during current-version MMA. 
+
+execute mma instructions and accumulate in FP32 registers. Empty intermediate versions apply updates in stage (2) and skip stages (3)–(4), such as v2 between v1 and v3 in Figure 8. After the K loop, BF16 outputs scatter to Y .
+
+Two-level software pipeline. A two-level software pipeline hides global-memory and patching latency (Figure 9). Across tiles, double buffering alternates B0 and B1 to overlap loading tile k + 1 with computing on tile k. Within tile k, each warp prefetches update records for the next version into registers during current-version mma execution. Because each warp owns its weight slice, it can reload the next anchor tile as soon as its last weight fragments enter registers, whereas the shared activation buffer waits until all eight warps finish reading it. On Hopper GPUs, the same XOR-swizzled slice layout matches hardware SWIZZLE_128B tiles, letting two producer warps stage anchor tiles via TMA and sparse records via 
+
+cp.async across a four-stage ring. 
+
+Fast paths and small-batch parallelism. When an entire decode step uses only the anchor version, the worker skips custom hooks and replays vLLM’s native CUDA Graphs directly. Within a mixed-version step, any 64-row block tile whose rows all use va also bypasses sparse patching. When small decode batches produce too few 64-row block tiles to fill the GPU, the kernel splits K across thread blocks and accumulates partial sums with in-place device atomics. 
+
+Reusing CUDA Graphs across policy versions. CUDA Graphs freeze kernel input addresses at capture time, so chang-ing active versions across steps would normally trigger costly graph recaptures. Instead, each worker pre-captures one cus-tom CUDA Graph per batch-size bucket at startup. When an active batch is smaller than its bucket, CoRoll pads the batch using versions already present rather than adding ex-tra version groups. All captured mixed-version kernels read runtime metadata from fixed-address GPU buffers, including the row-to-version map, per-version 1D vectors, and per-layer tile-offset and record pointers. Whenever the batch’s version mix changes, a new policy arrives, or the anchor advances, the worker updates these buffers in place without recapturing the CUDA Graph. 
+
+## 7 Inter-Instance Load Balancing 
+
+Mixed-version execution removes version isolation across rollout instances, but still incurs weight-patching and row-padding overhead compared with native single-version ker-nels. CoRoll therefore uses version mixing to absorb load imbalance rather than making it the default mode. Within each machine, the rollout manager groups same-version tra-jectories during request dispatch in §7.1 and uses cost-aware live KV migration to rebalance dynamic load in §7.2. 
+
+7.1 Version-Consolidating Request Dispatch 
+
+When a new policy vt arrives on a machine while older tra-jectories are still active, the manager partitions the machine’s instances into latest-version instances and straggler instances .It reserves at least half of the instances for vt , and each latest-version instance advances its anchor to vt once its remaining old trajectories finish or migrate out. Within the remaining instances, the manager selects only enough straggler instances to hold the KV caches and batch slots of unfinished old tra-jectories, choosing instances that already run old trajectories first. When multiple old versions remain active, straggler in-stances are assigned across old versions from oldest to newest according to each version’s allocated KV blocks and active trajectories, so instances serving newer old versions can ad-vance their anchors without waiting for the oldest version. Once all old trajectories finish, straggler instances rejoin the latest-version pool. Because trajectory lengths vary widely, two instances serv-ing the same number of requests can differ sharply in free KV memory. Following Llumnix [39], the manager mea-sures free KV blocks per active request on instance i as 
+
+Fi = Ui/ max (Ni, 1), where Ui is free KV blocks and Ni counts running, waiting, and tool-executing trajectories. Each in-stance keeps a small KV headroom reserve and enters KV pressure once its free blocks fall below this reserve. Ready prompts and returning tool turns are dispatched from oldest to newest policy version, with unbound prompts targeting vt .To preserve version affinity, each request goes to the instance with the largest Fi among those assigned to its policy version and not under KV pressure. If all matching instances are full or under KV pressure, the request spills over to the version-compatible instance with the largest Fi without waiting. 
+
+7.2 Cost-Aware Live KV Migration 
+
+As trajectories finish or grow during decoding, initial dispatch can leave mixed versions on an instance or create KV imbal-ance across instances. As summarized in Algorithm 1, the manager runs at most one migration per machine at a time. When no instance is under KV pressure, it first searches for a 
+
+version-consolidation move in lines 2–4: moving an isolated old trajectory onto a matching straggler instance, or moving a 7Algorithm 1 Trajectory Migration Selection                                                                                                                            
+
+> 1: if a migration is in flight on machine mthen return None
+> 2: if no instance on mis under KV pressure and a version-consolidation move cexists then
+> 3: return c▷separate old and new versions 4: end if
+> 5: K←∅
+> 6: for all movable ron pressured s∈mand compatible d∈m\ { s}do
+> 7: (us,ud)←(blocks freed on s,blocks needed on d)
+> 8: if Nd≥Ldor Ud<udor Fs≥Fdthen continue
+> 9: (U′
+> s,N′
+> s)←(Us+us,Ns−1),(U′
+> d,N′
+> d)←(Ud−ud,Nd+1)
+> 10: if F′
+> s>F′
+> dor Φ−Φ′≤εthen continue
+> 11: Br←KVBytes (r),q←(Φ−Φ′)/(α+Br/ˆ︁ β)
+> 12: K[r,s,d]←(1Br=0,q)▷unprefilled first 13: return (r,s,d)maximizing K[r,s,d]if K̸=∅else None
+
+newer spillover request back onto a latest-version instance so both run single-version batches. When an instance enters KV pressure, the manager eval-uates migrations from source s to version-compatible des-tination d to reduce machine-wide freeness variance Φ =
+
+∑i(Fi − ¯F)2 in lines 6–13, where ¯ F is the mean of Fi. Moving trajectory r frees us KV blocks on s and requires ud blocks on d, where ud can exceed us because GRPO responses to the same prompt share prefix blocks on s. A candidate move must fit within d’s slot limit Ld and free blocks Ud , reduce Φ by more than ε, and keep F′ 
+
+> s
+
+≤ F′ 
+
+> d
+
+after the move so requests do not oscillate between instances. Unprefilled waiting requests have Br = 0 and take highest priority because they copy no KV blocks. Remaining candidates are ranked by variance reduc-tion per estimated transfer second, q = ( Φ − Φ′)/(α + Br/ˆ︁ β),where α is fixed handoff latency, Br is r’s KV size in bytes, and ˆ︁ β is measured host-memory bandwidth. To execute a selected move, the manager reserves one re-quest slot and ud KV blocks on d. Through pinned host mem-ory, a background thread pre-copies r’s completed KV blocks while r continues decoding on s. At a step boundary, s pauses only r to transfer its final KV blocks, sampling state, and bound policy version, and frees its KV blocks asynchronously once d resumes decoding. 
+
+## 8 Implementation 
+
+We implement CoRoll on verl v0.5.0 [37] and vLLM 0.22.0 [18] in roughly 10K lines of Python, 820 lines of CUDA C++, and 200 lines of Triton [40]. The Python run-time implements the sparse version store, asynchronous FSDP update extraction, rollout scheduling, and live KV migration. CUDA C++ implements in-place anchor updates and Ampere/ Hopper decode GEMMs, while Triton implements versioned embedding lookup and RMSNorm. We used AI coding agents to assist with implementation and debugging, and all code was reviewed and verified by the authors. 
+
+## 9 Evaluation 
+
+We evaluate CoRoll to answer four questions: (1) How much does mixed-version rollout improve end-to-end RL through-put, and under what workload and cluster conditions (§9.2)? (2) Does CoRoll preserve training quality while accelerating wall-clock convergence (§9.3)? (3) How much does each de-sign choice contribute beyond sparse weight transfer (§9.4)? (4) Can multiple policy versions be stored, synchronized, and executed with low overhead (§9.5–§9.6)? 
+
+9.1 Experimental Setup 
+
+Testbed. We run distributed experiments on up to eight nodes and 64 GPUs. Each node has eight 48 GiB NVIDIA RTX A6000 GPUs, two 32-core Xeon Platinum 8358 CPUs, 512 GiB RAM, and 200 Gb/s HDR InfiniBand. Four-node 32-GPU runs use two nodes for 16 TP = 1 rollout instances and two nodes for eight-way FSDP2 [53] trainers, and 8-, 16-, and 64-GPU runs keep this 1:1 split. Single-GPU bench-marks run on one RTX A6000, and cross-architecture kernel tests additionally use an 80 GiB NVIDIA H800 GPU. All sys-tems use Python 3.12, PyTorch 2.11.0 [2] with CUDA 12.8, vLLM 0.22.0 [18], and Ray 2.49.1 [26]. 
+
+Models and workloads. We evaluate BF16 Qwen3-VL-Instruct [3] at 2B, 4B, and 8B parameters on CodeCon-tests [21] Python 3 coding with sandbox test feedback and 
+
+DAPO-Math-17k [51] math reasoning with a Python inter-preter via ReTool [9]. Each trajectory allows up to 9 model turns and 8 tool calls with 256-token feedback caps, a 2K prompt limit, and an 8K, 16K, or 32K response budget. 
+
+Baselines. All systems share the same vLLM 0.22.0 en-gine and FSDP2 trainer. We compare against two policy-consistent baselines that keep every trajectory on its bound policy. PSRL v0.0.1 [20] is the open-source StaleFlow re-lease with partial rollout disabled, where instances pull dense weights from a parameter server and migrate requests within same-version groups. Laminar v0.1.0 [36] relays dense weights via host memory and consolidates stragglers onto old-version instances with Repack. In Section 9.3, we also evaluate verl-partial v0.9.1 [37], a policy-mixing reference that interrupts active trajectories at each update, switches all instances to the new policy, and re-prefills their prefixes. 
+
+Settings and metrics. All systems run GRPO [15] with 
+
+n = 4 responses per prompt on the same prompt queue and enforce staleness bound S without dropping samples. Unless noted otherwise, distributed runs use Qwen3-VL-4B on Code-Contests across 32 GPUs with a 16K budget, B = 64 prompts per update, and S = 2. We report policy tokens/s , defined as consumed policy tokens divided by wall-clock time, alongside mid-trajectory policy switches. 
+
+9.2 End-to-End RL Throughput 
+
+Overall performance. CoRoll improves end-to-end RL throughput across all 16 configurations in Figure 10 while 8Laminar PSRL CoRoll 16K 32K                              
+
+> 01234
+> Throughput (k tok/s)
+> 1.85× 1.58× (a) 8B CodeContests 16K 32K
+> 01231.30× 1.17× (b) 8B DAPO-Math-17k B=16 B=32 B=64
+> 0123
+> 1.01× 1.04× 1.30× (c) Batch size B, 8B 8K 16K 32K
+> 024681.79× 2.08× 1.20× (d) Response budget, 4B S=1 S=2 S=3
+> 0246
+> Throughput (k tok/s)
+> 1.14× 2.08× 1.19×
+> (e) Staleness bound S, 4B 2B 4B 8B
+> 0246810 1.29× 2.08× 1.85× (f) Model size 8 GPUs 16 GPUs 32 GPUs
+> 012345
+> 1.35× 1.16× 2.08× (g) Weak scaling, 4B 16 GPUs 32 GPUs 64 GPUs
+> 0.0 0.5 1.0 1.5 1.07× 1.04× 1.18× (h) Strong scaling, 8B
+
+Figure 10: End-to-end RL throughput on 8B workloads (a,b), workload pressure (c–e), and model and cluster scaling (f–h). Numbers above CoRoll bars denote speedup over the stronger baseline, while per-baseline peaks reach 2 .90 × over Laminar in (d, 32K) and 2 .53 × over PSRL in (a, 16K). 
+
+keeping every trajectory on its bound policy, achieving 1 .22– 2.90 × speedup over Laminar and 1 .01–2 .53 × over PSRL. Gains are most pronounced on CodeContests, where multi-turn debugging stretches mean responses to 4.5K–6.8K to-kens and yields 1 .58–2 .90 × speedup over Laminar and 1 .20– 2.53 × over PSRL in Figure 10(a) and (d)–(g). On shorter-tailed DAPO-Math-17k with 1.8K–2.1K mean tokens, CoRoll achieves 1 .22–1 .67 × speedup over Laminar and 1 .01–1 .30 ×
+
+over PSRL in Figure 10(b), (c), and (h). 
+
+Understanding throughput gains. CoRoll accelerates roll-out by letting newly admitted trajectories fill decode slots that single-version systems leave idle. Across the eight rollout instances in Figure 11, active concurrency drops sharply after each actor update in PSRL and Laminar because instances holding older policies must finish draining stragglers before loading new weights. CoRoll instead admits newer-version requests onto straggler instances immediately, drains older versions first, and rebalances KV load with a median trajec-tory pause of 0.21 s. Mean decode batch size rises from 4.8 to 8.3–12.5 while 51.1–64.1% of steps stay on the single-version fast path, cutting total runtime to 30.1 min versus 36.4 min for PSRL and 47.2 min for Laminar. 0200            
+
+> (a) CoRoll
+> 0200
+> (b) PSRL
+> 010 20 30 40 50
+> Elapsed wall time (min)
+> 0200
+> (c) Laminar
+> Active sequences
+> v0v1v2v3v4v5v6
+
+Figure 11: Stacked active rollout sequences by policy version on 16-GPU CodeContests. Dashed lines mark actor updates. 
+
+Impact of workload pressure. Mixed-version rollout brings the largest gains when stragglers compete with new requests for rollout capacity, and adds negligible overhead when con-tention is low. At B = 16 on 8B DAPO-Math-17k in Fig-ure 10(c), 16 rollout instances have enough spare capacity to isolate new versions naturally. CoRoll runs 98.9% of decode steps on its single-version fast path, matching PSRL at 1 .01 ×
+
+and beating Laminar by 1 .28 ×. Raising B to 64 occupies all instances with in-flight stragglers and widens CoRoll’s speedup to 1 .30 × over PSRL and 1 .40 × over Laminar. Ex-tending the response budget from 8K to 16K in Figure 10(d) intensifies tail contention and lifts speedup over the stronger baseline from 1 .79 × to 2 .08 ×. At 32K, large per-trajectory KV caches cap concurrency across all systems, narrowing CoRoll’s lead over PSRL to 1 .20 × while widening it to 2 .90 ×
+
+over Laminar’s KV-starved straggler instances. Relaxing S
+
+from 1 to 3 in Figure 10(e) doubles CoRoll’s mean decode batch from 6.5 to 13.2. Speedup peaks at 2 .08 × at S = 2, where three active versions fragment single-version instances, and remains 1 .19 × at S = 3 as more short trajectories from newer versions hide straggler latency in the baselines. With-out a staleness bound on 16-GPU 8B, Laminar reaches 2.79K tokens/s only by letting staleness reach P95 6 and max 7. 
+
+Impact of model size. Larger models amplify CoRoll’s ad-vantage by increasing small-batch weight-read costs and tight-ening KV cache capacity. As Qwen3-VL scales from 2B to 4B and 8B in Figure 10(f), straggler instances hit KV ca-pacity limits sooner and rely more heavily on mixed-version batching and live KV migration, raising mixed-version de-code steps from 25.3% on 2B to 38.0% on 8B. Thus, CoRoll’s speedup over PSRL grows from 1 .29 × on 2B to 2 .08 × on 4B and 2 .53 × on 8B, while Laminar’s host relays avoid 16.3 GiB pull stalls on 8B to become the stronger baseline at 1 .85 ×.90 20 40 60 80              
+
+> Training step
+> 0.0 0.1 0.2 0.3 0.4 0.5
+> Normalized mean reward (a) Step-to-reward 01234
+> Wall-clock time (h)
+> 0.0 0.1 0.2 0.3 0.4 0.5 (b) Time-to-reward 120 40 60 79
+> Policy update (v1–v79)
+> 0.0 0.2 0.4 0.6 0.8 1.0
+> Modified BF16 (%)
+> 0100 200 300 400 500
+> Sync payload (MiB) (c) Update sparsity & payload
+> Figure 12: 80-update convergence and sparsity on 8B DAPO-Math-17k at B=16. The dashed line in (b) marks verl-partial’s peak.
+
+Cluster scalability. Weak and strong scaling affect version contention in opposite ways. Under weak scaling from 8 to 32 GPUs with B scaled proportionally in Figure 10(g), CoRoll scales nearly linearly from 1.33K to 2.26K and 4.76K tokens/s. At 8 GPUs, splitting four rollout instances across three active versions starves new policies in single-version baselines, giving CoRoll a 1 .35 × lead. Doubling to eight single-node rollout instances at 16 GPUs eases version par-titioning and narrows the lead to 1 .16 ×. At 32 GPUs across two rollout nodes, heavier 256-trajectory tails and cross-node 9.0 GiB weight transfers stall PSRL and Laminar near 2.04K– 2.29K tokens/s, widening CoRoll’s speedup to 2 .08 × because straggler instances share slots with new versions and stream sparse updates in the background. Under strong scaling at fixed B = 32 on 8B DAPO-Math-17k in Figure 10(h), expand-ing from 16 to 32 GPUs halves per-instance load and narrows CoRoll’s lead over PSRL from 1 .07 × to 1 .04 ×, consistent with small B. Scaling further to 64 GPUs across eight nodes bottlenecks PSRL on cross-node 16.3 GiB weight pulls, while CoRoll streams 0.36 GiB sparse updates in the background for 1 .18 × speedup over PSRL and 1 .22 × over Laminar. 
+
+9.3 End-to-End Convergence 
+
+Training quality. CoRoll achieves comparable training qual-ity to policy-consistent baselines while avoiding the degra-dation caused by mid-trajectory policy switches. Because CoRoll reconstructs exact BF16 weights and keeps every trajectory on its bound policy, its reward curve over the 80-update run in Figure 12(a) closely tracks PSRL and Laminar, reaching 0 .473 final smoothed reward alongside 0 .470 for Laminar and 0 .483 for PSRL. Downstream accuracy is like-wise comparable: Pass@1 rises from 33.5% to 59.5%–62.5% across the three policy-consistent systems on 200 held-out DAPO-Math problems, and from 14.2% to 46.7% for CoRoll, 45.8% for Laminar, and 45.0% for PSRL on AIME 2024. By contrast, verl-partial switches policies mid-trajectory 1,854 times across 1,485 trajectories, causing smoothed reward to peak at 0 .456 before regressing to 0 .440 and capping AIME 2024 Pass@1 at 38.3%. 
+
+Time-to-reward. Higher rollout throughput directly short-ens wall-clock training time. Excluding checkpoint I/O in Figure 12(b), CoRoll reaches verl-partial’s 0 .456 peak reward in 2.46 h versus 3.24 h, a 24% reduction in wall-clock time, and continues improving. Among policy-consistent systems, CoRoll reaches 0 .47 smoothed reward in 2.56 h versus 2.92 h for PSRL and 3.59 h for Laminar, and finishes all 80 updates in 3.39 h compared with 3.79 h and 4.32 h. 
+
+Persistence of update sparsity. Figure 12(c) tracks weight updates across all 80 steps. Modified BF16 elements stay below 1% from the start and decay by nearly an order of magnitude as the policy stabilizes, keeping CoRoll’s sync payload, delta memory, and patching traffic tiny. 
+
+9.4 Component-Wise Ablation 
+
+Contribution of mixed-version execution. Figure 13(a) breaks down CoRoll’s speedup over single-version rollout on CodeContests and DAPO-Math-17k. Storing multiple ver-sions with per-version streams raises mean decode batch from 4.8 and 3.5 to 11.7 and 8.7, yet repeated weight reads cap speedup at 1 .14 × and 0 .98 ×. Sharing anchor-tile reads via mixed execution delivers the largest jump to 2 .00 ×
+
+and 2 .45 ×. Local oldest-first scheduling then contributes more under CodeContests’ sandbox returns from 2 .00 × to 2.20 ×, while inter-instance consolidation and KV migration contribute more under DAPO-Math-17k’s variable reason-ing lengths from 2 .48 × to 2 .83 ×. Together they lift fast-path steps to 64.1% and 62.6%, reaching 2 .29 × and 2 .83 ×
+
+speedup at 4.76K and 4.47K tokens/s. 
+
+Isolating sparse weight synchronization. Figure 13(b) shows that CoRoll’s gains go beyond faster weight transfer. Adding background sparse sync yields 2.05K and 2.27K to-kens/s for Laminar+Sparse because host relays already over-lap transfer with draining. Replacing 9.0 GiB synchronous pulls with sparse updates lifts PSRL from 2.29K to 3.99K tokens/s on CodeContests while keeping DAPO-Math-17k near 3.66K tokens/s, where single-version draining already dominates. CoRoll still beats Laminar+Sparse by 2 .33 × and 1.97 × and PSRL+Sparse by 1 .19 × and 1 .22 ×.
+
+Anchor advancement. Oldest-first scheduling retires old anchors up to 67.5% sooner than FIFO without delaying com-pletion. Replaying a four-version multi-turn Qwen3-VL-4B trace in Figure 13(c), FIFO lets v0 trajectories returning from tool calls queue behind newer requests and holds W0 until 16.5 s, whereas oldest-first scheduling advances the anchor to 
+
+W1 at 5.4 s, W2 at 12.4 s, and W3 at 16.1 s. 10 Single-version +Version store +Mixed execution +Oldest-first +Load balancing         
+
+> 0123
+> Speedup (×) (a) Mechanism breakdown Laminar +Sparse PSRL +Sparse CoRoll
+> 012345
+> Throughput (k tok/s) (b) Sparse-sync isolation 0510 15 20 Elapsed wall time (s)
+> v0
+> v1
+> v2
+> v3
+> Anchor policy  Oldest-first FIFO (c) Anchor retirement
+
+Figure 13: 4B ablations on CodeContests and DAPO-Math-17k (a,b), where +Load balancing yields full CoRoll, and anchor retirement (c). 2K 4K 8K 16K 32K                            
+
+> Prefill token rows
+> 0510 15
+> Patch + restore (%)
+> (a) Prefill overhead 4816 32 64 128
+> Decode batch rows
+> 1.0 1.5 2.0 2.5
+> Speedup vs. serial (b) Decode speedup 1234
+> Active versions
+> 1.0 1.5 2.0 2.5 (c) Pipeline ablation 1.6 3.1 6.2 12 25 50
+> Old-version rows (%)
+> 1.0 1.5 2.0 2.5 (d) Version mix, V=20.2 1520 50
+> Modified BF16 (%)
+> 1.0 1.5 2.0 2.5
+> RL (e) Update density, V=4
+
+Figure 14: Mixed-version operator microbenchmarks on Qwen3-VL-4B. The 8K budget is dotted in (a) and the < 1% RL zone is shaded in (e). 
+
+9.5 Mixed-Version Operator Efficiency 
+
+Stage-aware prefill and decode. CoRoll uses different multi-version strategies for prefill and decoding because global-memory patching amortizes well only when GEMMs are compute-bound. During prefill on Qwen3-VL-4B in Fig-ure 14(a), applying and restoring sparse updates in global memory adds a fixed cost per modified weight that shrinks as token rows grow, dropping from 7.9–16.3% at 2K rows to 2.3–5.6% at the 8K budget and under 1.5% at 32K. In end-to-end CodeContests runs, prefill patching accounts for less than 2% of rollout GPU time. During memory-bound decoding in Figure 14(b), shared-memory reconstruction avoids repeated global weight loads. Across all four 4B decoder projections, the fused kernel matches native GEMMs at V = 1 and delivers 1.68 ×, 2 .12–2 .14 ×, and 2 .48–2 .53 × speedups for V = 2, 3, 4at 4–16 rows, narrowing to 1 .61–2 .18 × at 32–128 rows. 
+
+Memory traffic and on-chip pipelining. To verify where these decode gains originate, we profile all four 4B decoder projections with Nsight Compute in Figure 15(a). As ac-tive versions grow from V = 1 to V = 4, launching separate GEMMs per version raises global DRAM reads linearly from 0.20 GB to 0.81 GB, whereas CoRoll reads the anchor once and streams compact sparse records to consume only 0.22 GB, a 3 .75 × reduction that matches the 3 .78 × estimate of Equa-tion 1. Turning this traffic reduction into speedup requires hiding on-chip reconstruction. In Figure 14(c) at 16 rows, dou-ble buffering contributes most at V = 2 by hiding anchor-tile loads from 1 .60 × to 1 .64 ×. At V = 4, as warps apply more transitions per tile, intra-tile record prefetching dominates from 2 .29 × to 2 .45 ×, and combining both reaches 2 .47 ×.
+
+Generality across layers, models, and GPU architectures. 
+
+Figures 15(b) and 15(c) test whether shared-memory recon-struction generalizes across projection shapes, model scales, and GPU generations at 16 rows and V = 4. The decoupled 
+
+baseline applies prefill’s global-memory patching to decoding, slowing full 4B decoder blocks to 0 .57 × of serial GEMMs on Ampere A6000 and 0 .60 × on Hopper H800 due to global read-write passes and extra launches. On RTX A6000 in Figure 15(b), CoRoll speeds up full 2B, 4B, and 8B decoder blocks by 2 .20 ×, 2 .56 ×, and 2 .37 ×, and reaches 3 .00–3 .29 ×
+
+on the LM head where updates modify 0.06% of weights. Figure 15(c) confirms this trend on HBM3 H800, sustaining 1.96–2 .40 × block speedups and up to 3 .27 × on the LM head. 
+
+Robustness and numerical fidelity. CoRoll maintains these gains across skewed version mixes and higher update densities without sacrificing weight accuracy. Sweeping the old-version share from one straggler row, or 1.6% at 64 rows, to 50% at 
+
+V = 2 in Figure 14(d), even a single straggler row sustains 1.37–1 .67 × speedup over two serial GEMMs, with step-ups at 25% and 50% where row counts align to 16-row tile groups. Sweeping modified BF16 density at V = 4 in Figure 14(e), speedup holds a 1 .89–2 .65 × plateau across the < 1% RL regime and stays above 1 .0× until modified elements exceed 24%, well above RL update sparsity. Across all 145 linear layers of Qwen3-VL-4B, the sparse chain reconstructs every BF16 weight snapshot with zero bit-level error. Reordered floating-point additions in tiled Tensor Core and Split-K re-ductions yield a 1 .5 × 10 −3 mean difference in 36-layer token log-probabilities, matching the 2 .0 × 10 −3 difference from varying batch size in native cuBLAS [30]. 
+
+9.6 Memory and Synchronization Overhead 
+
+Multi-version weight storage. Keeping multiple policy ver-sions in GPU memory must neither crowd out the KV cache nor stall decoding when old versions retire. Starting from an 8.27 GiB Qwen3-VL-4B anchor in Figure 16(a), CoRoll’s adjacent chain adds only 0.56 GiB at V = 4 and 1.18 GiB at 11 1 2 3 4                  
+
+> Active versions
+> 0.0 0.3 0.6 0.9
+> DRAM read (GB) (a) Block DRAM reads, A6000 QKV OGateUp Down Block Head
+> Operator / full block 0123
+> Speedup vs. serial (b) Ampere RTX A6000, V=4QKV OGateUp Down Block Head
+> Operator / full block 0123(c) Hopper H800, V=4
+
+Figure 15: Nsight Compute DRAM reads on 4B (a) and 16-row decode speedup across 2B–8B on Ampere A6000 (b) and Hopper H800 (c). Anchor CoRoll deltas Fixed-anchor extra 910 11 1 2 3 4 5 6 7 8Resident versions 01        
+
+> Storage (GiB)
+> (a) Weight storage, V=1–8 V=4 V=8
+> Resident versions 0200 400 600
+> Latency (ms)
+> 6.9
+> 29.1×
+> 6.9
+> 84.4× (b) Anchor advance, v0→v1
+
+Figure 16: GPU weight memory and v0 → v1 anchor-advance latency for adjacent-chain versus fixed-anchor storage on Qwen3-VL-4B. Table 1: Weight sync payload, wire time, and stall on 32 GPUs (200 Gb/s IB).                         
+
+> Model Method Payload Wire (s) Stall (s) 4B Global dense 8.99 GiB (100%) 5.48 5.48 Relay (Laminar) 8.99 GiB (100%) 3.88 1.26 CoRoll (Sparse) 0.23 GiB (2.6%) 0.05 0.00 8B Global dense 16.33 GiB (100%) 16.40 16.40 Relay (Laminar) 16.33 GiB (100%) 5.83 2.20 CoRoll (Sparse) 0.36 GiB (2.2%) 0.07 0.00
+
+V = 8, cutting four-version weight memory by 73.3% over dense copies and freeing 24.3 GiB for KV caches. By con-trast, delta schemes over a fixed v0 base accumulate updates across steps, requiring 1 .58 × and 2 .48 × more delta memory at V = 4 and V = 8. When v0 drains in Figure 16(b), CoRoll advances W0 → W1 in a constant 6.9 ms at both V = 4 and 
+
+V = 8, whereas rebasing a fixed anchor rewrites all newer deltas on GPU and runs 29 .1× and 84 .4× slower. 
+
+Asynchronous sparse weight synchronization. Delivering new policy weights must also avoid stalling active rollout instances. Table 1 compares per-update transfer volume and rollout stall. Global dense broadcasts stall rollout for 5.48 s on 4B and 16.40 s on 8B, and host-memory relays in Laminar still pause instances for 1.26–2.20 s during weight reloads. Be-cause CoRoll streams six-byte index-value pairs for modified weights in the background, each update transfers 2.2–2.6% of dense weight bytes in 0.05–0.07 s with 0.00 s rollout stall. 
+
+## 10 Related Work 
+
+RL post-training systems. Synchronous RL reduces rollout bubbles via GPU multiplexing [19, 24, 37, 43], pipelining [47, 56], and straggler scheduling [13, 34], yet step barriers still wait on long tails [9,15,51]. Asynchronous RL relies on either partial rollout [10,14,17], which switches weights in flight and mixes policies mid-trajectory, or instance-level updates [16, 20,36], which bind each instance to one policy. CoRoll instead executes multiple policy versions per batch while keeping every trajectory on its bound policy. 
+
+LLM serving engines and weight delivery. Continuous batching [48], paged or radix KV caches [18, 54], and chun-ked prefill [1] assume fixed weights. CoRoll intercepts only parameterized operators and tags prefix-cache keys with ver-sions to preserve these mechanisms and CUDA Graphs. Fast loaders [11, 52] and sparse RL transfers [25, 33] speed up overwriting one policy, whereas CoRoll uses RL sparsity [27] for resident multi-version inference. 
+
+Multi-model and compressed inference. Multi-LoRA en-gines [5, 38, 42] rely on low-rank adapters absent in full-parameter RL. Full-model delta systems such as BitDelta [22] and DeltaZip [46] apply lossy compression over a static base, which changes behavior-policy probabilities and incurs O(V )
+
+rewriting when moving the base (§9.6). Single-model sparse or lossless kernels [7, 8, 44] instead target one static model. CoRoll chains exact BF16 updates across a sliding window for O(1) anchor advancement and shared anchor-tile reads. 
+
+Scheduling and live KV migration. Disaggregated serv-ing [32, 55], KV caching [12, 35, 50], agent scheduling [23], and live KV migration [39] assume identical weights across replicas, restricting migration in single-version RL to same-version subsets [16, 20, 36]. Mixed-version instances let CoRoll dispatch and live-migrate requests across compati-ble instances (§7) while draining older versions first (§5.2). 
+
+## 11 Conclusion 
+
+We presented CoRoll, an asynchronous RL post-training sys-tem that decouples trajectory-level policy consistency from single-version rollout instances through mixed-version batch-ing. Exploiting per-step RL update sparsity, CoRoll combines an adjacent sparse version chain with oldest-first schedul-ing, stage-aware mixed-version inference, and version-aware load balancing. Across math and coding workloads on 2B– 8B models and 8–64 GPUs, CoRoll achieves up to 2.90 ×
+
+and 2.53 × higher throughput than Laminar and PSRL and reaches partial rollout’s peak reward in 24% less time without mid-trajectory policy switches. 12 References 
+
+[1] Amey Agrawal, Nitin Kedia, Ashish Panwar, Jayashree Mohan, Nipun Kwatra, Bhargav S. Gulavani, Alexey Tu-manov, and Ramachandran Ramjee. Taming throughput-latency tradeoff in LLM inference with Sarathi-Serve. In 
+
+18th USENIX Symposium on Operating Systems Design and Implementation (OSDI) , pages 117–134. USENIX Association, 2024. [2] Jason Ansel, Edward Yang, Horace He, Natalia Gimelshein, Animesh Jain, Michael Voznesensky, Bin Bao, Peter Bell, David Berard, Evgeni Burovski, et al. PyTorch 2: Faster machine learning through dynamic Python bytecode transformation and graph compilation. In Proceedings of the 29th ACM International Confer-ence on Architectural Support for Programming Lan-guages and Operating Systems, Volume 2 (ASPLOS) ,pages 929–947. ACM, 2024. [3] Shuai Bai, Yuxuan Cai, Ruizhe Chen, Keqin Chen, Xionghui Chen, Zesen Cheng, Lianghao Deng, Wei Ding, Chang Gao, Chunjiang Ge, et al. Qwen3-VL technical report. arXiv:2511.21631, 2025. [4] Shuai Bai, Keqin Chen, Xuejing Liu, Jialin Wang, Wenbin Ge, Sibo Song, Kai Dang, Peng Wang, Shijie Wang, Jun Tang, et al. Qwen2.5-VL technical report. arXiv:2502.13923, 2025. [5] Lequn Chen, Zihao Ye, Yongji Wu, Danyang Zhuo, Luis Ceze, and Arvind Krishnamurthy. Punica: Multi-tenant LoRA serving. In Proceedings of Machine Learning and Systems (MLSys) , volume 6, pages 1–13, 2024. [6] Lasse Espeholt, Hubert Soyer, Remi Munos, Karen Si-monyan, Volodymyr Mnih, Tom Ward, Yotam Doron, Vlad Firoiu, Tim Harley, Iain Dunning, Shane Legg, and Koray Kavukcuoglu. IMPALA: Scalable distributed deep-RL with importance weighted actor-learner archi-tectures. In Proceedings of the 35th International Con-ference on Machine Learning (ICML) , volume 80, pages 1407–1416. PMLR, 2018. [7] Ruibo Fan, Xiangrui Yu, Peijie Dong, Zeyu Li, Gu Gong, Qiang Wang, Wei Wang, and Xiaowen Chu. SpInfer: Leveraging low-level sparsity for efficient large lan-guage model inference on GPUs. In Proceedings of the Twentieth European Conference on Computer Sys-tems (EuroSys) , pages 243–260. ACM, 2025. [8] Ruibo Fan, Xiangrui Yu, Xinglin Pan, Zeyu Li, Weile Luo, Qiang Wang, Wei Wang, and Xiaowen Chu. ZipServ: Fast and memory-efficient LLM inference with hardware-aware lossless compression. In Proceedings of the 31st ACM International Conference on Architec-tural Support for Programming Languages and Oper-ating Systems, Volume 2 (ASPLOS) , pages 2264–2280. ACM, 2026. [9] Jiazhan Feng, Shijue Huang, Xingwei Qu, Ge Zhang, Yujia Qin, Baoquan Zhong, Chengquan Jiang, Jinxin Chi, and Wanjun Zhong. ReTool: Reinforcement learn-ing for strategic tool use in LLMs. In International Conference on Learning Representations (ICLR) , 2026. [10] Wei Fu, Jiaxuan Gao, Xujie Shen, Chen Zhu, Zhiyu Mei, Chuyi He, Shusheng Xu, Guo Wei, Jun Mei, Jiashu Wang, Tongkai Yang, Binhang Yuan, and Yi Wu. AReaL: A large-scale asynchronous reinforcement learning sys-tem for language reasoning. In Advances in Neural Information Processing Systems (NeurIPS) , volume 38, 2025. [11] Yao Fu, Leyang Xue, Yeqi Huang, Andrei-Octavian Brabete, Dmitrii Ustiugov, Yuvraj Patel, and Luo Mai. ServerlessLLM: Low-latency serverless inference for large language models. In 18th USENIX Symposium on Operating Systems Design and Implementation (OSDI) ,pages 135–153. USENIX Association, 2024. [12] Bin Gao, Zhuomin He, Puru Sharma, Qingxuan Kang, Djordje Jevdjic, Junbo Deng, Xingkun Yang, Zhou Yu, and Pengfei Zuo. Cost-efficient large language model serving for multi-turn conversations with CachedAtten-tion. In 2024 USENIX Annual Technical Conference (USENIX ATC) , pages 111–126. USENIX Association, 2024. [13] Wei Gao, Yuheng Zhao, Dakai An, Tianyuan Wu, Lunxi Cao, Shaopan Xiong, Ju Huang, Weixun Wang, Siran Yang, Wenbo Su, Jiamang Wang, Lin Qu, Bo Zheng, and Wei Wang. RollPacker: Taming long-tail rollouts for RL post-training with tail batching. In 23rd USENIX Sympo-sium on Networked Systems Design and Implementation (NSDI) , pages 849–866. USENIX Association, 2026. [14] Wei Gao, Yuheng Zhao, Tianyuan Wu, Shaopan Xiong, Weixun Wang, Dakai An, Lunxi Cao, Dilxat Muhtar, Zichen Liu, Haizhou Zhao, Ju Huang, Siran Yang, Yong-bin Li, Wenbo Su, Jiamang Wang, Lin Qu, Bo Zheng, and Wei Wang. RollArt: Disaggregated multi-task agen-tic RL training at scale. In 20th USENIX Symposium on Operating Systems Design and Implementation (OSDI) ,pages 863–881. USENIX Association, 2026. [15] Daya Guo, Dejian Yang, Haowei Zhang, Junxiao Song, Ruoyu Zhang, Runxin Xu, Qihao Zhu, Shirong Ma, Peiyi Wang, Xiao Bi, et al. DeepSeek-R1 incentivizes reasoning in LLMs through reinforcement learning. Na-ture , 645(8081):633–638, 2025. 13 [16] Tianhao Hu, Xiangcheng Liu, Yuchun Miao, Youshao Xiao, Hongyu Zang, Yang Zheng, Xuan Huang, Jinrui Ding, Yufei Zhang, Yu Yang, Yi-Kai Zhang, Yueqing Sun, Chengcheng Han, Xiandi Ma, Wei Wang, Qi Gu, Yerui Sun, Yuchen Xie, and Xunliang Cai. DORA: A scalable asynchronous reinforcement learning system for language model training. In Advances in Neural Information Processing Systems (NeurIPS) , volume 39, 2026. [17] Kimi Team, Angang Du, Bofei Gao, Bowei Xing, Changjiu Jiang, Cheng Chen, Cheng Li, Chenjun Xiao, Chenzhuang Du, Chonghua Liao, et al. Kimi k1.5: Scaling reinforcement learning with LLMs. arXiv:2501.12599, 2025. [18] Woosuk Kwon, Zhuohan Li, Siyuan Zhuang, Ying Sheng, Lianmin Zheng, Cody Hao Yu, Joseph E. Gonza-lez, Hao Zhang, and Ion Stoica. Efficient memory man-agement for large language model serving with Page-dAttention. In Proceedings of the 29th Symposium on Operating Systems Principles (SOSP) , pages 611–626. ACM, 2023. [19] Kinman Lei, Yuyang Jin, Mingshu Zhai, Kezhao Huang, Haoxing Ye, and Jidong Zhai. PUZZLE: Efficiently aligning large language models through light-weight context switch. In 2024 USENIX Annual Technical Conference (USENIX ATC) , pages 127–140. USENIX Association, 2024. [20] Haoyang Li, Sheng Lin, Fangcheng Fu, Yuming Zhou, Xiaodong Ji, Yanfeng Zhao, Lefeng Wang, Jie Jiang, and Bin Cui. StaleFlow: Staleness-aware data management for mitigating data skewness in fully disaggregated RL post-training. Proceedings of the ACM on Management of Data , 4(4), 2026. Article 287 (SIGMOD 2027). [21] Yujia Li, David Choi, Junyoung Chung, Nate Kush-man, Julian Schrittwieser, Rémi Leblond, Tom Eccles, James Keeling, Felix Gimeno, Agustin Dal Lago, et al. Competition-level code generation with AlphaCode. Sci-ence , 378(6624):1092–1097, 2022. [22] James Liu, Guangxuan Xiao, Kai Li, Jason D. Lee, Song Han, Tri Dao, and Tianle Cai. BitDelta: Your fine-tune may only be worth one bit. In Advances in Neural Information Processing Systems (NeurIPS) , volume 37, pages 13579–13600, 2024. [23] Michael Luo, Xiaoxiang Shi, Colin Cai, Tianjun Zhang, Justin Wong, Yichuan Wang, Chi Wang, Yanping Huang, Zhifeng Chen, Joseph E. Gonzalez, and Ion Stoica. Agentix: An efficient serving engine for LLM agents as general programs. In 23rd USENIX Symposium on Networked Systems Design and Implementation (NSDI) ,pages 2443–2459. USENIX Association, 2026. [24] Zhiyu Mei, Wei Fu, Kaiwei Li, Guangju Wang, Huanchen Zhang, and Yi Wu. ReaL: Efficient RLHF training of large language models with parameter re-allocation. In Proceedings of Machine Learning and Systems (MLSys) , volume 7, 2025. [25] Erfan Miahi and Eugene Belilovsky. Understanding and exploiting weight update sparsity for communication-efficient distributed RL. arXiv:2602.03839, 2026. [26] Philipp Moritz, Robert Nishihara, Stephanie Wang, Alexey Tumanov, Richard Liaw, Eric Liang, Melih Eli-bol, Zongheng Yang, William Paul, Michael I. Jordan, and Ion Stoica. Ray: A distributed framework for emerg-ing AI applications. In 13th USENIX Symposium on Operating Systems Design and Implementation (OSDI) ,pages 561–577. USENIX Association, 2018. [27] Sagnik Mukherjee, Lifan Yuan, Dilek Hakkani-Tür, and Hao Peng. Reinforcement learning finetunes small sub-networks in large language models. In Advances in Neural Information Processing Systems (NeurIPS) , vol-ume 38, 2025. [28] Rémi Munos, Tom Stepleton, Anna Harutyunyan, and Marc G. Bellemare. Safe and efficient off-policy rein-forcement learning. In Advances in Neural Information Processing Systems (NeurIPS) , volume 29, pages 1045– 1053, 2016. [29] Michael Noukhovitch, Shengyi Huang, Sophie Xhon-neux, Arian Hosseini, Rishabh Agarwal, and Aaron Courville. Asynchronous RLHF: Faster and more ef-ficient off-policy RL for language models. In Interna-tional Conference on Learning Representations (ICLR) ,2025. [30] NVIDIA Corporation. cuBLAS Library. https:// docs.nvidia.com/cuda/cublas/ , 2025. [31] Abhishek Panigrahi, Nikunj Saunshi, Haoyu Zhao, and Sanjeev Arora. Task-specific skill localization in fine-tuned language models. In Proceedings of the 40th International Conference on Machine Learning (ICML) ,volume 202, pages 27011–27033. PMLR, 2023. [32] Pratyush Patel, Esha Choukse, Chaojie Zhang, Aashaka Shah, Íñigo Goiri, Saeed Maleki, and Ricardo Bianchini. Splitwise: Efficient generative LLM inference using phase splitting. In Proceedings of the 51st ACM/IEEE Annual International Symposium on Computer Architec-ture (ISCA) , pages 118–132. IEEE, 2024. [33] Yingqi Peng, Jiawei Zhang, Wenhao Zhou, Ruida Xu, Ran Yan, Wei Dong, Yi Gao, Zhiqiang Ding, Tongkai Yang, and Binhang Yuan. AReaL-DTE: Sparse policy-weight transfer for online agentic reinforcement learning. arXiv:2608.00455, 2026. 14 [34] Ruoyu Qin, Weiran He, Weixiao Huang, Yangkun Zhang, Yikai Zhao, Bo Pang, Xinran Xu, Yingdi Shan, Yongwei Wu, and Mingxing Zhang. Seer: Online con-text learning for fast synchronous LLM reinforcement learning. In 20th USENIX Symposium on Operating Systems Design and Implementation (OSDI) , pages 883– 901. USENIX Association, 2026. [35] Ruoyu Qin, Zheming Li, Weiran He, Jialei Cui, Feng Ren, Mingxing Zhang, Yongwei Wu, Weimin Zheng, and Xinran Xu. Mooncake: Trading more storage for less computation—a KVCache-centric architecture for serving LLM chatbot. In 23rd USENIX Conference on File and Storage Technologies (FAST) , pages 155–170. USENIX Association, 2025. [36] Guangming Sheng, Yuxuan Tong, Borui Wan, Wang Zhang, Chaobo Jia, Xibin Wu, Yuqi Wu, Xiang Li, Chi Zhang, Yanghua Peng, Haibin Lin, Xin Liu, and Chuan Wu. Laminar: A scalable asynchronous RL post-training framework. In Proceedings of the 21st European Con-ference on Computer Systems (EuroSys) , pages 400–422. ACM, 2026. [37] Guangming Sheng, Chi Zhang, Zilingfeng Ye, Xibin Wu, Wang Zhang, Ru Zhang, Yanghua Peng, Haibin Lin, and Chuan Wu. HybridFlow: A flexible and efficient RLHF framework. In Proceedings of the Twentieth European Conference on Computer Systems (EuroSys) ,pages 1279–1297. ACM, 2025. [38] Ying Sheng, Shiyi Cao, Dacheng Li, Coleman Hooper, Nicholas Lee, Shuo Yang, Christopher Chou, Banghua Zhu, Lianmin Zheng, Kurt Keutzer, Joseph E. Gonza-lez, and Ion Stoica. S-LoRA: Serving thousands of concurrent LoRA adapters. In Proceedings of Machine Learning and Systems (MLSys) , volume 6, pages 298– 312, 2024. [39] Biao Sun, Ziming Huang, Hanyu Zhao, Wencong Xiao, Xinyi Zhang, Yong Li, and Wei Lin. Llumnix: Dynamic scheduling for large language model serving. In 18th USENIX Symposium on Operating Systems Design and Implementation (OSDI) , pages 173–191. USENIX As-sociation, 2024. [40] Philippe Tillet, H. T. Kung, and David Cox. Triton: An intermediate language and compiler for tiled neural network computations. In Proceedings of the 3rd ACM SIGPLAN International Workshop on Machine Learning and Programming Languages (MAPL) , pages 10–19. ACM, 2019. [41] Taiyi Wang, Zhihao Wu, Jianheng Liu, Jianye Hao, Jun Wang, and Kun Shao. DistRL: An asynchronous dis-tributed reinforcement learning framework for on-device control agents. In International Conference on Learning Representations (ICLR) , 2025. [42] Bingyang Wu, Ruidong Zhu, Zili Zhang, Peng Sun, Xu-anzhe Liu, and Xin Jin. dLoRA: Dynamically orches-trating requests and adapters for LoRA LLM serving. In 
+
+18th USENIX Symposium on Operating Systems Design and Implementation (OSDI) , pages 911–927. USENIX Association, 2024. [43] Tianyuan Wu, Lunxi Cao, Yining Wei, Wei Gao, Yuheng Zhao, Dakai An, Shaopan Xiong, Zhiqiang Lv, Ju Huang, Siran Yang, Yinghao Yu, Jiamang Wang, Lin Qu, and Wei Wang. Weave: Efficient co-scheduling for disaggre-gated RL post-training. In 20th USENIX Symposium on Operating Systems Design and Implementation (OSDI) ,pages 809–827. USENIX Association, 2026. [44] Haojun Xia, Zhen Zheng, Yuchao Li, Donglin Zhuang, Zhongzhu Zhou, Xiafei Qiu, Yong Li, Wei Lin, and Shuaiwen Leon Song. Flash-LLM: Enabling cost-effective and highly-efficient large generative model inference with unstructured sparsity. Proceedings of the VLDB Endowment , 17(2):211–224, 2023. [45] Prateek Yadav, Derek Tam, Leshem Choshen, Colin Raf-fel, and Mohit Bansal. TIES-Merging: Resolving inter-ference when merging models. In Advances in Neural Information Processing Systems (NeurIPS) , volume 36, pages 7093–7115, 2023. [46] Xiaozhe Yao, Qinghao Hu, and Ana Klimovic. DeltaZip: Efficient serving of multiple full-model-tuned LLMs. In 
+
+Proceedings of the Twentieth European Conference on Computer Systems (EuroSys) , pages 110–127. ACM, 2025. [47] Chao Yu, Yuanqing Wang, Zhen Guo, Hao Lin, Si Xu, Hongzhi Zang, Quanlu Zhang, Yongji Wu, Chunyang Zhu, Junhao Hu, Zixiao Huang, Mingjie Wei, Yuqing Xie, Ke Yang, Bo Dai, Zhexuan Xu, Jiakun Du, Xi-angyuan Wang, Xu Fu, Letong Shi, Zhihao Liu, Kang Chen, Weilin Liu, Gang Liu, Boxun Li, Jianlei Yang, Zhi Yang, Guohao Dai, and Yu Wang. RLinf: Flexible and efficient large-scale reinforcement learning via macro-to-micro flow transformation. In 20th USENIX Sympo-sium on Operating Systems Design and Implementation (OSDI) , pages 829–846. USENIX Association, 2026. [48] Gyeong-In Yu, Joo Seong Jeong, Geon-Woo Kim, Soo-jeong Kim, and Byung-Gon Chun. Orca: A distributed serving system for Transformer-based generative mod-els. In 16th USENIX Symposium on Operating Systems Design and Implementation (OSDI) , pages 521–538. USENIX Association, 2022. 15 [49] Le Yu, Bowen Yu, Haiyang Yu, Fei Huang, and Yong-bin Li. Language models are Super Mario: Absorbing abilities from homologous models as a free lunch. In 
+
+Proceedings of the 41st International Conference on Machine Learning (ICML) , volume 235, pages 57755– 57775. PMLR, 2024. [50] Lingfan Yu, Jinkun Lin, and Jinyang Li. Stateful large language model serving with Pensieve. In Proceedings of the Twentieth European Conference on Computer Systems (EuroSys) , pages 144–158. ACM, 2025. [51] Qiying Yu, Zheng Zhang, Ruofei Zhu, Yufeng Yuan, Xiaochen Zuo, Yu Yue, Weinan Dai, Tiantian Fan, Gaohong Liu, Juncai Liu, et al. DAPO: An open-source LLM reinforcement learning system at scale. In 
+
+Advances in Neural Information Processing Systems (NeurIPS) , volume 38, 2025. [52] Dingyan Zhang, Haotian Wang, Yang Liu, Xingda Wei, Yizhou Shan, Rong Chen, and Haibo Chen. BlitzScale: Fast and live large model autoscaling with O(1) host caching. In 19th USENIX Symposium on Operating Systems Design and Implementation (OSDI) , pages 275– 293. USENIX Association, 2025. [53] Yanli Zhao, Andrew Gu, Rohan Varma, Liang Luo, Chien-Chin Huang, Min Xu, Less Wright, Hamid Sho-janazeri, Myle Ott, Sam Shleifer, Alban Desmaison, Can Balioglu, Pritam Damania, Bernard Nguyen, Geeta Chauhan, Yuchen Hao, Ajit Mathews, and Shen Li. Py-Torch FSDP: Experiences on scaling fully sharded data parallel. Proceedings of the VLDB Endowment ,16(12):3848–3860, 2023. [54] Lianmin Zheng, Liangsheng Yin, Zhiqiang Xie, Chuyue Sun, Jeff Huang, Cody Hao Yu, Shiyi Cao, Christos Kozyrakis, Ion Stoica, Joseph E. Gonzalez, Clark Bar-rett, and Ying Sheng. SGLang: Efficient execution of structured language model programs. In Advances in Neural Information Processing Systems (NeurIPS) , vol-ume 37, pages 62557–62583, 2024. [55] Yinmin Zhong, Shengyu Liu, Junda Chen, Jianbo Hu, Yibo Zhu, Xuanzhe Liu, Xin Jin, and Hao Zhang. Dist-Serve: Disaggregating prefill and decoding for goodput-optimized large language model serving. In 18th USENIX Symposium on Operating Systems Design and Implementation (OSDI) , pages 193–210. USENIX As-sociation, 2024. [56] Yinmin Zhong, Zili Zhang, Bingyang Wu, Shengyu Liu, Yukun Chen, Changyi Wan, Hanpeng Hu, Lei Xia, Ranchen Ming, Yibo Zhu, and Xin Jin. Optimizing RLHF training for large language models with stage fusion. In 22nd USENIX Symposium on Networked Systems Design and Implementation (NSDI) , pages 489– 503. USENIX Association, 2025. 16

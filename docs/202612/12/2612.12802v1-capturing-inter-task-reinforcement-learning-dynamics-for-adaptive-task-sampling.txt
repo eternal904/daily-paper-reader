@@ -1,0 +1,1548 @@
+Title: Capturing Inter-Task Reinforcement Learning Dynamics for Adaptive Task-Sampling
+
+URL Source: https://arxiv.org/pdf/2612.12802v1
+
+Published Time: Wed, 09 Dec 2026 02:45:04 GMT
+
+Number of Pages: 38
+
+Markdown Content:
+# CAPTURING INTER -T ASK REINFORCEMENT LEARN -
+
+# ING DYNAMICS FOR ADAPTIVE TASK -S AMPLING 
+
+Rodrigo Coelho 1,2,∗ Ahmed Hendawy 3,4 Georg Kruse 1 Carlo D’Eramo 21Fraunhofer IISB, Germany 
+
+> 2
+
+Center for Artificial Intelligence and Data Science, University of W¨ urzburg 
+
+> 3
+
+Technische Universit¨ at Darmstadt, Germany 
+
+> 4
+
+Hessian Center for Artificial Intelligence (Hessian.ai), Germany 
+
+## ABSTRACT 
+
+Multi-Task Reinforcement Learning (MTRL) trains a single agent on multiple tasks simultaneously, potentially improving performance and sample efficiency through positive transfer. However, MTRL suffers from imbalanced learning :tasks progress at different rates and may interfere with one another. Prior work addresses this problem using specialized task-sampling strategies that prescribe, 
+
+a priori , how experience should be allocated across tasks. We instead argue that task-sampling strategies should be learned directly from data. For that end, we introduce DynATS, a learned sampler that captures inter-task learning Dynamics for Adaptive Task Sampling. DynATS is trained across sets of tasks using Evo-lution Strategies to maximize the performance of the multi-task agent as a whole. On MTRL problems, DynATS outperforms existing sampling strategies in sam-ple efficiency, on average. By construction, DynATS transfers seamlessly across task distributions and domains. We transfer a learned sampler trained only on dis-crete, grid-based task sets to unseen task sets from the same distribution and to unseen continuous-control tasks in MuJoCo and Meta-World, demonstrating that the learned strategies can generalize beyond the environments on which they were trained. 
+
+## 1 INTRODUCTION 
+
+Multi-Task Reinforcement Learning (MTRL) extends Reinforcement Learning (RL) (Sutton & Barto, 2018) to learning several tasks jointly with a shared agent, enabling transfer of experience and representations and, when transfer is beneficial, improving both performance and sample-efficiency (Brunskill & Li, 2013; D’Eramo et al., 2024). However, the shared agent can also suffer from neg-ative interference: updates that benefit one task may harm others. Most prior work addresses this through specialized architectures (Yang et al., 2020; Sodhani et al., 2021; Sun et al., 2022; Hendawy et al., 2024) or optimization methods that mitigate conflicting gradients and balance task losses (Chen et al., 2018; Yu et al., 2020; Liu et al., 2021; Navon et al., 2022; Liu et al., 2023). An alternative approach is to focus on which tasks generate the experience used for learning . Since all tasks update a shared policy, collecting data from one task can affect performance on all others. Uniform sampling allocates the same budget to every task, even though their usefulness may differ and change throughout training. Existing adaptive sampling methods outperform uniform sampling by prioritizing, for example, tasks with higher TD-error of Bellman updates (D’Eramo & Chal-vatzaki, 2022), harder tasks (Cho et al., 2024) or tasks furthest from a target performance (Corrado et al., 2026). However, these methods specify a priori what makes a task worth sampling. This can be restrictive for two reasons: (i.) the most useful strategy may change throughout a single training run, and (ii.) different task sets may benefit from different, potentially even opposing, strategies. This motivates learning the sampling strategy itself from data rather than choosing it a priori. In this paper, we treat task-sampling as a dynamic decision problem whose objective is to improve the multi-task agent as a whole. The main challenge is that the value of sampling a task is not 
+
+> *
+
+Corresponding authors 
+
+1arXiv:2612.12802v1 [cs.LG] 8 Dec 2026 Task Set 
+
+> Task 1 Task 2 Task 3 Task 4 Task 5
+
+Input Xn 
+
+> •Allocation Statistics
+> Features F
+> •Performance Statistics •Training Proportion Features F Tasks T Horizon H
+> Xn
+
+## DynATS     
+
+> qn+1= q ϕ(Xn)
+> Temporal attention
+> …
+> H × T × F
+> Cross-task attention Sampling Probabilities
+> qn+1
+> 0.0 0.2 0.4 0.6 12345Task
+> Rollout buffer
+> Task 2 Task 2 Task 4 Task 1 Task 5 …
+> Shared PPO policy
+
+Updated task performance      
+
+> RSteps New features Xn Task 1 Task 2 Task 3 Task 4 Task 5
+
+Figure 1: Overview of DynATS. At PPO epoch n, tasks are sampled according to the current dis-tribution qn until the rollout buffer is full, after which the shared policy is updated. The resulting task-level learning state Xn is computed from generic statistics collected during training. DynATS processes the temporal history of these statistics and exchanges information across tasks through cross-task attention to produce the sampling distribution qn+1 for the next PPO epoch. The proce-dure repeats until PPO training is complete. directly known: it depends on how the resulting experience affects the shared policy, and this effect may only become apparent after many policy updates. Moreover, the relevant learning dynamics can change throughout training and across task sets. Therefore, we propose DynATS , a learned sampler that captures inter-task learning Dyn amics for Adaptive Task Sampling. Due to the long horizon trajectories, we use Evolution Strategies (ES) (Salimans et al., 2017) to learn the sampler, evaluating each candidate through a complete MTRL training run and using the resulting agent performance as fitness. ES avoids differentiating through the RL optimization process, scales naturally through parallel evaluation, and has been used for meta-optimization in meta-RL (Jackson et al., 2024) and learned optimization for RL (Goldie et al., 2024). DynATS should receive per-task learning signals, adapt its allocation throughout training, and trans-fer across task sets without depending on task identities or ordering. It should also exploit both the recent history of each task and the relationships between tasks. We use a Transformer (Vaswani et al., 2017) to satisfy these requirements: shared parameters and attention across tasks yield a permutation-equivariant mapping from task features to sampling probabilities, while temporal con-text allows sampling decisions to depend on the evolution of each task’s learning signals. An overview of DynATS can be seen in Figure 1. Our main contributions are: 1) we formulate task-sampling in on-policy MTRL as a learned adaptive allocation problem, where sampling decisions are optimized for their effect on learning across the entire task set, and introduce DynATS, a learned task-sampler; 2) we show that DynATS can learn effective sampling strategies on a fixed MTRL task set and outperform existing adaptive sampling methods; and 3) we show that DynATS can train a task-sampler across distributions of task sets and subsequently transfer zero-shot to held-out task sets, to sets containing more tasks than those seen during training, and even across domains. In particular, we train DynATS on discrete grid-based task sets and deploy it without finetuning on continuous-control benchmarks including MuJoCo6, Meta-World10, and Meta-World50. 
+
+## 2 RELATED WORK 
+
+Multi-Task Interference and Task Weighting Parameter sharing across tasks enables transfer but can also lead to negative interference. Prior MTRL work has addressed this challenge along two main directions. One line of work develops architectures that separate, route, or compose shared and task-specific representations (Yang et al., 2020; Sodhani et al., 2021; Sun et al., 2022; Hendawy et al., 2024). However, McLean et al. (2025) show that simply scaling up standard feedforward net-works can match or even outperform these specialized architectures. Another line of work focuses 2on optimization methods that mitigate conflicting gradients, balance task losses, or optimize multi-task scalarizations (Yu et al., 2020; Liu et al., 2021; Navon et al., 2022; Liu et al., 2023; Royer et al., 2023). Related questions have been studied extensively in supervised multi-task learning. Dynamic Task Prioritization adjusts task weights according to evolving task difficulty (Guo et al., 2018), while work on task relationships studies which tasks benefit from being learned together (Standley et al., 2020). Auto-λ goes further by meta-learning task weights that vary throughout training (Liu et al., 2022). These methods primarily control how available task data contributes to optimization. Instead, we control which tasks generate the experience used for learning. 
+
+Curriculum Learning and Task-Selection Outside MTRL Task selection has a long history in curriculum learning (CL) (Bengio et al., 2009; Matiisen et al., 2017; Portelas et al., 2020), e.g. Graves et al. (2017) formulate curriculum selection as a non-stationary bandit problem. However, CL methods typically aim at learning a target complex task via positive transfer from focusing on easier sub-tasks first. We instead focus on MTRL, where tasks may also exhibit negative interfer-ence, such that an easy-tasks-first approach may not be suitable, as shown by Cho et al. (2024). Task sampling has also been researched outside MTRL, e.g. Yao et al. (2021) train a neural scheduler to select meta-training tasks. A closely related problem has recently emerged in language-model train-ing, where a fixed budget must be allocated across different data domains. DoReMi learns domain mixture weights using a proxy model (Xie et al., 2023), Skill-It performs online sampling using de-pendencies between skills and their learning state (Chen et al., 2023), and PiKE dynamically adjusts data mixtures using inter-task gradient interactions (Li et al., 2025). However, these methods mix examples from existing datasets. We instead tackle task-sampling in on-policy RL, which affects both the training data and the policy that generates future data. 
+
+Task-Sampling in Multi-Task Reinforcement Learning Several methods adapt task alloca-tion directly in MTRL. CAMRL constructs a curriculum using asymmetric transfer between tasks (Huang et al., 2023), while PRISM uses prioritized sampling with intrinsic motivation (D’Eramo & Chalvatzaki, 2022). Hard Tasks First prioritizes tasks according to estimated difficulty (Cho et al., 2024); STARS combines task-aware prioritized sampling with shared–unique representations to focus learning on poorly performing tasks (Lin et al., 2024); more recently, DRATS prioritizes tasks according to their normalized gap from a target performance (Corrado et al., 2026). These approaches demonstrate the importance of non-uniform allocation, but prescribe a priori a sampling strategy. Our approach instead learns the mapping from generic training signals to sampling prob-abilities by optimizing their long-horizon effect on aggregate MTRL performance, allowing task priorities to vary with both the task set and the phase of training. 
+
+Learned Scheduling and Meta-Optimization Because sampling decisions affect subsequent pol-icy updates, we optimize the scheduler through complete training trajectories. For this end, we use Evolution Strategies (Salimans et al., 2017), following their use for meta-optimization of RL algo-rithms and optimizers (Jackson et al., 2024; Goldie et al., 2024). However, our objective is different: we learn a sampling policy instead of an update rule for the RL agent itself. 
+
+## 3 PRELIMINARIES 
+
+3.1 MULTI -T ASK REINFORCEMENT LEARNING 
+
+We model each individual task via a finite-horizon Markov Decision Process (MDP) (Sutton & Barto, 2018), defined by the tuple M = ( S, A, P, R, ρ 0, γ ). Here, S and A denote the state and action spaces; P : S × A → ∆( S) represents the transition probability distribution; R : S × A → R
+
+is the reward function; ρ0 ∈ ∆( S) is the initial state distribution; and γ ∈ [0 , 1) the discount factor. In the MTRL paradigm, we consider a set of T distinct tasks indexed by T = {1, . . . , T }. We as-sume a shared state space S across all tasks, while allowing the action space A, transition dynamics 
+
+Pi, reward functions Ri, and initial state distributions ρ0,i to vary for each task i ∈ T .Our objective is to optimize a task-conditioned policy πθ (a|s, i ), parameterized by θ. Let Ji(θ)
+
+denote the expected discounted return achieved by πθ on task i:
+
+Ji(θ) = Eτ ∼πθ
+
+" HX
+
+> t=0
+
+γtRi(st, a t)
+
+#
+
+, (1) 3where τ = ( s0, a 0, s 1, a 1, . . . ) represents a trajectory generated under policy πθ in task i, and H
+
+denotes the episodic horizon. The MTRL optimization objective seeks the θ that maximizes the average performance across the entire task set: 
+
+max  
+
+> θ
+
+J(θ) = max 
+
+> θ
+
+1
+
+T
+
+> T
+
+X
+
+> i=1
+
+Ji(θ). (2) 3.2 EVOLUTION STRATEGIES 
+
+ES are a class of stochastic, black-box, and gradient-free optimization methods (Hansen et al., 2015). In our setting, ES optimizes the sampler’s parameters ϕ. At each generation, we construct a popula-tion of candidate samplers by perturbing the current parameters with Gaussian noise, 
+
+ϕk = ϕ + σϵ k, ϵk ∼ N (0 , I ),
+
+where σ controls the perturbation scale. Each candidate is evaluated according to a scalar fitness F ,and these evaluations determine the update of the population mean ϕ.We use OpenAI ES (Salimans et al., 2017), following its use for meta-optimization in prior work (Jackson et al., 2024; Goldie et al., 2024). Rather than differentiating through the evaluation proce-dure, OpenAI ES estimates the gradient of the Gaussian-smoothed fitness objective as 
+
+∇ϕEϵ∼N (0 ,I ) [F (ϕ + σϵ )] = 1
+
+σ Eϵ∼N (0 ,I ) [F (ϕ + σϵ )ϵ] . (3) The expectation is approximated using the finite ES population, and we use Adam (Kingma & Ba, 2017) to update ϕ from the resulting estimate. To optimize the sampler over a distribution of task sets, we adopt antithetic task-sampling (Jackson et al., 2024). For each perturbation ϵk, the paired candidates ϕ + σϵ k and ϕ − σϵ k are evaluated on the same task set: the winner is assigned a fitness of +0 .5 and the loser −0.5.
+
+## 4 DYN ATS: L EARNING A MULTI -T ASK SAMPLER 
+
+In MTRL, task-sampling determines not only how frequently each task is trained but also, since parameters are shared, how experience collected from one task affects the performance on the entire task set. We therefore view task-sampling as a sequential allocation problem: at each stage of training, the goal is to allocate the interaction budget to the tasks whose data is most useful for improving the multi-task agent as a whole .4.1 PROBLEM FORMULATION AND THEORETICAL MOTIVATION 
+
+MTRL Algorithm. In this work, we focus on on-policy MTRL algorithms, due to the direct rela-tionship between which tasks are sampled and which tasks contribute learning data to the next policy update. In off-policy algorithms (e.g. DQN (Mnih et al., 2013) or SAC (Haarnoja et al., 2018)), this relationship is more complex, since the replay buffer can contain trajectories collected under ear-lier task distributions and policies. This introduces the additional question of how the replay buffer should be sampled. We leave the application of DynATS to off-policy MTRL for future research. 
+
+Problem Formulation. We consider multi-task PPO (Schulman et al., 2017) with a shared task-conditioned policy. At epoch n, each task i is represented by a feature vector xn,i ∈ Rd, and we denote the joint training state by Xn = {xn,i }Ti=1 . A sampler qϕ, parameterized by ϕ, maps this state to a distribution over tasks, 
+
+qn = qϕ(Xn) ∈ ∆T . (4) Tasks are sampled from qn until the rollout buffer is full, after which the shared policy is updated using standard PPO. Thus, qϕ determines where the interaction budget is spent and, consequently, the distribution of experience used to update the shared policy. 4Group Feature Description Allocation Relative Allocation Sampling probability relative to uniform Relative Cumulative Allocation Cumulative allocation relative to uniform Performance Performance Task performance normalized to a common scale Performance Change Change in normalized performance Relative Performance Performance relative to the other tasks Relative Performance Change Performance change relative to the other tasks Training Training Proportion Fraction of the training budget used 
+
+Table 1: Task-level features provided to DynATS. 
+
+Theoretical Motivation. Existing adaptive sampling strategies encode a fixed interpretation of a signal, e.g., that tasks with lower performance should be sampled more. However, the appropriate interpretation of the same signal can depend on the task set and its learning dynamics. We illustrate this limitation with a simple local allocation model. Let μn(i) denote the expected local utility of allocating training to task i at round n. For two tasks 
+
+A ∈ {− 1, +1 }, an observed signal zn ∈ {− 1, +1 }, and 
+
+μξn(A) = 12 + ηξz nA, ξ ∈ {− 1, +1 }, 0 < η < 12 , (5) the optimal allocation follows zn when ξ = +1 and reverses it when ξ = −1.
+
+Proposition 1. For any fixed, possibly stochastic, rule q(· | z), there exists ξ ∈ {− 1, +1 } for which its regret relative to the best instantaneous allocation satisfies 
+
+RξN (q) ≥ ηN. (6) 
+
+Proof sketch. Let pn be the probability that the rule selects A = zn. Its instantaneous regret is 
+
+2η(1 − pn) when ξ = +1 and 2ηp n when ξ = −1. The two regrets therefore sum to 2η at every round, so over N rounds at least one setting incurs regret at least ηN .The proposition is not a guarantee for our learned sampler, it simply shows that no fixed interpre-tation of a signal is universally good. This motivates learning sampling strategies from data by capturing the inter-task dynamics of a given task set. A complete proof and discussion of the ab-straction are given in Appendix A. 4.2 IMPLEMENTATION 
+
+Input Features We use per-task statistics freely available during MTRL training, see Table 1 for a summary and Appendix B.1 for their definitions. They capture three aspects of the learning state: how experience has been allocated, how each task is performing, and the current phase of training. We include four performance features, two capture per-task performance metrics while the remain-ing two capture the same metrics but relative to the other tasks. These features include the main signals exploited by existing adaptive sampling methods, while remaining agnostic to task identity, domain and (on-policy) RL algorithm. An ablation over these inputs can be seen in Section 5.6. Performance features are computed from the rollouts collected for the PPO update, requiring no ad-ditional evaluation episodes. When a task is not sampled during a PPO epoch, its latest performance estimate is carried over. To ensure DynATS can transfer to unseen task sets, these performance fea-tures must be normalized. In many MTRL benchmarks, natural reference values are available. For example, Meta-World’s (McLean et al., 2026) success rates are bounded between 0 and 1. Fixed ref-erence values are not required at deployment: we show that DynATS trained using reference values remains competitive when its inputs are instead normalized using running statistics at deployment, see Section 5.5. Moreover, existing adaptive sampling approaches such as DRATS (Corrado et al., 2026) and Hard Tasks First (Cho et al., 2024) also rely on references. 
+
+Sampler architecture DynATS uses a Transformer architecture (Vaswani et al., 2017). It pro-cesses a temporal context of H PPO epochs for each task and uses attention across tasks to pro-duce one logit un,i per task. Parameters are shared across tasks and the mapping is permutation equivariant, allowing the same sampler to operate on different task sets. The logits define the task distribution 
+
+˜qn,i = exp( un,i )
+
+PTj=1 exp( un,j ) , qn,i = m + (1 − T m )˜ qn,i , (7) 5Algorithm 1 Multi-task PPO with DynATS  
+
+> 1:
+
+Initialize q1,i ← 1/T for all i ∈ [T ] 
+
+> 2:
+
+for n = 1 , . . . , N do  
+
+> 3:
+
+B ← ∅  
+
+> 4:
+
+while B is not full do  
+
+> 5:
+
+Sample task i ∼ qn 
+
+> 6:
+
+Collect rollout τ from task i 
+
+> 7:
+
+B ← B ∪ { τ } 
+
+> 8:
+
+end while  
+
+> 9:
+
+Update shared policy πθ with PPO using B 
+
+> 10:
+
+Compute task features Xn 
+
+> 11:
+
+˜qn+1 ← qϕ(Xn) 
+
+> 12:
+
+qn+1 ,i ← m + (1 − T m )˜ qn+1 ,i for all i ∈ [T ] 
+
+> 13:
+
+end for 
+
+where m < 1/T enforces a minimum sampling probability. Unless stated otherwise, we use m =1/(4 T ), preventing task starvation and keeping task-level statistics up to date. The complete training loop is summarized in Algorithm 1. 
+
+Learning the sampler For a sampler qϕ, we initialize a MTPPO agent and train it while letting 
+
+qϕ control task-sampling. Its fitness is the area under the curve (AUC) of mean normalized task performance, 
+
+F (ϕ) = AUC 1
+
+T
+
+> T
+
+X
+
+> i=1
+
+¯Ji(θ1), . . . , 1
+
+T
+
+> T
+
+X
+
+> i=1
+
+¯Ji(θN )
+
+!
+
+, (8) where ¯Ji denotes normalized evaluation performance on task i. Evaluations use an equal number of episodes for every task and are used only for calculating the fitness. We optimize F (ϕ) with ES (Salimans et al., 2017), avoiding differentiation through the complete RL training process. When optimizing on a distribution of task sets, each antithetic ES pair is evaluated on the same sampled task set. We periodically evaluate the ES mean on validation task sets and retain the checkpoint with the highest validation fitness. The complete ES training procedure is given in Appendix B.2. 
+
+## 5 EXPERIMENTS 
+
+Our experiments address four questions. Q1: Can DynATS learn inter-task dynamics? We test whether it can exploit positive/negative transfer across a distribution of task sets. Q2: Can we learn a sampler for a fixed MTRL task set? We train and evaluate DynATS on the same task set, testing whether it outperforms existing sampling strategies. Q3: Can DynATS generalize to unseen task sets? We train DynATS on a distribution of task sets and evaluate it zero-shot on unseen task sets from the same domain. Q4: Can DynATS transfer across domains? We train DynATS on one domain and deploy zero-shot on different domains. 5.1 BASELINES 
+
+We compare against the task-sampling baselines used in Corrado et al. (2026), alongside their pro-posed method DRATS. Uniform maintains qn,i = 1 /T throughout training. The three adaptive baselines construct a scalar priority gn,i for each task and convert these priorities into a sampling distribution using the same KL-regularized exponentiated-gradient update. We report the complete update rule and its hyperparameters in Appendix D.7. 
+
+DRATS (Corrado et al., 2026) prioritizes tasks according to their normalized performance gap, 
+
+gDRATS  
+
+> n,i
+
+= Jref  
+
+> i
+
+− ˆJn,i 
+
+Jref  
+
+> i
+
+− Jrand  
+
+> i
+
++ ϵ . (9) 60 20 40 60 80         
+
+> Headroom captured (%)
+> DynATS DynATS-Time DynATS-Task DynATS-D DynATS-L DRATS
+> (a)
+> 15 30 45 60
+> PPO epoch
+> 0.00 0.25 0.50 0.75 1.00
+> Mean normalized return  (b)
+> 10 20 30
+> PPO epoch
+> 0.00 0.25 0.50 0.75 1.00
+> Donor sampling probability  (c)
+> DynATS Curriculum DRATS Uniform
+
+Figure 2: (a) Synthetic experiment comparing DynATS-Transformer (DynATS), DynATS-Transformer without temporal attention (DynATS-Time), DynATS-Transformer without task atten-tion (DynATS-Task), DynATS-DeepSets (DynATS-D), DynATS-Linear (DynATS-L), and DRATS. All DynATS-models receive the same input features. Headroom capture is computed from mean AUC over 256 held-out task sets, relative to Uniform and the dynamic oracle. For the learned sam-plers, bars show the mean over three independent ES seeds, circles show the individual ES runs, and error bars denote one standard deviation across ES seeds. (b) Mean normalized return on Chain. (c) Total sampling probability assigned to the two Chain donor tasks. In (b–c), all curves are averaged over 100 held-out PPO seeds per sampler. Shaded regions denote 95% bootstrap confidence inter-vals. 
+
+Learning Progress (LPR) (Portelas et al., 2020) prioritizes tasks whose observed performance is changing, 
+
+gLPR  
+
+> n,i
+
+= ˆJn,i − ˆJn−1,i . (10) 
+
+Learning Potential (LP) (Jiang et al., 2021) uses the mean absolute GAE magnitude, 
+
+gLP  
+
+> n,i
+
+= E
+
+h
+
+| ˆAt| | i
+
+i
+
+, (11) as a proxy for the remaining policy-learning signal. Thus, these adaptive baselines share the same allocation mechanism but differ in the signal used to determine which tasks should receive additional samples. We do not include Hard Tasks First (Cho et al., 2024), as Corrado et al. (2026) report that DRATS consistently outperforms it in a similar setting to ours (on-policy MTRL). 5.2 CAPTURING INTER -TASK DYNAMICS 
+
+We first study whether DynATS can learn the dynamics between tasks in a controlled multi-task learning setting. We construct five-task sets in which each task’s performance depends on the cumu-lative samples allocated to all tasks. The interaction matrix W defines how samples allocated to task 
+
+i affect the performance of task j, allowing for both positive and negative transfer. We use ES to train DynATS with three different architectures on 256 task sets and evaluate on 256 unseen sets. We test a linear architecture, a non-linear MLP based architecture (DeepSets) and a transformer architecture (while ablating task and temporal attention). See Appendix D.1 for the complete experiment details. Performance is measured as the fraction of headroom captured between uniform sampling and an oracle with access to the structure of the task set. Figure 2 (a) compares the learned samplers with DRATS, the best-performing baseline. DRATS captures 26 .2% of the available headroom, while DynATS-Linear reaches 44 .8% . DeepSets captures 53 .6% , while the Transformer captures 66 .1% .The transformer architecture without temporal or task attention both capture approximately 60% ,demonstrating the importance of both attention mechanisms. Unlike the oracle, the learned samplers must infer the tasks’ dynamics online, which can partially explain the remaining gap. Nonetheless, this experiment demonstrates that DynATS captures the dynamics between tasks ( Q1 ). On RL benchmarks, the Transformer is better when tasks interact strongly; elsewhere, simpler learned sam-plers perform comparably, indicating that much of the gain comes from learning the sampler itself, see Appendix C.3. 70.98 1.00 1.02                   
+
+> AUC / Uniform
+> LP LPR DRATS DynATS
+> (a) GridWorlds, T= 5
+> 0.98 1.00 1.02
+> AUC / Uniform
+> (b) GridWorlds, T= 10
+> 0.9 1.0 1.1
+> AUC / Uniform
+> (c) XLand, T= 5
+> 0.9 1.0 1.1
+> AUC / Uniform
+> (d) XLand, T= 10
+
+Figure 3: AUC of DynATS and baselines normalized against uniform sampling for 32 held-out sets of T = 5 and T = 10 tasks from both the Gridworlds and the XLand benchmarks. All AUC results are obtained from the mean normalized returns over 100 random PPO seeds. 5.3 MULTI -T ASK SAMPLER 
+
+We construct a simple multi-task RL benchmark to show that we can learn a multi-task sampler that outperforms existing sampling strategies. Chain contains two easier ( donor ) tasks and two harder (recipient ) tasks with a simple curriculum: early interactions are most useful on the donors, while later interactions should move to the recipients. For more details, see Appendix D.2. Figures 2(b–c) show that DynATS discovers this behavior. It shifts from donors to recipients as training progresses, learning faster than Uniform, DRATS, and a hand-designed curriculum that focuses on the two donor tasks until they reach a return threshold of 0.9, after which it switches to the two recipients. DynATS achieves an AUC of 0.838 , compared with 0.719 for DRATS and 0.689 
+
+for Uniform. It also outperforms the hand-designed curriculum ( 0.808 AUC), primarily by shifting probability mass from donors to recipients earlier than the curriculum does. The per-task returns and sampling probabilities are shown in Appendix C.1. This experiment demonstrates that DynATS can outperform sampling strategies that fix a prioritization rule a priori for a given MTRL task set 
+
+(Q2) , by learning when the value of sampling different tasks changes over the course of training. 5.4 SAME -D OMAIN GENERALIZATION 
+
+We next ask whether a sampler trained on a distribution over task sets can generalize zero-shot to unseen task sets from the same domain. We use two grid-based domains: the procedural GridWorld distribution from Jackson et al. (2024) and Goldie et al. (2024), as well as a custom distribution of tasks generated from the XLand domain (Nikulin et al., 2024). Even though these are RL bench-marks, we construct MTRL task sets by independently sampling T tasks from the given distributions. We keep held-out test datasets of 32 task sets with T = 5 and T = 10 tasks from both domains, where we evaluate the learned samplers without finetuning , while the baselines are tuned for each task set. The full experimental details can be found in Appendix D.3. Figure 3 shows that DynATS stays competitive with DRATS in the GridWorld domain, even though the margins between different sampling strategies are small. DynATS also transfers successfully to sets of T = 10 tasks, despite only being trained on sets of T = 5 tasks. For the XLand benchmark, DynATS outperforms all existing baselines, but there is a performance drop from T = 5 to T = 10 
+
+tasks. Nonetheless, this experiment proves three points: (i.) No sampling strategy that encodes a fixed prioritization rule is universally good: DRATS is the best sampling strategy in the GridWorld domain and close to uniform in XLand (see Appendix C.4), which motivates DynATS; (ii.) DynATS can generalize to unseen task sets (Q3) and (iii.) to larger task sets than those it was trained on. 5.5 CROSS -D OMAIN GENERALIZATION 
+
+Finally, we test whether DynATS trained on one domain can transfer zero-shot to a substantially dif-ferent one. We reuse DynATS trained on GridWorld with T = 5 and deploy it directly on MuJoCo6 
+
+and Meta-World10 (results for Meta-World50 are also shown in Appendix C.7). Mujoco6 contains 6
+
+tasks with different state and action-spaces. Meta-World10/50 contains 10 /50 robotic manipulation tasks with the same state and action-spaces. This represents a strong distribution shift, since the training domain consists of sets of T = 5 maze-like environments with discrete actions. Despite this shift, DynATS receives the same task-learning features and requires no finetuning . We follow 80.0 0.3 0.6 0.9                
+
+> Mean normalized return
+> MuJoCo
+> 0800 1600
+> Return
+> 0.0 0.4 0.8
+> Success rate
+> 0.0 0.4 0.8
+> training alloc. rel. perf. perf.
+> GridWorlds
+> 040 80
+> Environment steps (M)
+> 0.0 0.3 0.6 0.9
+> Mean success rate
+> Meta-World
+> 040 80
+> Environment steps (M)
+> 0.0 0.3 0.6
+> Sampling probability
+> 040 80
+> Environment steps (M)
+> 0.0 0.3 0.6
+> Sampling probability
+> 0.0 0.4 0.8
+> ES val. / full DynATS
+> training alloc. perf. rel. perf.
+> XLand
+> (a) Aggregate Performance (b) Ant (c) Pick-place (d) Input ablations
+> DynATS DRATS Uniform
+
+Figure 4: (a): Mean normalized return on all six Mujoco tasks and mean success rate on all ten Meta-World tasks over 10 and 20 seeds, respectively. (b): Individual returns and sampling probabilities on the Ant (Mujoco) task. (c): Individual returns and sampling probabilities on the Pick-place (Meta-World) task. (d): Ablations of the input features on the GridWorlds and XLand domains. as closely as possible the implementation details and hyperparameters specified by Corrado et al. (2026) and compare DynATS only against uniform sampling and DRATS (since it was shown to be the best performing sampling strategy in Corrado et al. (2026)). The full experimental details can be found in Appendix D.4. Figures 4 (a-c) show that DynATS substantially outperforms uniform sampling and remains compet-itive with DRATS, despite DRATS being tuned for the target sets. Interestingly, DynATS adopts a qualitatively similar strategy to DRATS, assigning more samples to the harder tasks, as can be seen for the Ant and Pick-Place tasks from Mujoco and Meta-World, respectively. Both methods improve aggregate performance largely through higher returns on these harder tasks relative to uniform sam-pling. This experiment demonstrates that: (i.) DynATS can generalize across domains since it’s guided only by learning dynamics (Q4) ; (ii.) DynATS remains competitive with DRATS despite no finetuning. This is advantageous from a runtime viewpoint, as ES training on the GridWorld is sub-stantially faster (roughly 1.3 hours on a H200 GPU) than the several Mujoco6 and MetaWorld10/50 runs DRATS requires to be optimized, see Appendix C.9 for more details; (iii.) DynATS can be suc-cessfully deployed using running statistics to normalize the performance metrics, as can be seen from the Mujoco6 results, where no reference values were provided. We also deploy a linear DynATS sampler trained on GridWorlds. On Meta-World10, it performs on par with the Transformer sampler through the first 20 M environment steps, showing that a simpler learned sampler can also transfer to this benchmark (Appendix C.6.1). Finally, we combine DynATS with PCGrad and MOORE, proving that DynATS can be seamlessly combined with MTRL-specific methods, improving their performance, see Appendix C.6.3. 5.6 ABLATION OF INPUT FEATURES 
+
+We study which components of the sampler state are necessary for learning an effective sampling strategy. Starting from the full input set in Table 1, we train separate samplers using only: (i.) training proportion, (ii.) allocation features, (iii.) normalized performance features, or (iv.) relative performance features, and compare them with the full model. We repeat this ablation on GridWorld and XLand. For GridWorld, we report results over three ES seeds; for XLand, we use a single seed due to the substantially higher ES training cost, as is common in computationally intensive meta-learning and learned-optimization settings (Jackson et al., 2024; Goldie et al., 2024). Results are shown in Figure 4 (d). Training proportion or allocation alone are insufficient on both domains, whereas performance features enable effective adaptive sampling. On GridWorld, either normalized or relative performance features alone are enough to learn a strong strategy, and can even outperform the full input set. On XLand, relative performance is more informative than normalized performance, while the best result is obtained with the complete feature set. This suggests that GridWorld admits simpler sampling rules, consistent with our observation that DynATS learns a 90.96 1.00 1.04           
+
+> AUC / Uniform
+> DynATS-G DynATS-X Dynats-Student
+> (a) GridWorlds, T= 5
+> 0.90 1.05
+> AUC / Uniform
+> (b) XLand, T= 5
+> 050 100
+> Env. steps (M)
+> 00.5 1
+> Mean success rate
+> (c) MetaWorld10
+> 050 100
+> Env. steps (M)
+> 0.00 0.15 0.30
+> Sampling prob.  (d) Pick-place
+> DynATS-G Dynats-Student
+
+Figure 5: Cross-domain transfer of DynATS. DynATS-G and DynATS-X are the GridWorlds and XLand specialists, respectively, and DynATS-Student is the distilled sampler. Panels (a–b) report mean test AUC relative to Uniform on 32 held-out sets of T = 5 tasks per domain, with 100 PPO seeds per set. Panels (c–d) compare DynATS-G and DynATS-Student on Meta-World10. Panel (c) shows the mean success rate across all ten tasks. Panel (d) shows the sampling probability used to collect rollouts on Pick-place. Both curves are averaged over 20 PPO seeds, with pointwise 95% 
+
+bootstrap confidence intervals. DRATS-like strategy, whereas XLand benefits from combining absolute performance, cross-task comparisons, allocation history, and training progress. Overall, the ablation does not indicate that every feature is necessary in every domain, but that the full representation is the most robust choice across domains without assuming in advance which statistics will be informative. 5.7 TOWARDS A GENERAL LEARNED SAMPLER 
+
+The continuous-control experiments show that a DynATS sampler trained on GridWorlds can trans-fer to substantially different domains. To examine the limits of this transfer, we deploy the Grid-Worlds and XLand specialists, DynATS-G and DynATS-X, on each other’s domains. Each specialist outperforms Uniform on its own domain, but both perform poorly on the other domain (Figure 5(a– b)). This result is consistent with the different sampling priorities favored by both domains (Sec-tion 5.4). These results motivate a single sampler that learns both strategies. We distill the two specialists into DynATS-Student, which learns to match the sampling distribution of the corresponding specialist during PPO training on each domain. The same student closely matches the in-domain specialists on both domains (Figure 5(a–b)). This demonstrates that one sampler can learn different (even oppos-ing) strategies and when to deploy each by relying only on inter-task dynamics, without a domain identifier. We then deploy DynATS-Student zero-shot on Meta-World10. The student achieves a mean success rate comparable to DynATS-G over 100 M training steps (Figure 5(c)). Figure 5(d) compares the sampling probabilities assigned to Pick-place during training. These results demon-strate that the sampler can choose the appropriate strategy on domains it has not seen during training. 
+
+## 6 DISCUSSION AND CONCLUSION 
+
+Existing adaptive task-sampling methods encode an a-priori assumption about what makes a task worth sampling, for example its performance gap, learning progress, or advantage magnitude. Our results show that the usefulness of these signals depends on the underlying task distribution, moti-vating DynATS: a method that learns a task-sampler that maps MTRL training signals directly to task-allocations. Across experiments, DynATS captures inter-task learning dynamics, discovers use-ful curricula, and generalizes zero-shot to previously unseen and/or larger task sets. Most notably, a sampler trained only on GridWorld in just over an hour (see Appendix C.9) transfers directly to MuJoCo6 and Meta-World10/50 without any finetuning, remaining competitive with tuned DRATS. These results suggest that useful sampling strategies can be learned in inexpensive domains and reused on more complex domains. 
+
+Limitations Training DynATS with ES incurs a substantial one-off ES training cost. Deployment, however, is lightweight and requires only task-level statistics already available during training and a forward pass through the frozen learned sampler. Our distillation experiment covers two source domains and one unseen target domain. Future work includes improving the stability of direct ES training on mixtures of domains, designing more diverse source task distributions, and evaluating shared samplers on a wider range of target domains. 10 AI USE STATEMENT 
+
+In this work, we used generative AI tools to (i) assist in formulating and writing a proof of a mathe-matical claim, (ii) implement portions of our methods, and (iii) provide feedback on research exper-iments. We did not use generative AI tools for other applicable tasks requiring disclosure, including developing the main theoretical or conceptual framework, proposing or refining the central research hypotheses, generating synthetic datasets, or assisting with translation. The remaining required-disclosure tasks are not applicable to this work. Additionally, we used generative AI tools to identify potentially relevant literature, generate and edit code for scientific plots, and improve the readability of text initially written by the authors. Generative AI tools were not used to draft sections of the paper. For (i), LLMs assisted with a proof used to contextualize and motivate our work. This proof is not a main contribution and it was reviewed by several authors. For (ii), LLMs were used to accelerate experimentation by generating parts of the code. All AI-generated code was reviewed by an author. For (iii.), LLMs were used at times to provide simple feedback about research experiments. All AI-rewritten text was reviewed and further modified by the authors. For literature research, all references suggested by LLMs were manually checked. Finally, the authors manually searched for relevant work that might have been missed by the LLMs. We take responsibility for the final content of this work, including all text, claims, code, and other artifacts produced with the aid of generative AI. REPRODUCIBILITY STATEMENT 
+
+We have taken steps to ensure that all experiments in this work are reproducible. Appendix D provides the relevant experimental details and Appendix E the hyperparameters. 
+
+## REFERENCES 
+
+Yoshua Bengio, J´ erˆ ome Louradour, Ronan Collobert, and Jason Weston. Curriculum learning. In Proceedings of the 26th Annual International Conference on Machine Learning , ICML ’09, pp. 41–48, New York, NY, USA, 2009. Association for Computing Machinery. ISBN 9781605585161. doi: 10.1145/1553374.1553380. URL https://doi.org/10.1145/ 1553374.1553380 .Emma Brunskill and Lihong Li. Sample complexity of multi-task reinforcement learning. In Pro-ceedings of the Twenty-Ninth Conference on Uncertainty in Artificial Intelligence , UAI’13, pp. 122–131, Arlington, Virginia, USA, 2013. AUAI Press. Mayee F. Chen, Nicholas Roberts, Kush Bhatia, Jue Wang, Ce Zhang, Frederic Sala, and Christo-pher R´ e. Skill-it! a data-driven skills framework for understanding and training language models. In Advances in Neural Information Processing Systems , volume 36, 2023. doi: 10.52202/ 075280-1562. URL https://proceedings.neurips.cc/paper_files/paper/ 2023/hash/70b8505ac79e3e131756f793cd80eb8d-Abstract-Conference. html .Zhao Chen, Vijay Badrinarayanan, Chen-Yu Lee, and Andrew Rabinovich. Gradnorm: Gradient normalization for adaptive loss balancing in deep multitask networks, 2018. URL https:// arxiv.org/abs/1711.02257 .Myungsik Cho, Jongeui Park, Suyoung Lee, and Youngchul Sung. Hard tasks first: multi-task rein-forcement learning through task scheduling. In Proceedings of the 41st International Conference on Machine Learning , ICML’24. JMLR.org, 2024. Nicholas E. Corrado, Wenyuan Huang, and Josiah P. Hanna. Distributionally robust multi-task reinforcement learning via adaptive task sampling, 2026. URL https://arxiv.org/abs/ 2605.14350 . Accepted to NeurIPS 2026. 11 Carlo D’Eramo and Georgia Chalvatzaki. Prioritized sampling with intrinsic motivation in multi-task reinforcement learning. In 2022 International Joint Conference on Neural Networks (IJCNN) , pp. 1–8, 2022. doi: 10.1109/IJCNN55064.2022.9892973. Carlo D’Eramo, Davide Tateo, Andrea Bonarini, Marcello Restelli, and Jan Peters. Sharing knowl-edge in multi-task deep reinforcement learning, 2024. URL https://arxiv.org/abs/ 2401.09561 .Alexander D. Goldie, Chris Lu, Matthew T. Jackson, Shimon Whiteson, and Jakob N. Foerster. Can learned optimization make reinforcement learning less difficult? In Proceedings of the 38th International Conference on Neural Information Processing Systems , NIPS ’24, Red Hook, NY, USA, 2024. Curran Associates Inc. ISBN 9798331314385. Alex Graves, Marc G. Bellemare, Jacob Menick, R´ emi Munos, and Koray Kavukcuoglu. Auto-mated curriculum learning for neural networks. In Doina Precup and Yee Whye Teh (eds.), 
+
+Proceedings of the 34th International Conference on Machine Learning , volume 70 of Pro-ceedings of Machine Learning Research , pp. 1311–1320. PMLR, 06–11 Aug 2017. URL 
+
+https://proceedings.mlr.press/v70/graves17a.html .Michelle Guo, Albert Haque, De-An Huang, Serena Yeung, and Li Fei-Fei. Dynamic task priori-tization for multitask learning. In Proceedings of the European Conference on Computer Vision (ECCV) , September 2018. Tuomas Haarnoja, Aurick Zhou, Kristian Hartikainen, George Tucker, Sehoon Ha, Jie Tan, Vikash Kumar, Henry Zhu, Abhishek Gupta, Pieter Abbeel, et al. Soft actor-critic algorithms and appli-cations. arXiv preprint arXiv:1812.05905 , 2018. Nikolaus Hansen, Dirk V Arnold, and Anne Auger. Evolution strategies. In Springer handbook of computational intelligence , pp. 871–898. Springer, 2015. Ahmed Hendawy, Jan Peters, and Carlo D’Eramo. Multi-task reinforcement learning with mixture of orthogonal experts. In The Twelfth International Conference on Learning Representations ,2024. URL https://openreview.net/forum?id=aZH1dM3GOX .Hanchi Huang, Deheng Ye, Li Shen, and Wei Liu. Curriculum-Based Asymmetric Multi-Task Reinforcement Learning . IEEE Transactions on Pattern Analysis & Machine Intelligence , 45(06): 7258–7269, June 2023. ISSN 1939-3539. doi: 10.1109/TPAMI.2022.3223872. URL https: //doi.ieeecomputersociety.org/10.1109/TPAMI.2022.3223872 .Matthew Thomas Jackson, Chris Lu, Louis Kirsch, Robert Tjarko Lange, Shimon Whiteson, and Jakob Nicolaus Foerster. Discovering temporally-aware reinforcement learning algorithms. In The Twelfth International Conference on Learning Representations , 2024. URL https: //openreview.net/forum?id=MJJcs3zbmi .Minqi Jiang, Ed Grefenstette, and Tim Rockt¨ aschel. Prioritized level replay. In Marina Meila and Tong Zhang (eds.), Proceedings of the 38th International Conference on Machine Learning (ICML) , volume 139, pp. 4940–4950. PMLR, 2021. URL https://proceedings.mlr. press/v139/jiang21b.html .Diederik P. Kingma and Jimmy Ba. Adam: A method for stochastic optimization, 2017. URL 
+
+https://arxiv.org/abs/1412.6980 .Zeman Li, Yuan Deng, Peilin Zhong, Meisam Razaviyayn, and Vahab Mirrokni. PiKE: Adaptive data mixing for large-scale multi-task learning under low gradient conflicts. In Advances in Neural Information Processing Systems , volume 38, 2025. doi: 10.52202/085713-5640. URL https://proceedings.neurips.cc/paper_files/paper/2025/hash/ f7a94134f1c726796c6f81fb946e489d-Abstract-Conference.html .Po-Shao Lin, Jia-Fong Yeh, Yi-Ting Chen, and Winston H. Hsu. Shared-unique features and task-aware prioritized sampling on multi-task reinforcement learning, 2024. URL https: //arxiv.org/abs/2406.00761 .12 Bo Liu, Xingchao Liu, Xiaojie Jin, Peter Stone, and Qiang Liu. Conflict-averse gradient descent for multi-task learning. In Proceedings of the 35th International Conference on Neural Informa-tion Processing Systems , NIPS ’21, Red Hook, NY, USA, 2021. Curran Associates Inc. ISBN 9781713845393. Bo Liu, Yihao Feng, Peter Stone, and Qiang Liu. Famo: fast adaptive multitask optimization. In 
+
+Proceedings of the 37th International Conference on Neural Information Processing Systems ,NIPS ’23, Red Hook, NY, USA, 2023. Curran Associates Inc. Shikun Liu, Stephen James, Andrew J. Davison, and Edward Johns. Auto-λ: Disentangling dy-namic task relationships. Transactions on Machine Learning Research , 2022. URL https: //openreview.net/forum?id=KKeCMim5VN .Tambet Matiisen, Avital Oliver, Taco Cohen, and John Schulman. Teacher-student curriculum learn-ing, 2017. URL https://arxiv.org/abs/1707.00183 .Reginald McLean, Evangelos Chatzaroulas, Jordan Terry, Isaac Woungang, Nariman Farsad, and Pablo Samuel Castro. Multi-task reinforcement learning enables parameter scaling. arXiv preprint arXiv:2503.05126 , 2025. Reginald McLean, Evangelos Chatzaroulas, Luc McCutcheon, Frank R¨ oder, Tianhe Yu, Zhanpeng He, KR Zentner, Ryan Julian, Jordan Terry, Isaac Woungang, et al. Meta-world+: An improved, standardized, rl benchmark. Advances in Neural Information Processing Systems , 38, 2026. Volodymyr Mnih, Koray Kavukcuoglu, David Silver, Alex Graves, Ioannis Antonoglou, Daan Wier-stra, and Martin Riedmiller. Playing atari with deep reinforcement learning. arXiv preprint arXiv:1312.5602 , 2013. Aviv Navon, Aviv Shamsian, Idan Achituve, Haggai Maron, Kenji Kawaguchi, Gal Chechik, and Ethan Fetaya. Multi-task learning as a bargaining game. CoRR , abs/2202.01017, 2022. URL 
+
+https://arxiv.org/abs/2202.01017 .Alexander Nikulin, Vladislav Kurenkov, Ilya Zisman, Artem Agarkov, Viacheslav Sinii, and Sergey Kolesnikov. Xland-minigrid: scalable meta-reinforcement learning environments in jax. In Pro-ceedings of the 38th International Conference on Neural Information Processing Systems , NIPS ’24, Red Hook, NY, USA, 2024. Curran Associates Inc. ISBN 9798331314385. R´ emy Portelas, C´ edric Colas, Katja Hofmann, and Pierre-Yves Oudeyer. Teacher algorithms for curriculum learning of Deep RL in continuously parameterized environments. In Proceedings of the 3rd Conference on Robot Learning , volume 100 of Proceedings of Machine Learning Re-search , pp. 835–853. PMLR, 2020. URL https://proceedings.mlr.press/v100/ portelas20a.html .Amelie Royer, Tijmen Blankevoort, and Babak Ehteshami Bejnordi. Scalarization for multi-task and multi-domain learning at scale. In Thirty-seventh Conference on Neural Information Processing Systems , 2023. URL https://openreview.net/forum?id=TSuq3debnD .Tim Salimans, Jonathan Ho, Xi Chen, Szymon Sidor, and Ilya Sutskever. Evolution strategies as a scalable alternative to reinforcement learning, 2017. URL https://arxiv.org/abs/ 1703.03864 .John Schulman, Filip Wolski, Prafulla Dhariwal, Alec Radford, and Oleg Klimov. Proximal policy optimization algorithms, 2017. URL https://arxiv.org/abs/1707.06347 .Shagun Sodhani, Amy Zhang, and Joelle Pineau. Multi-task reinforcement learning with context-based representations. In Marina Meila and Tong Zhang (eds.), Proceedings of the 38th Inter-national Conference on Machine Learning , volume 139 of Proceedings of Machine Learning Research , pp. 9767–9779. PMLR, 18–24 Jul 2021. URL https://proceedings.mlr. press/v139/sodhani21a.html .Trevor Standley, Amir Zamir, Dawn Chen, Leonidas Guibas, Jitendra Malik, and Silvio Savarese. Which tasks should be learned together in multi-task learning? In Hal Daum´ e III and Aarti Singh (eds.), Proceedings of the 37th International Conference on Machine Learning , volume 119 of Proceedings of Machine Learning Research , pp. 9120–9132. PMLR, 2020. URL https: //proceedings.mlr.press/v119/standley20a.html .13 Lingfeng Sun, Haichao Zhang, Wei Xu, and Masayoshi Tomizuka. Paco: parameter-compositional multi-task reinforcement learning. In Proceedings of the 36th International Conference on Neural Information Processing Systems , NIPS ’22, Red Hook, NY, USA, 2022. Curran Associates Inc. ISBN 9781713871088. Richard S. Sutton and Andrew G. Barto. Reinforcement Learning: An Introduction . A Bradford Book, Cambridge, MA, USA, 2018. ISBN 0262039249. Ashish Vaswani, Noam Shazeer, Niki Parmar, Jakob Uszkoreit, Llion Jones, Aidan N. Gomez, Łukasz Kaiser, and Illia Polosukhin. Attention is all you need. In Proceedings of the 31st Inter-national Conference on Neural Information Processing Systems , NIPS’17, pp. 6000–6010, Red Hook, NY, USA, 2017. Curran Associates Inc. ISBN 9781510860964. Sang Michael Xie, Hieu Pham, Xuanyi Dong, Nan Du, Hanxiao Liu, Yifeng Lu, Percy Liang, Quoc V. Le, Tengyu Ma, and Adams Wei Yu. DoReMi: Optimizing data mixtures speeds up language model pretraining. In Advances in Neural Informa-tion Processing Systems , volume 36, 2023. doi: 10.52202/075280-3059. URL 
+
+https://proceedings.neurips.cc/paper_files/paper/2023/hash/ dcba6be91359358c2355cd920da3fcbd-Abstract-Conference.html .Ruihan Yang, Huazhe Xu, Yi Wu, and Xiaolong Wang. Multi-task reinforcement learning with soft modularization. In Proceedings of the 34th International Conference on Neural Informa-tion Processing Systems , NIPS ’20, Red Hook, NY, USA, 2020. Curran Associates Inc. ISBN 9781713829546. Huaxiu Yao, Yu Wang, Ying Wei, Peilin Zhao, Mehrdad Mahdavi, Defu Lian, and Chelsea Finn. Meta-learning with an adaptive task scheduler. In Proceedings of the 35th International Confer-ence on Neural Information Processing Systems , NIPS ’21, Red Hook, NY, USA, 2021. Curran Associates Inc. ISBN 9781713845393. Tianhe Yu, Saurabh Kumar, Abhishek Gupta, Sergey Levine, Karol Hausman, and Chelsea Finn. Gradient surgery for multi-task learning. In Proceedings of the 34th International Conference on Neural Information Processing Systems , NIPS ’20, Red Hook, NY, USA, 2020. Curran Associates Inc. ISBN 9781713829546. 14 APPENDIX 
+
+A Additional Theory 16 
+
+A.1 Fixed Interpretations of a Learning Signal . . . . . . . . . . . . . . . . . . . . . . 16 
+
+B DynATS Details 17 
+
+B.1 Input Features . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . 17 B.2 ES-Training Algorithm . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . 18 B.3 Transformer Architecture . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . 18 
+
+C Additional Experimental Results 20 
+
+C.1 Chain . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . 20 C.2 ES Meta-Training Curves . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . 20 C.3 Architectural Ablations . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . 20 C.4 DRATS Tuning . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . 21 C.5 MuJoCo6 . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . 22 C.6 MetaWorld10 . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . 23 C.7 MetaWorld50 . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . 26 C.8 Worst-Task Performance . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . 28 C.9 DynATS training and deployment: computational effort . . . . . . . . . . . . . . . 29 C.10 Sensitivity to Return References (GridWorlds) . . . . . . . . . . . . . . . . . . . . 30 
+
+D Details on Experimental Results 31 
+
+D.1 Capturing Inter-Task Dynamics . . . . . . . . . . . . . . . . . . . . . . . . . . . . 31 D.2 Multi-Task Sampler . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . 32 D.3 Same-Domain Generalization . . . . . . . . . . . . . . . . . . . . . . . . . . . . . 32 D.4 Cross-Domain Generalization . . . . . . . . . . . . . . . . . . . . . . . . . . . . 33 D.5 Distillation of a Shared Sampler . . . . . . . . . . . . . . . . . . . . . . . . . . . 34 D.6 Input Feature Ablations . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . 34 D.7 Baseline Sampling Strategies . . . . . . . . . . . . . . . . . . . . . . . . . . . . . 34 
+
+E Hyperparameters 36 
+
+E.1 DynATS and ES Training . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . 36 E.2 Inner-Loop MTPPO . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . 36 E.3 Evaluation and Baseline Tuning . . . . . . . . . . . . . . . . . . . . . . . . . . . 36 E.4 Cross-Domain Evaluation . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . 37 15 A ADDITIONAL THEORY 
+
+This section formalizes the toy contextual-bandit example used in Section 4. The result is intention-ally limited: it shows that a single hand-specified interpretation of an observed learning signal may not transfer across environments. It does not provide a regret guarantee for our learned sampler or characterize the full MTRL optimization dynamics. A.1 FIXED INTERPRETATIONS OF A LEARNING SIGNAL 
+
+Proof. Consider two tasks indexed by A ∈ {− 1, +1 }. At scheduling round n, the sampler observes a signal zn ∈ {− 1, +1 }. We compare two environments, indexed by ξ ∈ {− 1, +1 }, with expected task utilities 
+
+μξn(A) = 12 + ηξz nA, 0 < η < 12 . (12) The argument holds conditional on any fixed sequence of observed signals z1, . . . , z N .For ξ = +1 , the optimal task is 
+
+A⋆n = zn, (13) whereas for ξ = −1 it is 
+
+A⋆n = −zn. (14) In either environment, choosing the suboptimal task incurs utility loss 2η.Let q(· | z) be any fixed, possibly stochastic, mapping from the observed signal to a distribution over the two tasks. Define its expected instantaneous regret in environment ξ as 
+
+rξn(q) = μξn(A⋆n) − EA∼q(·| zn)
+
+μξn(A) , (15) and its cumulative regret as 
+
+RξN (q) = 
+
+> N
+
+X
+
+> n=1
+
+rξn(q). (16) Write 
+
+pn = q(A = zn | zn) (17) for the probability that the rule follows the observed signal. In the ξ = +1 environment, following the signal is optimal, and hence 
+
+r+ 
+
+> n
+
+(q) = 2 η(1 − pn). (18) In the ξ = −1 environment, reversing the signal is optimal, giving 
+
+r− 
+
+> n
+
+(q) = 2 ηp n. (19) Therefore, 
+
+r+ 
+
+> n
+
+(q) + r− 
+
+> n
+
+(q) = 2 η (20) at every round. Summing over N scheduling decisions yields 
+
+R+ 
+
+> N
+
+(q) + R− 
+
+> N
+
+(q) = 2 ηN. (21) At least one of these two nonnegative regrets must therefore be at least half their sum: 
+
+max  
+
+> ξ∈{− 1,+1 }
+
+RξN (q) ≥ ηN. (22) This proves Proposition 1. The result is a minimal no-universal interpretation statement. It does not claim that a learned sam-pler supplied with the same single signal necessarily avoids this lower bound. Rather, it shows that a hand-specified relationship between one observed learning statistic and task priority can be systematically wrong when the meaning of that statistic differs across environments. Our sampler instead receives multiple task-state features and learns during training how they should be combined. Whether this learned mapping captures useful structure is established empirically. 16 B DYN ATS D ETAILS 
+
+B.1 INPUT FEATURES 
+
+For each task i at sampler epoch n, DynATS receives the seven task-level features summarized in Table 1. Let ˆJn,i denote the current performance estimate, and let Jmin  
+
+> i
+
+and Jref  
+
+> i
+
+denote lower and upper reference values. We define the performance range 
+
+∆i = Jref  
+
+> i
+
+− Jmin  
+
+> i
+
+. (23) For any task-level quantity ai, we denote standardization across the T tasks by 
+
+z(ai) = ai − 1
+
+> T
+
+PTj=1 aj
+
+std( a1, . . . , a T ) + ϵ , (24) where ϵ is a small constant for numerical stability. 
+
+Relative Allocation. Let qn,i be the probability of sampling task i. We express this probability relative to uniform sampling: 
+
+xalloc  
+
+> n,i
+
+= log( T q n,i ). (25) Thus, xalloc  
+
+> n,i
+
+= 0 corresponds to uniform sampling, while positive and negative values indicate over-and under-sampling, respectively. 
+
+Relative Cumulative Allocation. Let an,i denote the fraction of the rollout budget actually allo-cated to task i at epoch n. We define 
+
+xcum  
+
+> n,i
+
+= Tn
+
+> n
+
+X
+
+> k=1
+
+ak,i . (26) A value of one means that task i has received exactly the same budget up to epoch n as would be allocated via uniform sampling. 
+
+Performance. We normalize task performance to a common scale: 
+
+xperf  
+
+> n,i
+
+= clip ˆJn,i − Jmin 
+
+> i
+
+∆i
+
+, 0, 1
+
+!
+
+. (27) 
+
+Performance Change. The normalized change in performance since the previous sampler epoch is 
+
+x∆perf  
+
+> n,i
+
+= clip ˆJn,i − ˆJn−1,i 
+
+∆i
+
+, −1, 1
+
+!
+
+. (28) This feature is set to zero at the first epoch. 
+
+Relative Performance. To describe how a task is performing relative to the other tasks in the current set, we standardize normalized performance across tasks: 
+
+xrel -perf  
+
+> n,i
+
+= z
+
+
+
+xperf 
+
+> n,i
+
+
+
+. (29) 
+
+Relative Performance Change. Similarly, we standardize performance change across tasks: 
+
+xrel -∆perf  
+
+> n,i
+
+= z
+
+
+
+x∆perf 
+
+> n,i
+
+
+
+. (30) 
+
+Training Proportion. Finally, every task receives the fraction of the training horizon that has elapsed: 
+
+xtrain  
+
+> n,i
+
+= n − 1
+
+N − 1 , (31) where N is the total number of PPO epochs. When a task is not sampled during an epoch, its most recent performance estimate is carried forward. When fixed reference values Jmin  
+
+> i
+
+and Jref  
+
+> i
+
+are unavailable, they are replaced by running task-level estimates as described in Section 4. 17 B.2 ES-T RAINING ALGORITHM 
+
+Algorithm 2 ES training of the task-sampler with antithetic sampling 
+
+Require: Task-suite distribution D, population size P , generations G, noise scale σ 
+
+> 1:
+
+Initialize sampler center ϕ 
+
+> 2:
+
+for g = 1 , . . . , G do  
+
+> 3:
+
+for j = 1 , . . . , P/ 2 in parallel do  
+
+> 4:
+
+Sample ϵj ∼ N (0 , I ) 
+
+> 5:
+
+Sample task suite Ej ∼ D and PPO seed ξj 
+
+> 6:
+
+ϕ+ 
+
+> j
+
+← ϕ + σϵ j , ϕ− 
+
+> j
+
+← ϕ − σϵ j 
+
+> 7:
+
+F + 
+
+> j
+
+← MTRL-AUC (ϕ+ 
+
+> j
+
+; Ej , ξ j ) 
+
+> 8:
+
+F − 
+
+> j
+
+← MTRL-AUC (ϕ− 
+
+> j
+
+; Ej , ξ j ) 
+
+> 9:
+
+sj ← sign( F + 
+
+> j
+
+− F − 
+
+> j
+
+) 
+
+> 10:
+
+end for  
+
+> 11:
+
+[∇ϕF ← 1
+
+> P σ
+
+PP/ 2 
+
+> j=1
+
+sj ϵj 
+
+> 12:
+
+Update ϕ with Adam using [∇ϕF 
+
+> 13:
+
+Periodically evaluate and checkpoint ϕ on held-out validation runs  
+
+> 14:
+
+end for  
+
+> 15:
+
+return Best Validation Center ϕ
+
+B.3 TRANSFORMER ARCHITECTURE 
+
+DynATS uses a small Transformer architecture with roughly four thousand parameters that jointly models relationships between tasks and their evolution over training. Figure 6 summarizes the ar-chitecture. At sampling step n, the input is a history of task-level features 
+
+Xn ∈ RH×T ×F ,
+
+where H is the history length, T is the number of tasks, and F is the number of input features per task. Each feature vector is first projected independently into a d-dimensional embedding, 
+
+eh,i = Win xh,i + bin + ph,
+
+where ph is a fixed sinusoidal positional encoding for temporal position h.The projected representations are processed by two Transformer blocks. First, task attention is applied independently at every history position. For each h, the T task representations attend to one another through four-head self-attention. This allows the representation of task i to depend on the state of the other tasks in the current task set. The resulting representations are then processed by temporal attention . For each task independently, four-head self-attention is applied across its H history positions. This allows the sampler to condi-tion its decision not only on the current task statistics, but also on how those statistics have evolved during training. The temporal block has the same layer-normalization, residual, and feed-forward structure as the task-attention block. After temporal attention, we retain only the representation corresponding to the most recent history position for each task. A final layer normalization and shared linear readout produce one scalar logit 
+
+un,i per task. These logits are converted to sampling probabilities using 
+
+˜qn+1 ,i = exp( un,i )
+
+PTj=1 exp( un,j ) , qn+1 ,i = m + (1 − T m )˜ qn+1 ,i ,
+
+where m < 1/T is the minimum sampling probability. Importantly, no task identities or task positional embeddings are provided. Parameters are shared across tasks and task attention is permutation equivariant: permuting the ordering of tasks therefore produces the same permutation of the output sampling probabilities. In contrast, temporal positional encodings are included because the ordering of observations within the training history is mean-ingful. This separation allows the same sampler to operate on previously unseen task sets and on different numbers of tasks. 18 qn+1 
+
+> Softmax + floor Linear readout LayerNorm Select newest history token
+
+Temporal-attention 
+
+> +Feed Forward LayerNorm +4-head temporal attention LayerNorm
+
+Task-attention   
+
+> +Feed Forward LayerNorm +4-head task attention LayerNorm +Linear projection F→dTraining-state history
+
+Xn ∈ RH×T×F 
+
+> Sinusoidal temporal positional encoding
+
+Figure 6: DynATS Transformer architecture. The training-state history is projected to a shared latent representation. Task attention first models interactions between tasks at each history position, followed by temporal attention over the history of each task. The most recent representation of each task is mapped to a sampling logit, and a softmax with a minimum-probability floor produces the next sampling distribution qn+1 .19 DynATS Curriculum DRATS Uniform                        
+
+> 0.0 0.3 0.6 0.9
+> Normalized return  Donor 1 Donor 2 Recipient 1 Recipient 2
+> 10 20 30 40 50 60
+> PPO epoch
+> 0.00 0.25 0.50 0.75 1.00
+> Sampling probability
+> 10 20 30 40 50 60
+> PPO epoch
+> 10 20 30 40 50 60
+> PPO epoch
+> 10 20 30 40 50 60
+> PPO epoch
+
+Figure 7: Per-task returns and sampling probabilities for the Chain benchmark. Curves represent the mean over 100 independent seeds with 95 percentage confidence interval. 0 50 100 150 200 250      
+
+> ES generations
+> 0.00 0.25 0.50 0.75
+> Gridworlds
+> DynATS: ES Training
+> 040 80 120 160 200
+> ES generations
+> 02468
+> XLand
+> Relative improvement over uniform (%)
+
+Figure 8: Relative AUC improvement of DynATS over uniform sampling during ES meta-training. Every 10 generations, the ES center is evaluated on 32 unseen task sets. Curves show the mean across 3 seeds, with 95% confidence intervals. 
+
+## C ADDITIONAL EXPERIMENTAL RESULTS 
+
+C.1 CHAIN 
+
+Figure 7 shows the per-task returns and sampling probabilities on all Chain tasks for DynATS, the hand-designed curriculum, DRATS and uniform sampling. C.2 ES M ETA -T RAINING CURVES 
+
+Figure 8 shows the training curves of DynATS’ ES-based meta-training on the GridWorlds and XLand domains averaged over 3 independent seeds, showing that ES meta-training is stable. While there is some statistical variance between seeds, all consistently improve throughout training and converge to similar performance values on both domains. C.3 ARCHITECTURAL ABLATIONS 
+
+We compare the Linear, DeepSets, and Transformer backbones for DynATS on Chain and Grid-Worlds. We also ablate the Transformer’s task and temporal attention mechanisms one at a time. Figure 9 reports AUC. On Chain, the Linear model has the lowest mean AUC among the three back-bones, followed by DeepSets and the full Transformer. Removing temporal attention reduces mean AUC, and removing task attention has little effect. On GridWorlds, the architectures perform simi-larly at both T = 5 and T = 10 , with the Linear model obtaining the lowest mean AUC at T = 10 
+
+20 0.76 0.78 0.80 0.82          
+
+> DynATS DynATS−Time DynATS−Task DynATS-D DynATS-L
+> (a) Chain
+> 0.786 0.789 0.792 0.795
+> (b) GridWorlds, T= 5
+> 0.780 0.783 0.786
+> (c) GridWorlds, T= 10
+> AUC
+
+Figure 9: Test AUC of normalized returns for DynATS architectures on (a) Chain, (b) GridWorlds with T = 5 , and (c) GridWorlds with T = 10 . DynATS-L, DynATS-D, and DynATS use linear, DeepSets, and full Transformer backbones, respectively. DynATS-Task and DynATS-Time remove task and temporal attention, respectively. Each dot represents one of three independent ES training runs. For each run, AUC is averaged over 100 held-out PPO seeds on Chain and over 32 held-out task sets with 100 PPO seeds per set at each GridWorlds task count. Bars show the mean across ES runs. by a small margin. On XLand (single ES seed per architecture, using 16 of the 32 test sets, 100 PPO seeds each), the three backbones (Linear, DeepSets and Transformer) perform similarly. All three outperform uniform sampling and DRATS by approximately 0.015 –0.02 AUC. All learned samplers receive the same input features and are permutation-equivariant functions of the full task set: the relative performance features are z-scores across tasks (Appendix B.1), and every architecture mixes information across tasks, via mean pooling 1
+
+> T
+
+P 
+
+> j
+
+hj in the Linear and DeepSets samplers (Appendix D.1) and via task attention in the Transformer, which generalizes mean pooling to input-dependent weights. They therefore differ not in whether they model inter-task interactions, but in how (and how strongly) they do it: linearly (Linear), nonlinearly (DeepSets), or via attention across tasks and time (Transformer). Together with the synthetic results in Section 5.2, these results show that the transformer architecture is not strictly necessary on all benchmarks (in some, a simpler linear architecture suffices), but the transformer architecture is always either the best or on-par with the best performers on all bench-marks. In benchmarks where inter-task interactions are present by design (Synthetic and Chain), the complete transformer architecture outperforms all others. We therefore consider the transformer architecture to be the most adequate one for task sampling in MTRL. We also note that the run-time/resources bottleneck, in both training and deployment, is in the environment interactions and PPO updates (see Table 3), rather than the sampler’s architecture, thus justifying using the trans-former. C.4 DRATS T UNING 
+
+We compare two ways of selecting the DRATS hyperparameter η using α = η/ 2. DRATS-F selects one η on validation task sets for each domain and task count, then reuses it on all corresponding test sets. DRATS-T selects η separately on each test task set by maximizing mean AUC across its PPO seeds. Figure 10 shows that per-set tuning yields a small gain over DRATS-F on GridWorlds, where both variants perform close to DynATS. On XLand, both DRATS variants perform close to Uniform, while DynATS achieves higher mean AUC at both task counts. To examine the effect of η on XLand, Figure 11 reports mean test AUC when each hyperparameter value is used across all test task sets. For both T = 5 and T = 10 , DRATS achieves its highest mean AUC at η = 0 .25 , the smallest value tested, and performs close to Uniform at this setting. With α = η/ 2, increasing η gives more weight to the performance-gap signal, making DRATS prioritize harder tasks more strongly. Mean AUC declines as η increases in both settings, suggesting that DRATS is most effective on XLand when its sampling rule stays closer to Uniform. This points towards a mismatch between the prioritization rule that DRATS assumes and the XLand benchmark, which further motivates the need of learned samplers. 21 0.98 1.00 1.02                   
+
+> AUC / Uniform
+> DRATS-F DRATS-T DynATS
+> (a) GridWorlds, T= 5
+> 0.98 1.00 1.02
+> AUC / Uniform
+> (b) GridWorlds, T= 10
+> 0.9 1.0 1.1
+> AUC / Uniform
+> (c) XLand, T= 5
+> 0.9 1.0 1.1
+> AUC / Uniform
+> (d) XLand, T= 10
+
+Figure 10: Validation-fixed DRATS (DRATS-F), per-test-task-set tuned DRATS (DRATS-T), and in-domain DynATS on GridWorlds and XLand. Bars show mean test AUC divided by mean Uniform AUC. 0.25 0.5 1 2 4 8 16 32                    
+
+> DRATS η
+> 0.24 0.32 0.40 0.48
+> Mean test AUC
+> (a) XLand, T= 5 (best η= 0.25)
+> 0.25 0.5 124816 32
+> DRATS η
+> (b) XLand, T= 10 (best η= 0.25)
+> DRATS sweep Uniform DynATS
+
+Figure 11: DRATS sensitivity to η on held-out XLand task sets. Each point shows mean AUC across test task sets and PPO seeds for a single shared η. Shaded regions show pointwise 95% bootstrap confidence intervals across task sets and PPO seeds. Dotted and dashed lines show the mean AUC of Uniform and DynATS, respectively. 
+
+Transferring DRATS. We deploy DRATS on Meta-World10 with η = 4 (α = 2 ), selected on GridWorlds validation task sets without any target-domain information (DRATS-F), and addition-ally with a more aggressive η = 16 (α = 8 ). Figure 12 compares them with DRATS using η = 8 ,the value used by Corrado et al. (2026) on Meta-World10, and with DynATS. DRATS-F performs comparably to both (AUC of 0.774 vs. 0.775 and 0.772 ), while η = 16 performs worse ( 0.741 ). Hence, reusing a simple rule can suffice when its strategy suits the target benchmark, although it remains sensitive to η. This does not hold in general: DRATS is significantly outperformed by Dy-nATS on XLand and Chain, and is significantly less sample efficient than DynATS when combined with MOORE (Appendix C.6.3). Moreover, the η selected by per-set tuning varies strongly across GridWorlds task sets of the same distribution (from 0.25 to 32 ), whereas DynATS requires no tuning. C.5 MUJOCO6Figure 13 shows the per-task returns and sampling probabilities on all MuJoCo6 tasks for DynATS (trained on the GridWorld distribution), DRATS and Uniform Sampling. As stated in Section 5.5, DynATS learned a similar strategy to DRATS, with both methods assigning extremely similar sam-pling probabilities to all tasks throughout training. We remind the reader that DynATS is deployed 
+
+without finetuning , while DRATS has been finetuned for this specific benchmark by Corrado et al. (2026) by searching over the temperature of the softmax. 22 0 5 10 15 20 
+
+> Environment steps (M)
+> 0.0 0.2 0.4 0.6 0.8 1.0
+> Mean success rate Meta-World10
+> Uniform DRATS (η=4) DRATS (η=8) DRATS (η=16) DynATS
+
+Figure 12: Mean success rate on Meta-World10 for uniform sampling, DRATS with η ∈ { 4, 8, 16 }
+
+(η = 4 selected on GridWorlds validation sets), and DynATS (trained on GridWorlds). Shaded regions show 95% bootstrap confidence intervals over 20 PPO seeds. DynATS DRATS Uniform             
+
+> 050 100
+> Return
+> Swimmer
+> 040 80
+> 0.0 0.3 0.6
+> Sampling probability
+> 01000 2000
+> Hopper
+> 040 80
+> 02500 5000
+> HalfCheetah
+> 040 80
+> 02000 4000
+> Walker2d
+> 040 80
+> 0800 1600
+> Ant
+> 040 80
+> 02000 4000
+> Humanoid
+> 040 80
+> Environment steps (M)
+
+Figure 13: Per-task returns and sampling probabilities for the MuJoCo6 benchmark. Curves repre-sent the mean over 10 independent seeds with 95 percentage confidence interval. C.6 META WORLD 10 Figure 14 shows the per-task success rates and sampling probabilities on all Meta-World 10 tasks for DynATS (trained on the GridWorld distribution), DRATS and Uniform Sampling. The outcomes are extremely similar to the ones from the MuJoCo6 experiment, see Appendix C.5. DynATS and DRATS are indistinguishable, sampling the harder tasks (e.g. Pick-place) more often. C.6.1 TRANSFER WITH A LINEAR SAMPLER 
+
+We compare the full-history linear sampler (DynATS-Linear) with the Transformer sampler used in the main experiments (DynATS). Both samplers are trained on five-task GridWorlds sets and remain frozen during PPO training on Meta-World10. We compare the first 20 M environment steps per PPO seed. Figure 15 shows that the two samplers perform similarly. The comparable learning curves indicate that the linear sampler can recover a sampling strategy that transfers effectively from GridWorlds to Meta-World10. C.6.2 SENSITIVITY TO RETURN REFERENCES 
+
+We compare the default return references (Reference) described in Appendix D.4 with an alterna-tive approach that uses the minimum and maximum PPO episode returns observed so far for each 23 DynATS DRATS Uniform                             
+
+> 0.0 0.4 0.8
+> Reach Push Pick-place Door open Drawer open
+> 040 80
+> 0.0 0.4 0.8
+> Drawer close
+> 040 80
+> Button
+> 040 80
+> Peg insert
+> 040 80
+> Window open
+> 040 80
+> Window close
+> 0.0 0.4 0.8
+> Reach Push Pick-place Door open Drawer open
+> 040 80
+> 0.0 0.4 0.8
+> Drawer close
+> 040 80
+> Button
+> 040 80
+> Peg insert
+> 040 80
+> Window open
+> 040 80
+> Window close
+> Success rate Task probability
+> Environment steps (M)
+
+Figure 14: Per-task success rates and sampling probabilities for the Meta-World 10 benchmark. Curves represent the mean over 20 independent seeds 0 5 10 15 20     
+
+> Environment steps (M)
+> 00.5 1
+> Mean success rate (a) Meta-World10
+> DynATS DynATS-Linear 0510 15 20
+> Environment steps (M)
+> −5 05
+> Linear − DynATS (pp) (b) Paired di ff erence
+
+Figure 15: Zero-shot transfer of DynATS and DynATS-Linear to Meta-World10. (a) Success rate averaged over the ten tasks and PPO seeds. (b) Mean success-rate difference between DynATS-Linear and DynATS, in percentage points. Shading shows pointwise 95% bootstrap confidence intervals over PPO seeds, with paired resampling in panel (b). task and no random policy episodes (Running). We deploy the same DynATS sampler (trained on GridWorlds) in both conditions and compare five PPO seeds through 20 M training steps. Figure 16 reports success rates and sampling probabilities for all ten tasks. In general, we note that the perfor-mance of the alternative that uses running statistics is worse on the Drawer-Open, while performance on all remaining tasks is quite similar. Differences could also be explained by the small amount of seeds ( 5). Nonetheless, the sampling behavior of both approaches is quite similar. These results, alongside those of MuJoCo6, show that DynATS can be deployed with estimated references; Ap-pendix C.10 shows that it is robust to moderate reference errors, and no more sensitive than DRATS to large ones. C.6.3 COMBINING DYN ATS WITH MTRL M ETHODS 
+
+We evaluate whether DynATS (and DRATS) can be combined with MTRL-specific methods: MOORE (Hendawy et al., 2024) and PCGrad (Yu et al., 2020). MOORE uses task-conditioned mixtures of orthogonal experts in the actor and critic networks, while PCGrad projects conflicting task gradients before updating the actor and critic. In short, the former is a specialized MTRL architecture, while the latter mitigates task interference. 24 Running Reference                             
+
+> 0.0 0.4 0.8
+> Reach Push Pick-place Door open Drawer open
+> 0816
+> 0.0 0.4 0.8
+> Drawer close
+> 0816
+> Button
+> 0816
+> Peg insert
+> 0816
+> Window open
+> 0816
+> Window close
+> 0.0 0.4 0.8
+> Reach Push Pick-place Door open Drawer open
+> 0816
+> 0.0 0.4 0.8
+> Drawer close
+> 0816
+> Button
+> 0816
+> Peg insert
+> 0816
+> Window open
+> 0816
+> Window close
+> Success rate Task probability
+> Environment steps (M)
+
+Figure 16: Meta-World10 success rates and sampling probabilities for all ten tasks using reference performance values and running statistics . Curves average over five PPO seeds. 0 5 10 15 20 
+
+Environment steps (M) 
+
+> 0.0 0.2 0.4 0.6 0.8 1.0
+> Mean success rate
+
+MOORE     
+
+> 0510 15 20
+
+Environment steps (M) PCGrad   
+
+> Uniform DRATS DynATS
+
+Figure 17: Mean success rate on Meta-World10 when combining MOORE (left) and PCGrad (right) with uniform sampling, DRATS, and DynATS. Shaded regions show 95% bootstrap confidence intervals over 20 PPO seeds. Figure 17 compares how both of these MTRL-specific methods perform when combined with uni-form sampling, DRATS, and DynATS (trained on the Gridworlds domain). Both methods benefit from adaptive task sampling. With PCGrad, DynATS and DRATS perform similarly. With MOORE, DynATS is significantly more sample efficient than DRATS (AUC of 0.814 vs. 0.764 ). Thus, a fixed rule tuned for one learner need not transfer to another, whereas DynATS adapts to the observed learning dynamics. 25 C.7 META WORLD 50 DynATS DRATS Uniform 
+
+0.0 0.4 0.8 
+
+Reach Push Pick-place Door open Drawer open 
+
+0.0 0.4 0.8 
+
+Drawer close Button Peg insert Window open Window close 
+
+0.0 0.4 0.8 
+
+assembly basketball bin-picking box-close button-press-topdown-wall 
+
+0.0 0.4 0.8 
+
+button-press button-press-wall co ff ee-button co ff ee-pull co ff ee-push 
+
+0.0 0.4 0.8 
+
+dial-turn disassemble door-close door-lock door-unlock 
+
+0.0 0.4 0.8 
+
+hand-insert faucet-open faucet-close hammer handle-press-side 
+
+0.0 0.4 0.8 
+
+handle-press handle-pull-side handle-pull lever-pull pick-place-wall 
+
+0.0 0.4 0.8 
+
+pick-out-of-hole plate-slide plate-slide-side plate-slide-back plate-slide-back-side 
+
+0.0 0.4 0.8 
+
+peg-unplug-side soccer stick-push stick-pull push-wall 
+
+0 40 80 0.0 0.4 0.8 
+
+push-back 
+
+0 40 80 
+
+reach-wall 
+
+0 40 80 
+
+shelf-place 
+
+0 40 80 
+
+sweep-into 
+
+0 40 80 
+
+sweep 
+
+> Success rate
+
+Environment steps (M) 
+
+Figure 18: Per-task success rates for the Meta-World 50 benchmark. Curves represent the mean over 
+
+10 independent seeds 26 DynATS DRATS Uniform 
+
+0.00 0.08 0.16 
+
+Reach Push Pick-place Door open Drawer open 
+
+0.00 0.08 0.16 
+
+Drawer close Button Peg insert Window open Window close 
+
+0.00 0.08 0.16 
+
+assembly basketball bin-picking box-close button-press-topdown-wall 
+
+0.00 0.08 0.16 
+
+button-press button-press-wall co ff ee-button co ff ee-pull co ff ee-push 
+
+0.00 0.08 0.16 
+
+dial-turn disassemble door-close door-lock door-unlock 
+
+0.00 0.08 0.16 
+
+hand-insert faucet-open faucet-close hammer handle-press-side 
+
+0.00 0.08 0.16 
+
+handle-press handle-pull-side handle-pull lever-pull pick-place-wall 
+
+0.00 0.08 0.16 
+
+pick-out-of-hole plate-slide plate-slide-side plate-slide-back plate-slide-back-side 
+
+0.00 0.08 0.16 
+
+peg-unplug-side soccer stick-push stick-pull push-wall 
+
+0 40 80 0.00 0.08 0.16 
+
+push-back 
+
+0 40 80 
+
+reach-wall 
+
+0 40 80 
+
+shelf-place 
+
+0 40 80 
+
+sweep-into 
+
+0 40 80 
+
+sweep 
+
+> Sampling probability
+
+Environment steps (M) Figure 19: Per-task sampling probabilities for the Meta-World 50 benchmark. Curves represent the mean over 10 independent seeds Figures 18 and 19 show the per-task success rates and sampling probabilities on all Meta-World 50 tasks for DynATS (trained on the GridWorld distribution), DRATS and Uniform Sampling. Once again, the outcomes are similar to the ones from the MuJoCo6 and Meta-World 10 experiments, see Appendix C.5 and C.6. DynATS and DRATS demonstrate similar sampling strategies, but here the 27 differences are more noticeable. The general strategy of sampling the harder tasks more often is still present in both methods and they over-sample and under-sample the same tasks. However, there is a larger relative difference in the sampling probabilities assigned to the tasks. For example, DRATS samples experiences from push-back consistently more often than DynATS. Curiously, however, DRATS is the worst performing method on that particular task and uniform sampling is even the best method, despite sampling it the least out of the three methods. This demonstrates that, in MTRL, due to complex cross-task dynamics throughout training, sampling a particular task more often does not necessarily correlate with a better performance on said task. Figure 20 shows the mean success rate on all Meta-World 50 tasks. DynATS and DRATS outperform uniform sampling, achieving a success rate after 100 M environment steps roughly 3% higher. 0 25 50 75 100 
+
+Environment steps (M) 
+
+0.00 0.25 0.50 0.75 1.00     
+
+> Mean success rate
+> 80 90 100 0.80 0.84
+> Last 25%
+> DynATS DRATS Uniform
+
+Figure 20: Mean success rate over the 50 Meta-World 50 tasks. The inset zooms in on the final 25% 
+
+environment steps. All curves are obtained by calculating the mean over 10 seeds. C.8 WORST -T ASK PERFORMANCE DynATS DRATS Uniform                              
+
+> 1234560.0 0.2 0.4 0.6 0.8
+> AUC of normalized return
+> 12345678910 0.00 0.25 0.50 0.75 1.00
+> AUC of success rate
+> 123456
+> Task index (easiest → hardest)
+> 0.00 0.25 0.50 0.75 1.00
+> Final normalized return
+> 12345678910
+> Task index (easiest → hardest)
+> 0.00 0.25 0.50 0.75 1.00
+> Final success rate
+> MuJoCo6 MetaWorld10
+
+Figure 21: AUC of performance (top row) and final performance (bottom row) for all Mujoco6 and Meta-World10 tasks, averaged over 10 and 20 seeds, respectively. Figure 21 shows the AUC of performance (top row) and final performance (bottom row) for all MuJoCo6 and Meta-World10 tasks. For MuJoCo6, performance is measured as the mean normalized return, and for Meta-World10 as the mean success rate. In both benchmarks, DRATS and DynATS 28 sacrifice a small amount of performance on the easier tasks to achieve a higher performance on the harder tasks, similar to the findings of Corrado et al. (2026). C.9 DYN ATS TRAINING AND DEPLOYMENT : COMPUTATIONAL EFFORT 
+
+C.9.1 ES TRAINING 
+
+Training DynATS is considerably more expensive than deploying it. During training, ES evaluates each candidate sampler through a complete MTRL training run, resulting in a large number of environment interactions. However, the ES population and inner MTPPO runs are vectorized, such that many candidate samplers are evaluated in parallel on a single GPU. Table 2 reports the computational cost of representative end-to-end ES runs for the GridWorld and XLand domains. We report the complete wall-clock time, including compilation and validation, together with the number of environment transitions consumed by ES training and checkpoint vali-dation. All training hyperparameters are reported in Appendix E. Table 2: Computational effort of DynATS ES training runs. Environment interactions include all candidate MTPPO runs executed during ES training; validation interactions correspond to periodic evaluation of the ES center on held-out task sets. These experiments were performed on an Nvidia H200 GPU.                
+
+> GridWorld XLand ES generations 250 200 ES population 512 256 Training interactions 19 .20 B51 .20 BValidation interactions 6.24 B13 .44 BTotal interactions 25 .44 B64 .64 BWall-clock time 1.30 h11 .54 h
+
+For comparison, DRATS-T (Appendix C.4) tunes η separately for every test task set, sweeping 8
+
+values with 100 PPO seeds each. This requires 120 M ( T = 5 ) and 240 M ( T = 10 ) environment interactions per GridWorld task set, and 0.8B and 1.6B per XLand task set, i.e., 11 .5B and 76 .8Bin total over the 64 test sets. A complete DynATS ES run requires 25 .44 B (GridWorld) and 64 .64 B(XLand) interactions. However, this cost is incurred once, whereas DRATS must be retuned for ev-ery new task set, and the trained sampler can additionally be reused on other domains (Section 5.5). Despite using fewer candidate evaluations, XLand is substantially more expensive because each candidate requires a longer and more computationally demanding MTPPO run. Accordingly, the representative XLand ES run takes approximately 11 .5 hours, compared with 1.3 hours for Grid-World. These measurements correspond to the complete configured training procedure, including all ES generations and periodic evaluations of the ES center on the validation set. They should therefore be viewed as conservative estimates of the actual computational cost of training DynATS. In particular, two factors could substantially reduce the required wall-clock time. First, the selected sampler may reach its best validation performance before the final ES generation, in which case training could in principle be terminated earlier. Second, reducing the frequency of center evaluations or the size of the validation set would lower the overall runtime. We retain the full protocol here to report the computational cost of the experiments as actually conducted. C.9.2 DEPLOYMENT OVERHEAD 
+
+Once trained, DynATS adds little computational overhead to MTRL training. Its input features are constructed from statistics already available from the collected PPO data. The only additional envi-ronment interactions are random-policy episodes used to estimate the lower performance references 
+
+Jrand  
+
+> i
+
+at the beginning of each run: 1000 episodes per task on Meta-World10, i.e. 5% of the 100 M-step training budget, and 32 episodes per task on MuJoCo6, i.e., 0.19 M interactions. DRATS uses the same references and therefore incurs the same cost. This calibration is not strictly necessary: 29 using running statistics instead, without any random-policy episodes, leads to similar performance and sampling behavior on Meta-World10 (Appendix C.6.2). The sampler overhead consists primarily of feature construction and a forward pass through the frozen Transformer. To quantify this cost independently of environment and PPO runtime, we measure the latency of the task-sampling update using the Meta-World10 deployment configuration. We use 20 seeds and 10 tasks, matching the tensor shapes used in the full experiment. We exclude JAX compilation through warm-up and report median latency on an NVIDIA H200 on Table 3. Table 3: Isolated task-sampler latency for the Meta-World10 deployment configuration. Values are median latency with the interquartile range in brackets. The final column projects the direct sampler computation over the complete 100 M-step evaluation protocol of Meta-World10.                  
+
+> Sampler Latency / decision Projected total Uniform –0sDRATS 1.16 ms [0 .84 ,1.20] 1.16 sDynATS 7.14 ms [6 .13 ,7.33] 7.14 s
+
+Even though a DynATS update is more computationally expensive than a DRATS update, both costs are negligible relative to environment collection and PPO optimization. For example, our Meta-World10 experiments (20 parallel seeds on the same H200 GPU) took anywhere from 15 − 18 
+
+hours, depending on concurrent CPU and GPU usage. C.10 SENSITIVITY TO RETURN REFERENCES (G RID WORLDS )DynATS is meta-trained with exact references but deployed with estimated ones. To isolate the ef-fect of this mismatch, we deploy the GridWorlds-trained sampler on the 32 held-out GridWorlds test sets ( T = 5 , 50 PPO seeds each), where exact bounds are available, and perturb the references used to compute its input features. With ∆i = Jref  
+
+> i
+
+− Jmin  
+
+> i
+
+, we consider (i) independent per-task noise on both bounds, Jmin  
+
+> i
+
++ δ∆iu1 and Jref  
+
+> i
+
++ δ∆iu2 with u1, u 2 ∼ U [−1, 1] and δ ∈ { 0.1, 0.25 , 0.5}; (ii) an underestimated ( −25% ) or overestimated ( +50% ) upper reference; (iii) an overestimated lower reference ( +25% ); and (iv) running minimum and maximum returns without references. Perfor-mance is always measured with the exact bounds. We also apply the same perturbations to DRATS, which uses the same references. Table 4 shows that DynATS is robust to moderate reference errors: per-task noise of up to ±25% and systematic misestimation of a single bound change its AUC by at most 0.0011 (≤ 0.13% ). Large errors reduce AUC by 0.004 (±50% noise) and running statistics by 0.006 . DRATS is affected similarly, and the difference between DynATS and DRATS is not significant under any perturbation. Moderate perturbations modify the sampling distribution comparably to different PPO seeds, and even larger changes have only small effects on performance. 30 Table 4: Effect of noisy input references on GridWorlds ( T = 5 ). ∆AUC is relative to exact refer-ences (DynATS: 0.7908 , DRATS: 0.7900 ), with paired 95% bootstrap CIs over task sets. TV is the mean total-variation distance between sampling distributions under perturbed and exact references. For reference, the TV between different PPO seeds under exact references is 0.13 (DynATS) and 
+
+0.08 (DRATS). 
+
+DynATS DRATS Condition ∆AUC TV ∆AUC TV Noise ±10% −0.0007 [−0.002 , +0 .001] 0.11 +0 .0010 [−0.000 , +0 .002] 0.07 
+
+Noise ±25% −0.0008 [−0.002 , +0 .001] 0.14 −0.0000 [−0.002 , +0 .002] 0.10 
+
+Noise ±50% −0.0041 [−0.007 , −0.001] 0.19 −0.0029 [−0.006 , +0 .000] 0.16 
+
+Upper −25% −0.0011 [−0.002 , +0 .000] 0.12 −0.0001 [−0.002 , +0 .001] 0.08 
+
+Upper +50% −0.0003 [−0.002 , +0 .001] 0.10 +0 .0003 [−0.001 , +0 .001] 0.07 
+
+Lower +25% −0.0004 [−0.002 , +0 .001] 0.10 +0 .0012 [−0.001 , +0 .004] 0.09 
+
+Running −0.0061 [−0.011 , −0.001] 0.22 −0.0057 [−0.009 , −0.002] 0.17 
+
+## D DETAILS ON EXPERIMENTAL RESULTS 
+
+D.1 CAPTURING INTER -T ASK DYNAMICS 
+
+Synthetic Benchmark. We consider T = 5 tasks over N = 100 sampling decisions. At epoch 
+
+t, the sampler selects a sampling distribution qt ∈ ∆T −1. We define the cumulative normalized allocation to task j as 
+
+xj (t) = TN
+
+> t
+
+X 
+
+> τ=1
+
+qτ,j , (32) such that uniform sampling gives xj (N ) = 1 for every task. The return of task i is 
+
+Ji(t) = clip 
+
+1 − exp 
+
+−
+
+> T
+
+X
+
+> j=1
+
+Wij xj (t)pj
+
+ , 0, 1
+
+ . (33) Here, Wij controls how samples allocated to task j affect task i: Wij > 0 represents positive transfer and Wij < 0 represents interference. The exponent pj controls how quickly the effect of sampling task j develops. Consequently, the performance of every task depends on the complete allocation history across the task set. Each task set corresponds to a different pair (W, p ). We sample Wii ∼ U [0 .5, 1.2] and pi ∼
+
+U [0 .6, 1.8] . Each structure contains one or two randomly located positive-transfer edges with mag-nitude U [0 .6, 1.4] . With probability 0.6, a receiving task is made primarily dependent on its donor by replacing its diagonal entry with a value sampled from U [0 .05 , 0.30] . With probability 0.7, we additionally add a negative-transfer edge with magnitude −U [0 .2, 0.6] . Finally, the complete matrix is calibrated such that all tasks can jointly reach return 0.75 after 75% of the available allocation budget, a threshold used to ensure that all tasks are learnable. We generate three fixed datasets from this distribution: 256 task sets for ES training, 32 for validation and checkpoint selection, and 256 for final testing. 
+
+Oracle. Because Equation 33 is differentiable with respect to the allocation, we train an oracle that directly optimizes the complete sequence of sampling distributions for each test task set. The oracle has privileged access to (W, p ) and maximizes the same AUC objective used to train DynATS, sub-ject to the same minimum task-probability constraint. Its optimization hyperparameters are reported in Appendix E. 
+
+Learned Sampler Architectures. We compare three permutation-equivariant learned samplers. All use the input features defined in Appendix B.1 and produce one scalar logit per task. For the Linear sampler, given the task representation hi,
+
+ℓi = w⊤hi + u⊤
+
+ 1
+
+T
+
+> T
+
+X
+
+> j=1
+
+hj
+
+ + b. (34) 31 The DeepSets sampler replaces this linear mapping with a nonlinear permutation-equivariant block, 
+
+zi = GELU 
+
+Ah i + B 1
+
+T
+
+> T
+
+X
+
+> j=1
+
+hj
+
+ , (35) followed by layer normalization and a shared scalar output head. All models (Linear, DeepSets and Transformer) receive the complete H = 100 history of input features. The Transformer uses the architecture described in Appendix B.3. D.2 MULTI -T ASK SAMPLER 
+
+Chain Benchmark. Chain consists of four deterministic tasks with four discrete actions. We refer to the two simpler tasks as Donors and the two more difficult tasks as Recipients . The environment observation consists of a one-hot encoding of the current cue and the normalized position in the chain. The shared PPO policy is additionally conditioned on a one-hot task identifier. The cue-to-action mapping is 
+
+0 → 0, 1 → 1, 2 → 2,
+
+3 → 3, 4 → 3, 5 → 1.
+
+The two donor tasks have length eight. Donor A alternates cues (0 , 1) and Donor B alternates 
+
+(2 , 3) . An incorrect action moves the agent back by one position. The recipient tasks have length twelve. Recipient A starts with the same eight-step prefix as Donor A and appends (4 , 2, 4, 2) ,while Recipient B starts with the Donor B prefix and appends (5 , 0, 5, 0) . Any incorrect action in a recipient resets the chain to its beginning. The shared prefixes therefore create two explicit transfers, Donor A → Recipient A , Donor B → Recipient B .
+
+Rewards are designed such that the recipients are initially difficult to learn directly and normalized to one. Completing a task gives terminal reward 0.75 , while the remaining 0.25 is distributed for single-step successes. Every donor position is rewarded (giving 0.25 /8), while for the recipients only the final four positions are rewarded (giving 0.25 /4). Therefore, a randomly initialized pol-icy must execute the complete prefix before receiving any recipient-specific learning signal (which incentivizes learning the donor tasks first). 
+
+Reference Curriculum. For diagnosis, we additionally include a hand-specified curriculum. It uses sampling probabilities (0 .48 , 0.48 , 0.02 , 0.02) for the two donors and two recipients, respec-tively, until both donors reach return 0.9. It then switches to (0 .02 , 0.02 , 0.48 , 0.48) . This curriculum is not used to train DynATS and is included only as a structured reference for this benchmark. D.3 SAME -D OMAIN GENERALIZATION 
+
+For both domains, DynATS is trained on task sets containing T = 5 tasks and evaluated zero-shot on previously unseen task sets with T ∈ { 5, 10 }. ES training draws task-set seeds from [10 6, 2 · 10 6),checkpoint selection uses 32 validation task sets with seeds 0, . . . , 31 , and final evaluation uses 32 held-out task sets with seeds 10 7, . . . , 10 7 + 31 .
+
+GridWorld Domain. We adapt a slightly modified version of the procedural all GridWorld distri-bution used by Jackson et al. (2024); Goldie et al. (2024). Each task is independently sampled from the distribution summarized in Table 5. For each task, 15 wall locations are sampled without replacement from the maximum 10 × 10 
+
+grid. When g < 10 , only walls falling within the active grid are present. The agent and the K active objects are initialized in different non-wall cells. Collecting an object produces its associated reward and removes it from the grid. A previously collected object may subsequently respawn according to its respawn probability. When object i is collected, the episode may terminate with its sampled termination probability. Otherwise, it continues until the horizon H is reached. For every sampled task, we compute the exact finite-horizon minimum and maximum expected returns by dynamic programming. These provide the task-specific values Jmin  
+
+> i
+
+and Jref  
+
+> i
+
+used for 32 Table 5: Procedural distribution used to sample GridWorld tasks. U denotes uniform sampling (discrete for integer-valued parameters) and Ulog uniform sampling in log-space.                        
+
+> Parameter Distribution Grid side length gU[4 ,10]
+> Number of active objects KU[1 ,5]
+> Episode horizon HU[20 ,199]
+> Reward of object 1 U[0 ,1]
+> Reward of remaining objects U[−1,1]
+> Termination probability Ulog [10 −2,1]
+> Respawn probability Ulog [10 −3,10 −1]
+
+performance normalization. During ES training each task set contains five independent tasks from this distribution. The same frozen sampler is additionally evaluated on task sets containing ten independently sampled tasks. 
+
+XLand Domain. We construct a task distribution from XLand-MiniGrid, using 
+
+XLand-MiniGrid-R1-9x9 . Rather than generating new rulesets during ES training, we first generate a fixed dataset of 1,000 unique rulesets from which we sample MTRL task sets. Rulesets are generated using the XLand ruleset generator. For every ruleset, the dependency-chain depth is sampled uniformly from {0, . . . , 4}. Since our shared MTPPO policy is feed-forward and the inner PPO runs must remain relatively short to make ES training tractable, we exclude tile-relative operations, which were particularly difficult to learn under this setting during prelim-inary experiments. Consequently, goals require the agent either to hold an object or to satisfy an agent–object spatial relation. The resulting 1,000 rulesets are split into 700 training, 150 validation, and 150 test rulesets using a fixed seed. Consequently, no ruleset can occur in more than one split. ES training samples task sets only from the training set, checkpoint selection and baseline validation use the validation set, and final evaluation uses only the held-out test set. For a task-set, T rulesets are sampled independently, with replacement, from the corresponding set and instantiated in XLand-MiniGrid-R1-9x9 .We use T = 5 during ES training and evaluate the frozen sampler with T ∈ { 5, 10 }. Episodes have a maximum length of 200 environment steps and use the native sparse XLand reward. 
+
+Evaluation Protocol. DynATS checkpoints are selected only using the validation task sets and are then frozen. For the adaptive heuristic baselines, the results reported in the main comparison use task-set-specific hyperparameters: for each held-out task set, baseline hyperparameters are opti-mized using a gridsearch. The searched hyperparameters are given in Appendix E. D.4 CROSS -D OMAIN GENERALIZATION 
+
+For the cross-domain experiments, we deploy the DynATS sampler trained on the GridWorld dis-tribution directly on two substantially different continuous-control MTRL benchmarks: MuJoCo6 and Meta-World10. The DynATS parameters remain frozen throughout these experiments. No ES optimization or finetuning is performed on either target benchmark. We compare against uniform sampling and DRATS. 
+
+MuJoCo6. MuJoCo6 consists of six continuous-control locomotion tasks: Swimmer, Hopper, HalfCheetah, Walker2d, Ant, and Humanoid. The tasks differ in both observation and action-spaces. We therefore use task-specific actor and critic input layers and task-specific output heads, while shar-ing the intermediate hidden layers across all six tasks. Each episode has a maximum length of 1,000 environment steps. For task-sampling normalization, the lower reference Jrand  
+
+> i
+
+is estimated from random-policy episodes at the beginning of each run. The upper reference Jref  
+
+> i
+
+is the maximum single-episode re-turn observed for task i so far. Both DRATS and DynATS use these references to construct their nor-malized performance signals. DynATS then feeds the resulting generic task-level features through the frozen GridWorld-trained Transformer, whereas DRATS applies its normalized-gap prioritiza-tion rule. 33 Meta-World10 and Meta-World50. Meta-World10 and Meta-World50 contain ten and fifty robotic manipulation tasks with common observation and action spaces. We use a task-conditioned shared actor and critic with task-specific output heads. Episodes have a fixed length of 500 environ-ment steps, and aggregate performance is measured using success rate. Following DRATS, the upper return reference for every task is initialized to 5000. Once the observed success rate of task i exceeds 0.5, its reference is permanently switched to the maximum single-episode return observed for that task and is subsequently updated as a running maximum. The lower reference Jrand  
+
+> i
+
+is estimated from random-policy episodes. As in MuJoCo6, DynATS receives the corresponding normalized generic features and directly predicts the task distribution without target-domain optimization. D.5 DISTILLATION OF A SHARED SAMPLER 
+
+We train a single Transformer sampler on five-task sets from GridWorlds and XLand using the frozen DynATS specialist for each domain as its teacher. At each sampling decision, both the teacher and student receive learning statistics from the same PPO run. The student receives the task-level features in Table 1 without a domain identifier. During distillation round r, the sampling distribution for subsequent rollouts is 
+
+qcollect  
+
+> n+1
+
+= βr qteacher  
+
+> n+1
+
++ (1 − βr )qstudent  
+
+> n+1
+
+.
+
+We decrease βr linearly from 1 to 0 over the distillation rounds. After each round, we add the observed histories and teacher distributions to a replay buffer and update the student by minimizing the KL divergence from the teacher to the student, drawing equally from the two domains. We select the checkpoint with the lowest mean validation KL across domains on validation runs controlled entirely by the student. The student uses a history window of H = 50 and makes 50 decisions at evenly spaced points over the PPO training budget. We space the decisions evenly over the training budget so that successive tokens in the student’s history are separated by the same fraction of training ( 1/50 ) in every deploy-ment. This gives the student a common temporal scale across domains with different numbers of PPO epochs and environment interactions. During distillation, we query the teachers at the same decision times. This corresponds to one decision per PPO epoch in GridWorlds and one every two epochs in XLand. On Meta-World10, the student makes one decision every 2M environment steps over the 100 M-step training budget. We aggregate learning statistics between decisions and hold the sampling distribution fixed over each interval. D.6 INPUT FEATURE ABLATIONS 
+
+The input-feature experiments use the same task distributions, Transformer architecture, PPO proto-col, ES optimization settings, and training/validation splits as the corresponding full GridWorld and XLand experiments. Every ablated sampler is trained from scratch and differs from the full model only in the features supplied to the Transformer. We group the seven inputs from Table 1 into: allocation (R ELATIVE ALLOCATION and R EL - 
+
+> ATIVE
+
+CUMULATIVE ALLOCATION ), normalized performance (P ERFORMANCE and P ERFOR - 
+
+> MANCE
+
+CHANGE ), relative performance (R ELATIVE PERFORMANCE and R ELATIVE PERFOR - 
+
+> MANCE
+
+CHANGE ), and training proportion . Each grouped ablation retains only the features in one group. GridWorld results are averaged over three independently trained ES samplers, whereas XLand uses one ES run due to its substantially greater computational cost. Checkpoint selection uses the same held-out validation sets as for the corresponding full model. D.7 BASELINE SAMPLING STRATEGIES 
+
+Uniform sampling keeps 
+
+qn,i = 1
+
+T (36) for every task throughout training. The three adaptive baselines considered in this work (DRATS, LPR and LP) instead differ only in the task-level priority signal gn,i they construct. Given this signal, all three update the sampling distribution using the same exponentiated-gradient mirror-ascent rule. 34 Specifically, let ui = 1 /T denote the uniform distribution. At sampling step n, the adaptive base-lines optimize the regularized objective 
+
+L(qn) = 
+
+> T
+
+X
+
+> i=1
+
+qn,i gn,i − 1
+
+η DKL (qn ∥ u), (37) where η > 0 controls the strength of the regularization toward uniform sampling. We perform one exponentiated-gradient step on this objective, 
+
+˜qn+1 ,i ∝ qn,i exp 
+
+
+
+α
+
+
+
+gn,i − 1
+
+η log qn,i 
+
+ui
+
+ 
+
+, (38) followed by normalization across tasks. Here, α is the mirror-ascent step size. In all experiments we set α = η/ 2 and tune η using the search spaces reported in Appendix E. Finally, we enforce a minimum sampling probability m by mixing the resulting distribution with the uniform distribution, 
+
+qn+1 ,i = m + (1 − T m )˜ qn+1 ,i . (39) This guarantees qn+1 ,i ≥ m for every task and prevents permanent task starvation. The adaptive baselines differ only in their priority signals. DRATS uses the normalized performance gap 
+
+gDRATS  
+
+> n,i
+
+= max Jref  
+
+> i
+
+− ˆJn,i 
+
+Jref  
+
+> i
+
+− Jrand  
+
+> i
+
++ ϵ , 0
+
+!
+
+, (40) and therefore assigns larger priority to tasks whose current performance is far from its reference value. LPR uses 
+
+gLPR  
+
+> n,i
+
+= ˆJn,i − ˆJn−1,i , (41) prioritizing tasks whose performance is currently changing most rapidly. Learning Potential instead uses 
+
+gLP  
+
+> n,i
+
+= E
+
+h ˆAt | i
+
+i
+
+, (42) the mean absolute GAE magnitude for transitions from task i, as a proxy for the remaining policy-learning signal. 35 E HYPERPARAMETERS 
+
+Unless otherwise stated, all learned samplers use the seven features in Table 1. The Transformer uses one task-attention block followed by one temporal-attention block. Each block uses pre-layer normalization and a feed-forward layer of width 2d with GELU activation. Temporal positions use fixed sinusoidal encodings. The output includes a learned scalar temperature initialized to one and constrained to [0 .1, 10] .E.1 DYN ATS AND ES T RAINING 
+
+Table 6 summarizes the sampler architecture and Evolution Strategies hyperparameters used in each experiment. Table 6: DynATS architecture and ES hyperparameters. “Task” denotes antithetic ES in which each perturbation pair receives an independently sampled task set; “Seed” denotes a fixed task set with independently sampled PPO randomness for each perturbation pair.                                                                        
+
+> Synthetic Chain GridWorld XLand
+> Sampler architecture
+> Number of tasks during training 5455History length H100 60 50 100 Embedding dimension d16 16 16 16 Attention heads 4444Attention order Task →Temp. Task →Temp. Task →Temp. Task →Temp. Minimum task probability 0.05 0.02 0.05 0.05
+> ES optimization
+> Antithetic randomization Task Seed Task Task ES generations 1000 250 250 200 ES population 512 512 512 256 Perturbation std. σ0.03 0.03 0.03 0.03
+> σdecay 0.999 0.999 0.999 0.999 ES optimizer Adam Adam Adam Adam ES learning rate 0.01 0.01 0.01 0.01 ES learning-rate decay 1.0 0.999 0.999 0.999 Validation interval 5510 10 Independent ES runs 3331
+
+For each antithetic pair, the positive and negative perturbations are evaluated under the same task-set and PPO randomness, and the pairwise winner/loser fitness is used to construct the ES update. Sampler fitness is the AUC of mean normalized task performance. Synthetic validation uses a fixed set of 32 validation task sets. Chain validation evaluates the ES center using 64 PPO random seeds. GridWorld uses 32 held-out validation task sets with 50 PPO seeds per set, while XLand uses 32 held-out validation task sets with 20 PPO seeds per set. E.2 INNER -L OOP MTPPO Table 7 reports the MTPPO configuration used when evaluating candidate samplers during ES train-ing. E.3 EVALUATION AND BASELINE TUNING 
+
+Table 8 summarizes the dataset splits and hyperparameter search spaces used for the adaptive sam-pling baselines DRATS, LP, and LPR. For all baselines, there are two hyperparameters: η and α. As in Corrado et al. (2026), we set α = η/ 2 and sweep only over η. The baselines were finetuned for each individual set of tasks, using 20 (Chain) and 100 PPO seeds (Gridworlds and XLand) for each value of η. Final evaluations always use 100 PPO seeds. 36 Table 7: Inner-loop MTPPO hyperparameters used during DynATS training. 
+
+Chain GridWorld XLand 
+
+Training protocol 
+
+MTPPO epochs 60 50 100 Rollout length 24 200 200 Rollouts per PPO epoch 16 15 50 Task conditioning Yes Yes Yes Policy head Shared Shared Shared Backbone MLP MLP CNN Hidden dimensions 128 , 128 128 , 128 128 , 128 
+
+CNN channels – – 16 , 32 
+
+Activation ReLU ReLU ReLU 
+
+PPO optimization 
+
+PPO learning rate 3 × 10 −4 3 × 10 −4 3 × 10 −4
+
+Learning-rate annealing No No No Discount γ 0.99 0.99 0.99 GAE λ 0.95 0.95 0.95 PPO clip 0.2 0.2 0.2 Entropy coefficient 0.01 0.01 0.01 Value coefficient 0.5 0.5 0.5 Max. gradient norm 0.5 0.5 0.5 PPO update epochs 4 4 4Minibatches 10 10 10 Advantage normalization Global Per-task Global 
+
+Sampler-fitness evaluation 
+
+Fitness evaluation interval 1 1 5Evaluation episodes / task 1 5 5Evaluation policy Greedy Stochastic Stochastic Performance references [0 , 1] Exact DP [0 , 1] 
+
+Table 8: Task-set splits and hyperparameter tuning of the adaptive sampling baselines DRATS, LP, and LPR. 
+
+Synthetic Chain GridWorld XLand Training task sets 256 1 Procedural 700-rule dataset Validation task sets 32 1 32 150-rule dataset / 32 sets Test task sets 256 1 32 150-rule dataset / 32 sets Tasks per task set T 5 4 5, 10 5, 10 Baseline η search grid {1, 2, 4, 8, 16 , 32 } {1, 2, 4, 8, 16 } {0.25 , 0.5, 1, 2, 4, 8, 16 , 32 } {0.25 , 0.5, 1, 2, 4, 8, 16 , 32 }
+
+Synthetic Oracle. The dynamic oracle is optimized independently for every synthetic test struc-ture using Adam for 500 optimization steps with learning rate 0.05 . Its allocation is subject to the same minimum task probability of 0.05 used by the learned samplers. E.4 CROSS -D OMAIN EVALUATION 
+
+Table 9 reports the PPO and sampling hyperparameters used when deploying the GridWorld-trained DynATS sampler on MuJoCo6 and Meta-World10/50. 37 Table 9: PPO and task-sampling hyperparameters for cross-domain evaluation. 
+
+MuJoCo6 Meta-World10 Meta-World50 
+
+Training protocol 
+
+Tasks 6 10 50 Environment steps / seed 100 M 100 M 100 MEpisode horizon 1000 500 500 Target transitions / PPO update 384,000 100,000 500,000 Independent seeds 10 20 10 
+
+Policy architecture 
+
+Policy hidden layers 3 × 256 3 × 400 3 × 400 
+
+Activation Tanh ReLU ReLU Task-specific output heads Yes Yes Yes Task-specific input layers Yes No No Per-task observation normalization Yes No No Per-task value normalization Yes No No Per-task advantage normalization Yes Yes Yes 
+
+PPO optimization 
+
+PPO learning rate 10 −4 5 × 10 −4 5 × 10 −4
+
+Discount γ 0.99 0.99 0.99 GAE λ 0.95 0.95 0.95 PPO clip 0.2 0.2 0.2 Entropy coefficient 0.01 0.01 0.03 Value coefficient 0.5 0.001 0.001 Max. gradient norm 0.5 1.0 1.0 PPO update epochs 16 16 16 Minibatches 32 32 32 Adam ϵ 10 −5 10 −5 10 −5
+
+Task sampling 
+
+DRATS η 4 8 3DRATS α 2 4 1.5 Minimum task probability 1/24 0.025 0.005 
+
+Random-policy episodes / task 32 1000 1000 
+
+38

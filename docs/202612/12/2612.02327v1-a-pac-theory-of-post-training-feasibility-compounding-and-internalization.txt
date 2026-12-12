@@ -1,0 +1,452 @@
+Title: A PAC Theory of Post-Training: Feasibility, Compounding, and Internalization
+
+URL Source: https://arxiv.org/pdf/2612.02327v1
+
+Published Time: Wed, 02 Dec 2026 04:52:07 GMT
+
+Number of Pages: 15
+
+Markdown Content:
+# A PAC Theory of Post-Training: Feasibility, Compounding, and Internalization 
+
+## Nam H. Le Department of Computer Science and Vermont Complex Systems Institute, University of Vermont, Burlington, VT, U.S.A. 
+
+## nam.le@uvm.edu , namlehai90@gmail.com 
+
+Keywords: PAC learning; reinforcement learning with verifiable rewards; post-training; chain-of-thought; distillation; sample complexity 
+
+Abstract 
+
+Large language models are improved after pretraining by reinforcement learning against verifiable rewards and by iterated distillation of their own reasoning traces. Whether this post-training creates capability or only sharpens what the base model already contains is debated almost entirely through empirics. Here we give the missing learning-theoretic account as a PAC theory. We model post-training as a rollout learner, whose only access to the task is the empirical mean reward of groups of n
+
+sampled completions, and ask when a target is probably approximately learnable in this access model. Group means carry Hoeffding precision Θ(1 /√n), and this single fact organizes the phenomenology: a visibility theorem bounding what any rollout learner can distinguish, so that correct modes rarer than 1 /n can be erased without ever being sampled; a feasibility frontier at which inference-time computation of budget c
+
+multiplies the learnable signal, flipping a target from exponentially infeasible to cheaply learnable exactly when nc p 0 clears a constant, where p0 is the base policy’s per-attempt success probability; a compounding condition for iterated distillation; and a dichotomy under which compiling inference-time computation into weights is provably possible or impossible, depending on the direct policy class’s representational degree. Simulations matching the theory exactly, in a tabular policy and in a small transformer, reproduce the frontier quantitatively, reproduce both sides of the dichotomy, and exhibit a further trap: once budget accuracy saturates, group-relative advantages vanish, and the signal needed for internalization dies precisely because the inference loop succeeds. Each bound yields a measurable prescription for LLM training. 
+
+# 1 Introduction 
+
+Post-training is now where much of a language model’s useful behavior is made. Reinforcement learning against verifiable rewards (RLVR) concentrates probability on completions a verifier accepts [5, 16], and iterated distillation loops such as STaR fine-tune the model on its own 1arXiv:2612.02327v1 [cs.LG] 1 Dec 2026 accepted reasoning traces [21]. Both are built from the same primitive observation: sample a group of n completions, score them, update on the group statistics. A debate has formed around what these updates can achieve. Trained models beat their base models at pass@1 yet often lose to them at large k [20]; proposed diagnoses include support shrinkage, diversity collapse under overtraining [13], and the erasure of rare but recoverable solution modes [12]. The empirical literature is rich; what is missing is a statement of the learning problem itself: what post-training is, as a learner, and what it can and cannot extract from the data it actually sees. This paper supplies that statement in the oldest vocabulary the field has for such questions, PAC learning [18]. Our starting point is an access model. Post-training algorithms never see the reward landscape; they see the empirical mean of n Bernoulli rewards at a time. Whatever the update rule, the information entering it has Hoeffding precision τ ≈ pln(1 /δ )/2n. We define the resulting learner class (rollout learners), pose post-training as PAC learning in this access model, and prove four results. 
+
+Visibility (Theorem 1). No rollout learner can resolve value differences below τ , and any correct mode of probability less than about 1 /n is invisible to the group: it can be driven to extinction without the learner ever sampling it. This turns the reported pass@ k inversions and mode erasure [12] into a bound with a threshold. 
+
+Feasibility (Theorem 2). For needle-like targets, direct post-training is information-theoretically infeasible: we prove an exponential lower bound on rollout complexity by a change-of-measure argument. Attaching an inference budget c (sampled attempts checked in-context against the prompt’s demonstrations) multiplies the learnable signal by c, and post-training becomes feasible exactly when the group’s total success odds nc p 0 clear a constant. Test-time computation does not merely raise accuracy at deployment; it buys sample efficiency for the outer loop. The folklore that RLVR works only on tasks where the base model occasionally succeeds becomes a theorem with an explicit frontier, n∗(c) ∼ 1/(c p 0). 
+
+Compounding (Theorem 3). Iterated distillation multiplies the per-attempt success probability by about ρc per round, where ρ ≤ 1 is the retention of the fine-tuning step. Rounds compound geometrically if and only if ρc > 1, and the total rollout cost of the whole ladder is dominated by its first round. Saturation of self-improvement is the fixed point of this recursion. 
+
+Internalization (Theorem 4). We define a target to be PAC-internalizable from budget 
+
+c when some rollout learner can produce weights whose direct (budget-free) policy matches the budget-c optimum. We prove a dichotomy in the canonical model: internalization is possible exactly when the target lies within the direct class’s representational degree; below that capacity, every algorithm at every budget leaves the model dependent on its inference loop, and the dependency grows as training succeeds. The four results are elementary once the access model is fixed; the contribution is the frame, which converts scattered empirical phenomena into consequences of one quantity, the precision of a group mean. Simulations in the exact model of the theory confirm the frontier’s location and surface one additional phenomenon we had not anticipated: a dynamical 
+
+internalization trap, in which success of the inference loop extinguishes the group-relative learning signal (all rewards in the group equal), stalling internalization short of completion. We close with testable predictions for LLM training design. 22 Related work 
+
+Hardness of learning from coarse gradients. A line of work shows that gradient methods whose gradients are computed to limited precision cannot learn parities, in the framework of statistical query algorithms [2, 7, 17]; with precise enough gradients and bespoke architectures, SGD escapes these bounds [1]. We use parity as our canonical needle for the same reason this literature does, but our access model is not theirs: rollout learners observe group empirical means of rewards, the native primitive of RLVR and distillation, and our lower bound (Theorem 2a) is a self-contained change-of-measure argument in that model. We note an honesty point these works make precise: parity is easy for unrestricted PAC learners (Gaussian elimination), so the obstruction below is the access model, not the function class. 
+
+Self-improvement as sharpening. Huang et al. [10] formalize self-improvement as amortizing inference-time computation into the model, prove minimax rates for sharpening under coverage assumptions, and identify verification as the engine. Our Theorems 2 and 3 are complementary: where sharpening theory asks how fast the model can concentrate on its best responses, we ask when the outer loop has any usable signal at all at rollout budget n,and what fraction of the resulting skill can leave the inference loop and enter the weights (Theorem 4, a question outside the sharpening frame). 
+
+RLVR phenomenology. The pass@ k inversion debate [14, 20], boundary mode-commitment [12], and diversity collapse under overtraining [13] document, empirically, which prompts benefit from RLVR and which are harmed. Closest to our frontier, Wachi et al. [19] relate the sample efficiency of RLVR to the ratio of the generation horizon to the expected number of tokens before a first correct solution, with a deficient regime in which informative trajectories are too rare to learn from; their budget lives inside one long generation, ours counts independent attempts nc per update. Theorem 1 and its corollary give these observations a common mechanism with a threshold at mode mass ∼ 1/n , and Prediction P2 below says where entropy regularization is load-bearing. 
+
+Internalizing chain-of-thought. Stepwise internalization removes CoT tokens during fine-tuning so the computation migrates into the forward pass [3, 4], and recent theory constructs a provable curriculum for parity while observing out-of-distribution degradation [11]. These are mechanistic and constructive; Theorem 4 is statistical and two-sided: it characterizes when such a curriculum can exist and when none can. 
+
+Chain-of-thought theory. Expressivity results show CoT enlarges the class of functions transformers represent [6]. Our frontier theorem concerns a different resource: not what the model can express with a scratchpad, but how much gradient-visible signal the scratchpad buys for the outer loop per rollout. 
+
+# 3 Post-training as PAC learning 
+
+Definition 1 (Post-training problem) . A post-training problem is a tuple (D, r, Π, c ): a distribution D over prompts x ∈ X; a verifier r : X × Y → { 0, 1} on completions; a policy class Π = {πθ : θ ∈ Θ}; and an inference budget c ∈ N, where πcθ denotes the budget-c
+
+inference procedure built on πθ (for us: up to c sampled attempts, each checked in-context against the m demonstrations carried in the prompt; c = 1 is the direct single-attempt policy). 
+
+3The value of θ at budget c is 
+
+qc(θ) = Ex∼D Ey∼πcθ (·| x) [ r(x, y ) ] , OPT c = sup 
+
+> θ
+
+qc(θ).
+
+Definition 2 (Rollout learner) . A rollout learner never observes qc, its gradient, or the structure of D. At step t it holds θt, selects prompts, draws a group of n completions per prompt from πcθt , observes the n rewards, and sets θt+1 as a measurable function of group empirical means and internal randomness. Its rollout complexity N is the total number of completions drawn. The class covers REINFORCE, GRPO with group-mean baselines [16], and accept/reject distillation [21]. The sampling distribution is endogenous, moving with θt;all bounds below survive this. 
+
+Definition 3 (( ε, δ )-post-trainability) . Problem (D, r, Π, c ) is (ε, δ )-post-trainable with rollout complexity N (ε, δ ) if some rollout learner outputs ˆθ with qc(ˆθ) ≥ OPT c − ε with probability at least 1 − δ, using at most N (ε, δ ) rollouts. 
+
+This is the PAC quantifier structure [18] with rollouts in place of labeled examples. The final definition is the one we consider the paper’s conceptual contribution. 
+
+Definition 4 (PAC-internalizability) . Problem (D, r, Π, c ) is (ε, δ )-internalizable from budget 
+
+c if some rollout learner, training with budget c available, outputs ˆθ whose direct policy satisfies q1(ˆθ) ≥ OPT c − ε with probability at least 1 − δ, at polynomial rollout complexity. We write A = q1(ˆθ) − q1(θ0) for the assimilated gain and Ddep = qc(ˆθ) − q1(ˆθ) for the residual dependency on the inference loop. 
+
+Internalization is thus a PAC guarantee on budget-free deployment, measured against the budget-c optimum: can what the model does with its scratchpad be compiled into what it does without one. 
+
+## 3.1 The canonical family 
+
+Our provable instance is chosen so that every expectation is in closed form and so that it is already the standard hard case in the adjacent literatures. 
+
+Definition 5 (Parity-ICL (d, k, m )) . Prompts are x ∈ { 0, 1}d uniform, plus m fresh demon-strations (xj , χ A(xj )) j≤m, where the target χA(x) = L 
+
+> i∈A
+
+xi is the parity over a hidden 
+
+A ⊆ [d], |A| = k. The policy is a product distribution: for θ ∈ [0 , 1] d, an attempt sam-ples S ∼ θ coordinatewise and answers χS (x). Budget-c inference samples up to c subsets and answers with the first one consistent with all m demonstrations, else the last. Write 
+
+p(θ) = PS∼θ(S = A) for the needle probability. 
+
+Two classical facts drive everything. First, for S̸ = A the disagreement χS ⊕ χA = χS△A
+
+is a nonempty parity, hence an unbiased coin on uniform inputs: a wrong subset agrees with each demonstration with probability exactly 12 and survives the in-context check with probability 2 −m. Second, the events {S = A} for different A are disjoint, so P 
+
+> A
+
+pA(θ) ≤ 1for every θ: no policy can align with many parities at once. Direct value and amplification follow immediately: 
+
+q1(θ) = 12 + 12 p(θ), qc(θ) ≥ 12 + 12 (1 − (1 − p)c) − c 2−m, (1) 4and for cp ≪ 1 the distinguishable part of the signal is ≈ c 
+
+> 2
+
+p: the inference loop multiplies the signal visible to any outer learner by c.
+
+# 4 Main results 
+
+Throughout, rewards lie in [0 , 1] and τ (n, M, δ ) = pln(2 M/δ )/(2 n) is the group precision at size n with M simultaneous estimates. 
+
+Theorem 1 (Visibility) . (a) Let a rollout learner evaluate M candidate updates with n rollouts each. With probability 1 − δ, every group mean lies within τ (n, M, δ ) of its expectation, so any selection rule resolves every value gap ∆ > 2τ . (b) Conversely, no procedure distinguishes two candidates whose value gap is ∆ with error below δ from fewer than n = Ω(∆ −2 log(1 /δ )) 
+
+rollouts. 
+
+Corollary 1 (Erasure) . If on prompt x the correct-answer mass is mx < 1/n , the group contains no correct completion with probability at least (1 − mx)n ≥ 1 − nm x, in which case the update at x is the all-failure update. A solution mode can be extinguished without ever being sampled; the at-risk prompts are exactly those with 0 < m x ≲ 1/n .
+
+Corollary 1 is the mechanism proposed empirically for pass@ k inversion and boundary mode-commitment [12], now with the threshold made explicit. 
+
+Theorem 2 (Feasibility frontier) . In Parity-ICL (d, k, m ):(a) Direct training is infeasible. With c = 1 and no demonstrations, any rollout learner that identifies the target among the  dk
+
+ parities with probability 12 requires 
+
+N = Ω 
+
+ dk
+
+ 
+
+rollouts, up to polynomial factors; achieving q1 ≥ 12 + ε requires identification. (b) Inference budget buys feasibility. With budget c, m ≥ log 2(c/ε ′) demonstrations, and group size n, stochastic ascent on group means succeeds once the visibility condition 
+
+n c p (θ0) ≳ log(1 /δ ′)
+
+holds, and from there, under answer-only credit with group-mean baseline and mean-normalized loss (the rule used in all experiments), reaches qc ≥ 1 − ε within 
+
+N = eO
+
+ d n c p 0
+
+
+
+episodes = eO
+
+ dc p 0
+
+
+
+groups ,
+
+the first groups dominating the cost. The group size n enters the episode count linearly (credit dilution) and cancels from the group count; its only indispensable role is the visibility condition, so the rollout-optimal design sets n at the visibility minimum. 
+
+The frontier reading: the same target flips from exponentially infeasible to cheaply learnable as ncp 0 crosses a constant. Since cp 0 is, to first order, the base policy’s pass@ c, the folklore condition for RLVR, that the base model must occasionally succeed, is exactly the statement that the group’s total success odds are order one. Test-time computation enters the sample complexity multiplicatively: it is not an inference-time luxury but an outer-loop resource. 5Theorem 3 (Compounding) . Consider iterated distillation: round t draws groups at budget 
+
+c, accepts verified traces, and fine-tunes toward them with retention ρt ∈ (0 , 1] (the fraction of the accepted improvement that survives the fine-tune). In the canonical model the per-attempt success probability obeys 
+
+pt+1 = ρt (1 − (1 − pt)c) ,
+
+so in the sparse regime p ≪ 1/c : pt+1 ≈ ρt c p t. Success probability grows geometrically if and only if ρc > 1 (the compounding condition); the number of rounds to reach a level p∗ is 
+
+T ≈ log( p∗/p 0)/ log( ρc ), the total rollout cost across all rounds is dominated by round one, and the ladder saturates at the fixed point of the recursion, which is the representational ceiling when ρ decreases with the complexity of what must be stored. 
+
+Theorem 4 (Internalization dichotomy) . Consider the capacity-capped variant of the canoni-cal family: the direct policy may sample subsets of size at most s, while the budget-c scratchpad may chain two sampled subsets across steps (composing parities, reaching effective size up to 
+
+2s). Let |A| = k ≤ 2s.(a) If k > s : for every θ, the direct policy has q1(θ) = 12 exactly. Hence A ≡ 0 identically while training drives qc → 1 (Theorem 2b applies to the chained policy), so the dependency 
+
+Ddep → 12 is forced: the problem is not internalizable, by representation, for every algorithm, budget, and rollout complexity. (b) If k ≤ s: the problem is (ε, δ )-internalizable with polynomial rollout complexity. In short: PAC-internalizable if and only if the target’s degree lies within the direct class’s effective degree. 
+
+The dichotomy quantity, the degree the direct class must build versus the degree the infer-ence loop supplies, is the same quantity measured across sixty-three evolutionary-computation conditions in our companion empirical work on learner-coupled program evolution, where full internalization occurred in four conditions and growing dependency in forty-four; the present theorem says this asymmetry is structural, not incidental. 
+
+# 5 Experiments 
+
+All experiments run the canonical model exactly as defined, so the theory’s quantities are the simulation’s quantities; there is no modeling gap to argue about. Full code and per-seed results are available from the author on request. 
+
+## 5.1 E1: the frontier exists (single-seed sanity) 
+
+d=16, k=3, m=12 demonstrations, verifier of effective error 2 −10 , group n=64, REINFORCE with group-mean baseline, 3000 groups, θ0 = 12 so p0 = 2 −16 ≈ 1.5 × 10 −5. Three arms 
+
+c ∈ { 1, 8, 64 } give per-group visibility ncp 0 ∈ { 9.8 × 10 −4, 7.8 × 10 −3, 6.3 × 10 −2}.Outcomes match the predicted ordering. The c=64 arm saw its first in-group success at group 41 and took off at group 868, reaching group mean reward 1 .0; the c=8 arm crept ( p:1.5 → 2.4 × 10 −5 over 3000 groups) without takeoff; the c=1 arm stayed flat at p0 throughout. 65.2 E2: locating the frontier (grid), and a refinement the grid forced 
+
+We sweep n ∈ { 16 , 64 , 256 }, c ∈ { 1, 4, 16 , 64 }, ten seeds per cell, 2500 groups each, and record takeoff frequency (takeoff: p > 65 p0). 
+
+n c ncp 0 takeoff frac. median takeoff group 16 64 1.6 × 10 −2 0.9 1260 64 64 6.3 × 10 −2 1.0 1046 256 64 2.5 × 10 −1 1.0 985 64 16 1.6 × 10 −2 0.0 –256 16 6.3 × 10 −2 0.0 –all others ≤ 1.6 × 10 −2 0.0 –The naive reading of Theorem 2b predicts success on an iso-contour of ncp 0; the grid refutes that reading and confirms a sharper one. Cells with identical ncp 0 behave oppositely: (n, c ) = (16 , 64) takes off while (64 , 16) and (256 , 16) do not. The resolution is the credit dilution of group-relative updates: each observed success moves the logits by Θ(lr /n ) (the group mean spreads credit over n members), while the expected number of successes over G
+
+groups is Gncp 0. The total logit displacement over a run is therefore Θ( G c p 0 lr), independent of n: visibility requires ncp 0, but the climb rate per rollout is governed by cp 0 alone, and at fixed group count the success region is an iso-contour of c, exactly as observed (displacement 
+
+≈ 0.37 for the c=64 column versus 0 .09 for c=16 at these settings, on both sides of takeoff). Restated as rollout complexity, the climb costs N = eΘ( d n/ (c p 0)) episodes : group size enters linearly as pure dilution. The design consequence is immediate: the group only needs to be large enough to see successes; every rollout beyond visibility is spent at a linearly worsening exchange rate. Theorem 2b’s full version carries this n dependence. 
+
+## 5.3 E3: the dichotomy, and what annealing can and cannot do 
+
+Theorem 4 is a statement about representation, so its test changes the capacity cap and nothing else. We implement the capped family with per-step parameters: the scratchpad samples S1 ∼ θ(1) and S2 ∼ θ(2) (each position of an autoregressive model has its own distribution), answers χS1△S2 , and an attempt is in the class only if both steps have size at most s; the direct policy is step one alone, so q1 is exactly computable from θ(1) . With d=16, 
+
+k=3, both steps initialized at θi = k/d , and the proven training rule at n=64, c=16, we run 
+
+s=2 ( k > s ) against s=4 ( k ≤ s), ten seeds each, in two phases: 4000 groups of chained training, then the fully annealed curriculum (single step, c=1) for 2000 groups. Chained training crosses the frontier in all twenty runs and converges to the split mode, θ(1) 
+
+and θ(2) dividing A between them, so after phase one the two conditions are indistinguishable: 
+
+A ≈ 0 and Ddep ≈ 0.49 in both, the dynamical trap of Section 5.5 in capped form. The dichotomy appears under annealing. At s=4, nine of ten seeds internalize ( A = 0 .48 ± 0.01, 
+
+Ddep = 0 .02 ± 0.01). At s=2, all ten seeds end with A = 0 .0000 exactly and Ddep =0.498 ± 0.001, and the annealing phase performs exactly zero parameter updates in every seed: a single step can never emit χA, so no true success ever arrives, and under the group-relative 7rule a silent phase is frozen. Theorem 4a appears not as a declining curve but as a learning process with nothing to learn from. The one failing seed at s=4 is itself governed by the theory. Its chain broke symmetry the inverted way, step one empty and step two carrying A (θ(1) mass on A about 0 .06, θ(2) about 0.94), so annealing removed the step that held the solution and restarted from a measured needle mass of 1 .7 × 10 −4 at c=1, a climb Theorem 2b prices far beyond the phase-two budget. The theorem’s internalizability is the existence of an algorithm; a removal curriculum realizes it only when the retained prefix keeps the needle mass, and when it does not, the failure reverts to the visibility frontier. Curricula that anneal away the wrong part of the scaffold do not merely slow internalization, they reset it. 
+
+## 5.4 E4a: the frontier in a transformer, and two ways to destroy it 
+
+We replace the product-Bernoulli policy with a two-layer autoregressive transformer ( dmodel =64) emitting the subset as 16 binary tokens, keeping task, verifier, and group updates fixed (one change per rung). Three configurations, each run at ten seeds with both arms, form a controlled triptych (takeoff: p > 10 −3). 
+
+Clean conditions confirm the frontier, quantitatively. With credit assigned only to the answering attempt (the rejection-sampling convention) and a strict verifier (2 −30 false-positive rate), the c=64 arm takes off in 10 of 10 seeds and the c=1 arm in 7 of 10, later in all but one seed (median takeoff group 17 versus 927). The seeds moreover upgrade replication into a measurement. The initial needle mass, computed exactly as exp(log πθ0 (A)), spans three decades across seeds (2 .1 × 10 −7 to 2 .6 × 10 −4, against the uniform 2 −16 ): a transformer’s initialization is itself a biased base distribution, which is why Theorem 2 states the frontier in terms of the base policy’s actual mass on the target, and why that mass should be measured (it is one forward pass) rather than assumed. Because silent groups produce exactly zero update under the group-relative rule, the policy is frozen until its first success, and the theory predicts a geometric first-success time with rate nc p 0. The 17 arms that succeeded within budget span nc p 0 over 3.6 decades and give OLS slope 0 .85 ± 0.16 for log T against log 1 /(nc p 0) (predicted 1; r = 0 .80); the rescaled waits T · nc p 0 are consistent with Exp(1) (mean 1 .20; KS D = 0 .15); and the three arms that never succeeded are exactly the three whose predicted waits exceed the budget. After the first success the climb is nearly immediate, takeoff lagging first success by 0 to 32 groups (median 2 .5) in all ten seeds, as the climb bound’s event-count term predicts at these budgets. 
+
+Destruction mode 1: credit smearing. Crediting all c attempts with the episode advantage, harmless in the tabular model where off-target samples cancel in expectation, destroys internalization under function approximation with an adaptive optimizer: the needle’s within-episode signal is diluted to 1 /c among junk directions whose step size Adam then renormalizes. At ten seeds the dissociation is clean: visibility is intact (8 of 10 seeds see true successes, at the same early groups as their clean counterparts), but only 3 of 10 ever take off, with climb lags of 1, 64, and 290 groups against the clean configuration’s median of 2 .5. Per-attempt credit is not an implementation detail but a condition of the amplification theorem. 
+
+Destruction mode 2: verifier false positives. With a verifier that passes wrong answers at rate 2 −10 , false positives arrive at roughly nc 2−10 ≈ 4 per group, each a full-strength update toward a junk sequence. The ten seeds show the outcome is a race set by nc p 0. At the 8lowest initial mass ( p0 = 2 .1 × 10 −7, predicted wait 1141 groups) the needle mass is actively crushed to numerical zero with zero true successes ever observed, Corollary 1 in its sharpest form: below visibility, the reward channel’s false-positive floor sets the erasure rate. Eight of ten seeds, with predicted waits one to three orders of magnitude shorter, reach the needle before erasure and take off despite the noise (in five of them the first success precedes the first false positive, so the trajectory is identical to the clean run). A loose verifier therefore destroys exactly the rare correct modes that RLVR is supposed to amplify, and the rarer the mode, the lower the false-positive rate it survives. (At c=1 the same noise drove an entropy collapse that landed on the needle itself in 2 of 10 seeds, identically in both loose-verifier configurations, whose c=1 arms are the same program; reward noise acts as an unintended annealing schedule, an observation we flag but do not lean on.) 
+
+## 5.5 The dynamical internalization trap 
+
+E1’s successful arm exposes a phenomenon the theory implies but we did not design for. After takeoff, qc saturates: every completion in the group is correct, all rewards equal 1, and the group-relative advantage, reward minus group mean, is identically zero. The outer loop’s signal dies. In consequence the needle probability stalls ( p ≈ 0.17 at the end of E1’s budget), and the direct policy remains far from the solution, q1 ≈ 0.58: dependency persists not because the direct class lacks capacity (here s = d ≥ k), but because the inference loop’s success extinguishes the gradient that internalization would need. This is Theorem 1 applied at the top of the landscape instead of the bottom, and it is the saturated-prompt, zero-advantage regime familiar to GRPO practitioners, now visible as an internalization failure mode. Internalizing fully requires either shrinking c as accuracy rises (annealing the scaffold away, the curriculum of Deng et al. [4] and Tsilivis et al. [11]) or rewarding budget-free success directly. 
+
+# 6 Predictions for LLM training design 
+
+P1, per-prompt feasibility. With group size n and deployed inference budget c, prompts whose correct-mode mass satisfies mx ≪ 1/n contribute no expected learning signal; rollout allocation should scale like ∆ −2, and raising c (or the demonstration quality that feeds self-verification) moves prompts across the line. Measurable on open models by binning prompts by base pass rate against GRPO group size. 
+
+P2, where entropy matters. Entropy preservation is load-bearing exactly on prompts below the visibility line, protecting modes the group cannot see; above the line it only slows convergence. Predicts the location of diversity collapse [13]. 
+
+P3, distillation ladders. Gains per STaR-style round follow the compounding recursion: geometric in the sparse regime when ρc > 1, with total cost dominated by round one, and saturation at the recursion’s fixed point rather than gradual exponential decay. 
+
+P4, when CoT can be compiled into weights. Internalization succeeds only for targets within the direct class’s effective degree; otherwise measured dependency Ddep grows with training. And even inside the representable case, the dynamical trap of Section 5.5 9predicts that internalization stalls once training accuracy saturates unless the budget is annealed. 
+
+# 7 Discussion 
+
+The results formalize a two-timescale division of labor: a slow loop that can only integrate coarse group statistics, and a fast loop whose within-rollout computation determines what those statistics contain. The historical antecedent of this structure is the interaction of learning and selection studied since Hinton and Nowlan [8], including the demonstration that its apparent accelerations can be bookkeeping artifacts [15]; the present frame replaces that debate’s vocabulary with sample complexity, where the question is decidable. Limitations. The canonical family is a minimal model: policies are product distributions, not transformers, and inference is best-of-c with in-context verification, not free-form chain-of-thought. We regard the model as standing to post-training theory as the needle functions stand to the theory of gradient methods: the place where the access model’s limits are exactly computable. The first transformer-scale instantiation of the frontier (E4a) is reported above at ten seeds per configuration, including a quantitative check of the waiting-time law, and the capacity-capped dichotomy is tested directly (E3); the chain-of-thought variant with real scratchpad tokens (E4b) is left to future work. All four theorems are proved in the appendix; the climb half of Theorem 2b is proved for the exact training rule used in the experiments (answer-only credit, group-mean baseline, mean-normalized loss), and the retention of Theorem 3 is computed exactly for the exact-fit distillation rule (Proposition 1). 
+
+# A Proofs 
+
+## A.1 Theorem 1 (Visibility) and Corollary 1 (Erasure) 
+
+(a) Each group mean is an average of n independent variables in [0 , 1]; Hoeffding’s inequality [9] gives P(|¯r − E¯r| ≥ τ ) ≤ 2e−2nτ 2
+
+, and a union bound over the M estimates yields simultaneous accuracy τ (n, M, δ ) with probability 1 − δ. If all estimates are τ -accurate, any rule that selects the larger empirical value resolves every true gap exceeding 2 τ .(b) Two candidates with Bernoulli reward means q and q + ∆ induce product distributions on the n rewards whose KL divergence is n kl( q, q + ∆) = O(n∆2) for q bounded away from 
+
+{0, 1}. By Le Cam’s two-point method, any test with error probability below δ requires 
+
+n∆2 = Ω(log(1 /δ )). (Erasure.) The group misses the mode with probability (1 − mx)n ≥ 1 − nm x; conditional on missing, the group statistics are exactly those of the policy with the mode deleted, so the update coincides with the all-failure update. Iterating, the mode’s mass can only drift under updates computed from data in which it never appears. 
+
+## A.2 Theorem 2a (Lower bound) 
+
+Let the prior over targets be uniform on A = {A : |A| = k}, |A| =  dk
+
+. At c = 1, m = 0, a rollout at parameter θ returns a Bernoulli reward of mean 12 + 12 pA(θ) under target A.10 Compare the true process PA with the null process P0 in which every reward is a fair coin, and note that under P0 the learner’s trajectory is independent of A. By the chain rule and change of measure, KL( PA ∥ P0) ≤
+
+> N
+
+X
+
+> t=1
+
+EP0
+
+ kl  12 + 12 pA(θt), 12
+
+ = O
+
+
+
+EP0
+
+> N
+
+X
+
+> t=1
+
+pA(θt)2
+
+
+
+.
+
+Averaging over the prior and exchanging sums, disjointness of the events {S = A} gives, for every θ,
+
+EA
+
+pA(θ)2 ≤ 1
+
+|A| 
+
+ X 
+
+> A
+
+pA(θ)
+
+2
+
+≤ 1
+
+|A| ,
+
+so the mutual information between the target and the learner’s observations satisfies 
+
+I(A; R1: N ) = O(N/ |A| ). Identifying A with probability 12 requires I = Ω(log |A| ) by Fano’s inequality, whence N = Ω( |A| log |A| ), and achieving q1 ≥ 12 + ε forces p ˆA(ˆθ) ≥ 2ε, which iden-tifies A by disjointness (2 ε-alignment with two distinct parities simultaneously is impossible once 2 ε > 12 · the collision bound). 
+
+## A.3 Theorem 2b (Feasibility: visibility half, and the climb route) 
+
+Visibility. A budget-c rollout succeeds with probability qc(θ) − 12 ≥ 12 (1 − (1 − p)c) − c2−m. For 
+
+cp ≤ 1 and m ≥ log 2(c/ε ′) this is Θ( cp ). A group of n such rollouts therefore contains at least one verified success with probability 1 − (1 − Θ( cp )) n = Θ( ncp ) when ncp ≤ 1; Θ(log(1 /δ ′)) groups guarantee a success with probability 1 − δ′ once ncp ≳ log(1 /δ ′). Below this product, by the argument of Theorem 1b applied to the pair (current policy, any one-coordinate perturbation), no update direction is resolvable: the learner is inside its neutrality radius. 
+
+Climb. We prove the climb for the training rule used in all experiments, stated here as assumptions. (A1) The policy is product-Bernoulli over coordinates with logits z ∈ Rd,
+
+θi = σ(zi), initialized at z = 0, so p0 = p(z0) = 2 −d in the unbiased case and in general 
+
+p0 = p(z0). (A2) Each group holds n rollouts of c attempts; credit goes only to the answering attempt; the loss is the group mean of −adv · log π (so each member’s gradient carries weight 1/n ), with group-mean baseline ¯ r and step size η ≤ 1. (A3) m ≥ log 2(3 c n N grp /δ ) and the external check satisfies V ≥ log 2(3 nN grp /δ ), so by a union bound, with probability 1 − 2δ/ 3no false pass occurs anywhere in the run; condition on this event throughout. 
+
+Step 1 (silent groups). If a group contains no true success, every reward is 0, every advantage is 0, and the update is exactly zero. Thus the logits form a pure jump process driven by success-groups only; there is no drift and no noise between them. 
+
+Step 2 (per-event drift and noise). Condition on a success-group with s ≥ 1 successes (s = 1 with conditional probability 1 −O(ncp ) while ncp ≤ 1). A success member’s answer is A
+
+itself (no false passes), so its contribution to the update is, for i ∈ A: ∆ zi = ηn (1 − ¯r)(1 −σ(zi)), and for i / ∈ A: ∆ zi = − ηn (1 − ¯r) σ(zi), both moving p up. A failure member in the same group carries advantage −¯r = −s/n and the score of its own junk answer S̸ = A; since 
+
+ES∼π[∇z log π(S)] = 0, these terms are mean-zero, and each is bounded in magnitude by ηn · sn
+
+per coordinate. Summing: per success-event, for each i ∈ A,
+
+E[∆ zi | event] ≥ ηn
+
+ 1 − σ(zi)  1 − ncp , |∆zi − E∆zi| ≤ 2ηs n = O  ηn
+
+,
+
+11 with the noise-to-drift ratio O cp/ (1 − σ(zi)) , which stays below 12 until σ(zi) ≥ 1 − 2cp , i.e. until coordinate i is essentially learned. The symmetric statement holds for i / ∈ A with σ and 1 − σ exchanged. 
+
+Step 3 (events needed). Reaching p ≥ 14 suffices with zi ≥ ζ := ln(2 d) for i ∈ A and zi ≤ − ζ
+
+for i / ∈ A (then each of the d factors of p is at least e− ln 2 /d -close to 1 up to normalization, giving 
+
+p ≥ 14 ). Coordinate i ∈ A moves at per-event rate ≥ η 
+
+> 2n
+
+(1 − σ(zi)), so the number of events to traverse [0 , ζ ] is at most 2nη
+
+R ζ 
+
+> 0
+
+(1 −σ(z)) −1dz ≤ 2nη (ζ +eζ ) = O(nd/η ). All coordinates advance 
+
+in parallel on the same events, so K = O(nd/η ·log( d/δ )) events suffice for all 2 d half-traversals simultaneously; the log factor absorbs the Azuma–Hoeffding deviation of the mean-zero noise, which is subordinate by the ratio bound of Step 2 (noise over K events = O( ηn
+
+pK log( d/δ )), smaller than the drift total Ω( ηn K · min i(1 − σ)) for every phase in which 1 − σ ≥ 2cp ). 
+
+Step 4 (waiting times, first groups dominate). While at needle mass p, a group is a success-group with probability 1 − (1 − Θ( cp )) n = Θ( ncp ) (for ncp ≤ 1), so the expected number of groups per event is O(1 /(ncp )). The drift only increases p (Step 2), so waiting times shorten along the run; splitting the K events into phases in which p doubles, phase 
+
+j costs O(Kj /(nc 2j p0)) groups with P 
+
+> j
+
+Kj = K, a geometric series dominated by j = 0. Total: 
+
+Ngrp = O
+
+ dη c p 0
+
+log dδ
+
+
+
+groups ⇐⇒ N = O
+
+ d n η c p 0
+
+log dδ
+
+
+
+episodes ,
+
+the n-linear episode count and the n-free group count being the two faces of the 1 /n credit dilution of (A2); this is exactly the law verified cell-by-cell in E2 (Section 5). Combining with the visibility gate (above) and the identification step of Theorem 2a’s converse gives the theorem with eO(·) absorbing the logarithm and 1 /η .
+
+## A.4 Theorem 3 (Compounding) 
+
+With acceptance by the budget-c check, the probability that a round produces an accepted trace per attempt is 1 − (1 − pt)c up to the c2−m verification error; fine-tuning toward accepted traces moves the policy so that its next-round per-attempt success is the accepted fraction scaled by the retention ρt, giving the recursion. For pt ≪ 1/c , 1 − (1 − pt)c =
+
+cp t(1 + O(cp t)), so pt+1 = ρtcp t(1 + o(1)): geometric growth exactly when ρc > 1, and 
+
+T = ⌈log( p∗/p 0)/ log( ρc )⌉ rounds to reach p∗. Round t needs O(1 /(cp t)) attempts to harvest an accepted trace, so total cost P 
+
+> t
+
+O(1 /(cp t)) is a geometric series dominated by t = 0. A fixed point p∞ = ρ(p∞)(1 − (1 − p∞)c) exists whenever ρ is continuous and nonincreasing in the stored complexity, and the sequence converges monotonically to it. The retention ρ is abstract in the theorem; for one concrete and standard fine-tune rule it can be computed exactly, which also substantiates the claim that ρ decreases with the complexity of what must be stored. 
+
+Proposition 1 (Retention of exact-fit distillation) . Let round t accept the first verified attempt of each successful rollout, and let the fine-tune be maximum-likelihood refitting of the product-Bernoulli policy on R accepted traces. An accepted trace equals A with purity 
+
+πt = pt/ pt + 2 −m(1 − pt), and accepted junk has coordinate marginals 12 + O(pt). The fitted 
+
+12 marginals are the empirical frequencies, so with probability 1 − δ,
+
+pt+1 ≥
+
+1+ πt 
+
+> 2
+
+−
+
+qln(2 d/δ )2R
+
+d
+
+.
+
+Consequently: (i) if πt ≥ 1 − α/d and R ≥ 2d2 ln(2 d/δ )/α 2, then pt+1 ≥ e−2α, i.e. a single sufficiently pure round internalizes the target outright; (ii) the purity requirement πt ≥ 1 − α/d 
+
+is exactly 2−m ≤ α p t 
+
+> d
+
+, so the demonstration budget must satisfy m ≥ log 2
+
+ d/ (α p t): the verification strength required for retention grows with both the ambient dimension (what must be stored) and the rarity of the skill; and (iii) below that threshold, ρt ≤ exp( −d(1 − πt)/2) 
+
+decays exponentially in the impurity times dimension, so the compounding condition ρt c > 1
+
+fails for every inference budget c ≤ exp( d(1 − πt)/2) , which is the representational ceiling of Theorem 3 made quantitative. Proof. Purity: an attempt is an accepted needle with probability pt and an accepted junk with probability at most 2 −m(1 − pt) (the junk must slip past m demonstrations); first-pass selection preserves the ratio. Junk that slips is distributed as the policy conditioned on slipping, whose coordinate marginals are within O(pt) of the policy’s own, i.e. 12 + O(pt)near initialization. The empirical frequency of bit i ∈ A among R accepted traces has mean 
+
+πt + (1 − πt)( 12 + O(pt)) ≥ 1+ πt 
+
+> 2
+
+− O(pt) and, by Hoeffding and a union bound over 2 d marginal events, deviates by at most pln(2 d/δ )/(2 R) simultaneously with probability 1 − δ. The refit policy’s needle mass is the product of the d per-coordinate factors, each bounded below as displayed ( i / ∈ A symmetric). For (i), (1 − α/d − α/d )d ≥ e−2α once α ≤ d/ 4. For (iii), ((1 + π)/2) d = exp( d ln(1 − 1−π 
+
+> 2
+
+)) ≤ exp( −d(1 − π)/2). 
+
+## A.5 Theorem 4 (Internalization dichotomy) 
+
+(a) Let k > s . Any direct attempt answers χS (x) with |S| ≤ s < k = |A|, so S̸ = A, the disagreement χS△A is a nonempty parity, and Px(χS (x) = χA(x)) = 12 exactly. Averaging over S ∼ θ preserves the identity, so q1(θ) = 12 for every θ: no algorithm can move it. The chained scratchpad composes two subsets, reaching |S1△S2| ≤ 2s ≥ k, and Theorem 2b applied to the chained class drives qc ≥ 1 − ε; then Ddep = qc − q1 ≥ 12 − ε.(b) Let k ≤ s. Train at budget c by Theorem 2b; in the canonical model the learned 
+
+θ concentrates on A itself, which the direct class contains, so q1(ˆθ) = 12 + 12 p(ˆθ) → 1; in general models the transfer is the progressive budget-annealing curriculum, constructed for this family by Tsilivis et al. [11], run after the frontier has been crossed. Either way the rollout complexity is polynomial by Theorem 2b. 
+
+# Statements and Declarations 
+
+Funding. No funding was received for conducting this study. 
+
+Competing interests. The author has no competing interests to declare that are relevant to the content of this article. 
+
+Data and code availability. Full code and per-seed results sufficient to reproduce every experiment are available from the author on request. 13 References 
+
+[1] E. Abbe and C. Sandon. On the universality of deep learning. NeurIPS , 2020. [2] E. Abbe, P. Kamath, E. Malach, C. Sandon, and N. Srebro. On the power of differentiable learning versus PAC and SQ learning. NeurIPS , 2021. [3] Y. Deng, K. Prasad, R. Fernandez, P. Smolensky, V. Chaudhary, and S. Shieber. Implicit chain of thought reasoning via knowledge distillation. arXiv:2311.01460 , 2023. [4] Y. Deng, Y. Choi, and S. Shieber. From explicit CoT to implicit CoT: learning to internalize CoT step by step. arXiv:2405.14838 , 2024. [5] DeepSeek-AI. DeepSeek-R1: incentivizing reasoning capability in LLMs via reinforcement learning. arXiv:2501.12948 , 2025. [6] G. Feng, B. Zhang, Y. Gu, H. Ye, D. He, and L. Wang. Towards revealing the mystery behind chain of thought: a theoretical perspective. NeurIPS , 2023. [7] S. Goel, A. Gollakota, Z. Jin, S. Karmalkar, and A. Klivans. Superpolynomial lower bounds for learning one-layer neural networks using gradient descent. ICML , 2020. [8] G. E. Hinton and S. J. Nowlan. How learning can guide evolution. Complex Systems , 1: 495–502, 1987. [9] W. Hoeffding. Probability inequalities for sums of bounded random variables. JASA , 58: 13–30, 1963. [10] A. Huang, A. Block, D. J. Foster, D. Rohatgi, C. Zhang, M. Simchowitz, J. T. Ash, and A. Krishnamurthy. Self-improvement in language models: the sharpening mechanism. 
+
+ICLR , 2025 (arXiv:2412.01951). [11] N. Tsilivis, N. Joshi, M. Medvedev, J. Kempe, and N. Srebro. Learning through internalization. arXiv:2606.20937 , 2026. [12] T. Zhou. When RLVR shrinks the reasoning boundary: diagnosing pass@ k inversion. 
+
+arXiv:2607.20543 , 2026. [13] S. Yuan, J. Chen, J. Zheng, M. Li, L. Feng, D. Wang, T. Xiang, T. Liu, and B. An. Understanding diversity collapse in RLVR via the lens of overtraining. arXiv:2606.15455 ,2026. [14] M. Dragoi, I. Pintilie, F. Gogianu, and F. Brad. Beyond pass@ k: breadth-depth metrics for reasoning boundaries. arXiv:2510.08325 , 2025. [15] M. Santos, E. Szathm´ ary, and J. F. Fontanari. Phenotypic plasticity, the Baldwin effect, and the speeding up of evolution: the computational roots of an illusion. Journal of Theoretical Biology , 371:127–136, 2015. 14 [16] Z. Shao, P. Wang, Q. Zhu, R. Xu, J. Song, et al. DeepSeekMath: pushing the limits of mathematical reasoning in open language models. arXiv:2402.03300 , 2024. [17] I. Shoshani and O. Shamir. Hardness of learning fixed parities with neural networks. 
+
+arXiv:2501.00817 , 2025. [18] L. G. Valiant. A theory of the learnable. Communications of the ACM , 27:1134–1142, 1984. [19] Akifumi Wachi, Hirota Kinoshita, Shokichi Takakura, Rei Higuchi, and Taiji Suzuki. A relative-budget theory for reinforcement learning with verifiable rewards in large language model reasoning. arXiv:2602.01523 , 2026. [20] Y. Yue, Z. Chen, R. Lu, A. Zhao, Z. Wang, Y. Yue, S. Song, and G. Huang. Does reinforcement learning really incentivize reasoning capacity in LLMs beyond the base model? arXiv:2504.13837 , 2025. [21] E. Zelikman, Y. Wu, J. Mu, and N. D. Goodman. STaR: bootstrapping reasoning with reasoning. NeurIPS , 2022. 15

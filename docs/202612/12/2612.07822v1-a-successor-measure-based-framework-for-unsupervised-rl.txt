@@ -1,0 +1,1236 @@
+Title: A Successor-Measure-Based Framework for Unsupervised RL
+
+URL Source: https://arxiv.org/pdf/2612.07822v1
+
+Published Time: Mon, 07 Dec 2026 03:28:24 GMT
+
+Number of Pages: 52
+
+Markdown Content:
+A Successor-Measure-Based Framework for Unsupervised RL 
+
+# A Successor-Measure-Based Framework for Unsupervised RL 
+
+Siddhant Agarwal ∗,†,1 siddhant@cs.utexas.edu 
+
+Caleb Chuck †,1 calebc@cs.utexas.edu 
+
+Harshit Sikchi †,1 hsikchi@utexas.edu 
+
+Jiaheng Hu 1 jiahengh@utexas.edu 
+
+Max Rudolph 1 mrudolph@cs.utexas.edu 
+
+Scott Niekum ‡,2 sniekum@cs.umass.edu 
+
+Peter Stone ‡,1 pstone@cs.utexas.edu 
+
+Amy Zhang ‡,1 amy.zhang@austin.utexas.edu  
+
+> ∗
+
+Corresponding Author  
+
+> †
+
+Equal Contribution  
+
+> ‡
+
+Equal Advising  
+
+> 1
+
+The University of Texas at Austin  
+
+> 2
+
+University of Massachusetts, Amherst 
+
+Abstract 
+
+In many sequential decision-making domains, the same underlying dynamics are used to solve a wide variety of tasks. Unsupervised reinforcement learning (URL) is a promising approach for developing such generalist agents. Rather than assuming a given reward function, URL algorithms leverage a pretraining stage that consists of using reward-free interactions to learn an abstraction of the environment. We can then leverage that pretraining to quickly obtain performant policies for complex downstream tasks. To this end, a wide range of algorithmic paradigms have been proposed, such as Goal-Conditioned RL, Skill Learning and Successor Features, that utilize pretraining to quickly solve some class of downstream RL problems. Amid these disparate objectives lies the open problem of selecting the appropriate paradigm for any particular domain. We present a successor-measure-based framework as an ideal, intractable, two-phase framework to compare, analyze, and combine these diverse URL paradigms through a unifying thread. We demonstrate how this framework can be used to derive new algorithms by intelligently combining various paradigms on both discrete and continuous environments. 
+
+Keywords: Unsupervised Reinforcement Learning, Representation Learning, Successor Measure, Self-supervised RL, Deep Reinforcement Learning 
+
+1 Introduction 
+
+Reinforcement Learning (RL) algorithms learn policies by identifying the complex interplay between actions, dynamics, and reward through trial and error. While RL has seen tremen-dous success across different fields (Chervonyi et al., 2025; Degrave et al., 2022; Wurman et al., 2022; Guo et al., 2025; Silver et al., 2017; Fawzi et al., 2022), most RL algorithms 
+
+1arXiv:2612.07822v1 [cs.LG] 4 Dec 2026 Agarwal and Chuck and Sikchi and Hu and Rudolph and Niekum and Stone and Zhang 
+
+still rely on using a large number of environment interactions to learn a policy, which can be prohibitively expensive. In many settings, such as robotics, the agent needs to solve multiple tasks within a single environment, each described by a different reward function. Learning a new policy for each new task can be even more expensive. In response, Unsupervised RL (URL) offers a suite of techniques to pretrain a useful characterization of the reward-free environment, enabling the efficient learning of performant policies for a wide variety of tasks. Over the years, many URL algorithms (Ma et al., 2023; Touati et al., 2023; Agarwal et al., 2025; Park et al., 2024b; Wang et al., 2024; Hu et al., 2024; Gregor et al., 2017; Machado et al., 2017; Laskin et al., 2021) have been proposed for pretraining in the reward-free setting. Through these algorithms, structures as varied as state encoders (Rudolph et al., 2024), latent skills (Eysenbach et al., 2022a), successor representations (Dayan, 1993), or goal-conditioned policies (Agarwal et al., 2023) can be pretrained, and then utilized for rapid downstream policy inference. Reward-free pretraining amortizes the cost of acquiring environmental knowledge across tasks, but URL methods differ in the computation required to convert that knowledge into a policy for a new reward. Despite their shared purpose, these approaches optimize different objectives and learn seemingly disparate objects. Differences in objectives, representations, and inference procedures obscure which downstream tasks each method can solve and at what computational cost. They also make it difficult to determine when components from different paradigms can be combined without losing the information required for downstream control. We present a unifying framework that allows us to compare, contrast, and define new URL methods through a common lens. The framework consists of two phases, the Reward-Free phase and the Reward-Based phase. The Reward-Free phase involves learning a representation (explicitly or implicitly) of successor measures for a distribution of policies, while the Reward-Based phase infers a policy for any given task from a task distribution. Successor measures describe the expected future visitation induced by a policy. They factor out the entire temporal component of predicting the outcomes of any task into task-independent, reusable representations, allowing fast policy evaluation. This makes successor measures a natural common formalism for analyzing what URL methods learn during reward-free pretraining and how they use it for downstream policy inference. Apolicy’s return for a downstream task is obtained by integrating the task’s reward against this measure, providing a reward-independent description of behavior that can be reused across tasks. While representing successor measures for all possible policies and inferring optimal policies for any task is intractable, the framework formalizes the approximations made by various algorithmic paradigms in defining the policy and task distributions. These approximate definitions highlight the expected performance of these paradigms and the computational efficiency during policy inference. For instance, in Goal-Conditioned RL, a pretrained goal-conditioned policy can enable direct policy inference, while a learned dynamics model can support optimization under a broader family of downstream rewards; however, obtaining a policy for a new reward may require additional planning or policy optimization. We characterize each paradigm by its assumed policy space and the task space, the predictive information it retains, and its downstream inference procedure. This characterization identifies the requirements for combining pretrained representations with different inference procedures and provides a systematic recipe for creating and analyzing these combinations. Notably, we show that a combination can be effective when the policy 
+
+> 2A Successor-Measure-Based Framework for Unsupervised RL
+
+space represented by one paradigm contains the desired policies for the task space of the other paradigm. A combination will perform poorly when downstream inference requires behaviors that the pretrained representation does not support. 
+
+Recent work has attempted to establish bridges between different clusters of concepts, such as successor representations to state abstractions (Agarwal et al., 2025; Touati and Ollivier, 2021), and goal-conditioned RL to variational skills and empowerment (Choi et al., 2021b). Unlike these papers, our objective is to systematically unify a wider set of URL algorithms to study the assumptions and approximations they make under a common formalism. This unification enables us to study paradigms such as Laplacian Representations and Mutual Information Skill Learning, whose relation to successor measures is less immediate. The framework also predicts when the derived combinations of different URL paradigms are likely to succeed or fail. While we do not entirely cover the myriad of Unsupervised RL techniques, we illustrate that a large number of existing approaches for URL can be shown to be instances of the unified framework. These include Goal-Conditioned RL (GCRL) (Ma et al., 2023), Mutual Information Skill Learning (MISL) (Zheng et al., 2025; Eysenbach et al., 2022a), Proto Successor Measures (PSM) (Agarwal et al., 2025), Laplacian Representations (Lap) (Mahadevan, 2005; Farebrother et al., 2023), Successor Features (SF) (Dayan, 1993; Barreto et al., 2017), Controllable Representations (Islam et al., 2023; Rudolph et al., 2024) and World Models (Hafner et al., 2020a; Ding et al., 2024). These approaches are linked by the common property that they learn some quantity or structure of the environment during pretraining that enables reasoning about future occupancy distributions. The proposed framework makes three contributions: 1. Systematically unifies diverse URL algorithmic paradigms and provides a common framework to study the assumptions made by each. 2. Illustrates the performance vs. efficiency trade-offs of these paradigms as a direct consequence of the assumptions they make. 3. Provides a principled way to cross-combine these paradigms to derive and evaluate novel algorithms by making sure that the policy space and task spaces assumed by the different paradigms align. The best-performing (with high efficiency) combination (SF or PSM with World Models), established using discrete and continuous experiments, uses paradigms with large policy spaces and task spaces. In continuous domains, the best-performing combination (PSM + World Models) performs 125% better than the worst-performing combination (GCRL + SF), as predicted by our framework. The remainder of this article is organized as follows. We first discuss some preliminaries and introduce the notations that will be used throughout the article. Subsequently, we present a unified framework of successor measures that encompasses the majority of algorithm classes used for URL. In Section 4, we formalize the framework and the mechanism of obtaining tractable algorithms by assuming compact policy and task spaces. Next, in Section 5, we illustrate these assumptions made by each of the URL paradigms. We discuss some of the trade-offs of these paradigms as a direct consequence of the assumptions in Section 6. Finally, in Section 7, we empirically establish the performance vs. efficiency trade-off, while providing evidence for some successful and unsuccessful combinations as predicted from our framework. 
+
+> 3Agarwal and Chuck and Sikchi and Hu and Rudolph and Niekum and Stone and Zhang
+
+2 Preliminaries 
+
+A Markov Decision Process is a stochastic process defined as ( S, A, P, r, γ ) where S denotes the set of states; A denotes the set of actions; P : S × A → ∆( S) is the transition probability function, where p(s′ | s, a ) is the probability of transitioning to state s′ from state s after taking action a; r : S → R is the reward function; and γ is the discount factor. A policy, 
+
+π : S → ∆( A), is a function that outputs a distribution of actions for every state. The agent observes states and actions, but does not know the MDP’s transition or reward functions, P or r. The RL Problem is to enable the agent to find the optimal policy π∗
+
+that maximizes J(π) = Eπ[P 
+
+> t
+
+γtr(st)]. Reward-free MDPs (Abbeel and Ng, 2004; Touati et al., 2023; Agarwal et al., 2025) are defined as ( S, A, P, γ ). Any dynamical system can be approximated using a reward-free MDP, and infinitely many reward functions can be designed for an (MDP \R). 
+
+Successor Measure: Successor representations, introduced in Dayan (1993), charac-terize the expected discounted occupancy of states under a given policy. We use the following state-action formulation, SR π(s, a, s +) = Eπ[P 
+
+> t≥0
+
+γt1st+1 =s+ |s, a ]. Successor measures are a generalization of successor representations to continuous spaces (Blier et al., 2021). Mathematically, a successor measure defines the measure over future states visited as 
+
+M π, M π(s, a, X ) = Eπ[P 
+
+> t≥0
+
+γt1st∈X |s0 = s, a 0 = a] , X ⊂ S . Intuitively, it is the expected discounted number of visits to s+ ∈ X, starting from state s, taking action a, and following the policy π thereafter. The most common form of successor measure is M π(s, a, s +) i.e the discounted measure of ending in the state s+.
+
+Unsupervised RL: While widely discussed, Unsupervised RL has not been concretely defined, and diverse methods have self-described as URL algorithms. These algorithms can be grouped under different paradigms according to the problem they are trying to solve. These paradigms include Goal-Conditioned RL, Skill Learning, Successor Features, and more. In this paper, we consider paradigms that fit within the proposed successor measure framework. Specifically, this article considers several URL algorithms defined by two phases: a
+
+Reward-Free phase and a Reward-Based phase. In the Reward-Free phase, the agent acts in a reward-free MDP (represented as MDP \R) to learn a representation F for the MDP – this could be value functions, state representations, policies, etc. The agent then uses the representation F for efficient policy learning when the task is provided during the Reward-Based phase. This two-phase formulation is closely related to reward-free exploration, where an agent first collects trajectories without a prespecified reward function and subsequently computes policies for given reward functions (Jin et al., 2020). URL algorithms are often applied to situations where several Reward-Based phases are expected to follow a common 
+
+Reward-Free phase, i.e., the agent is expected to solve several tasks, making the efficiency of the Reward-Based phase a useful metric for studying these algorithms. 
+
+Notation: We retain notation commonly used in the corresponding literature and define method-specific quantities locally. In particular, ϕ denotes a method-specific representation or function, such as a state encoder, basis function, or potential function; its role, domain, and codomain are specified when the corresponding method is introduced. We use z ∈ Z 
+
+to index a family of policies, writing πz (· | s) = π(· | s, z ). A distribution over z induces a distribution over the corresponding policies. For instance, in goal-conditioned RL, z specifies a goal, whereas in skill learning, it specifies a skill. 
+
+> 4A Successor-Measure-Based Framework for Unsupervised RL
+
+In some paradigms, we will use vector notation for functional forms. In general, for any function f : A → B, f is a matrix with |A| rows and dimensionality of B as the number of columns. For instance, since the reward function is defined as r : S → R, r will be a |S| -dimensional vector or a |S| × 1 matrix. This vectorized form would be particularly useful when discussing paradigms like Successor Features. A state representation, ϕ(s) would be a 
+
+d × 1 matrix ( d being the dimension) while ϕ would be a |S| × d matrix. 
+
+3 Related Work 
+
+Each of the discussed unsupervised RL paradigms is a well-researched field on its own. It’s only natural for prior work to study connections between diverse paradigms. For instance, contrastive objectives like InfoNCE (Oord et al., 2018), which have been commonly used for representation learning, have been shown to have relations with Goal-Conditioned RL (Eysenbach et al., 2022b) and Mutual Information Skill Learning (Zheng et al., 2025). While this connection has already been established between GCRL and MISL, further connections were established through the lens of variational empowerment (Choi et al., 2021b). Similarly, Farebrother et al. (2023) has also explored some relation between Laplacian decomposition of value functions with GCRL and successor measures. Machado et al. (2018); Stachenfeld et al. (2014) have further explored the connections between Laplacian Eigenvectors and successor measures. Proto Successor Measure (Agarwal et al., 2025) has shown a possible reduction of its method to successor features. It also establishes connections to Laplacian Representations. The connections and relations established in these papers motivate a larger unification of the various URL paradigms under a common framework. While these papers study and analyze these connections, they are limited to examining connections between two or three paradigms. We, on the other hand, systematically unify the commonly used paradigms into a common structure that can be used to thoroughly study them and design novel algorithms. Related surveys provide background on state representation learning (Echchahed and Castro, 2025), pretraining in deep RL (Xie et al., 2022), and goal-conditioned RL (Liu et al., 2022). We provide a framework that unifies a range of URL paradigms and studies them jointly, under a common notation, by characterizing their policy and task assumptions and their representation spaces. These not only have limited scope, but also provide only a taxonomy of prior work within their scope. Our goal is to use the framework for algorithm design and to study the trade-offs between different paradigms. We have discussed the related work for each paradigm in detail in Appendix B. 
+
+4 The Successor Measure as a Unifying Objective 
+
+In this section, we present the successor-measure-based framework which will be used to unify diverse URL paradigms. This framework consists of a simple objective of learning a representation of the successor measure for all policies during the Reward-Free phase. This representation is then used for efficient policy inference for any downstream reward during the Reward-Based phase. Because the complete realization of this framework is intractable, we introduce a mechanism to derive tractable solutions by assuming reduced policy spaces and task spaces. In Section 5, we discuss how a number of existing URL paradigms stem from this framework by their choices of assumptions. 
+
+> 5Agarwal and Chuck and Sikchi and Hu and Rudolph and Niekum and Stone and Zhang
+
+4.1 The Unified Framework 
+
+Policy optimization for any reward function can be rewritten using successor measures (Ke-meny and Snell, 1969; Touati and Ollivier, 2021; Agarwal et al., 2025): 
+
+π∗ = arg max 
+
+> π
+
+X
+
+> s+
+
+M π(s, a, s +)r(s+). (1) Equation 1 indicates why successor measures form such a crucial element in URL algorithms – it provides reward-independent representations and a linear objective for policy optimization. In other words, these representations do not assume or depend on a pre-defined task distribution, and the policy optimization is efficient as policy evaluation for any policy is made linear. The core question during the Reward-Free phase is: how can we frontload computation for policy optimization to a pretraining stage when we don’t have access to reward functions? 
+
+Successor measures provide the answer to this question due to two key traits: 1) they are reward-free representations that can convert policy optimization into a linear objective, and 2) they characterize the notion of predicting the future distribution of an agent for any policy, which can be seen as the controllability of the agent. During the policy inference stage, these pretrained representations mapping from policies to a corresponding induced successor measure can be utilized to provide an effective policy efficiently for any given reward function. In practice, based on assumptions about the distribution over downstream tasks/rewards and varying assumptions about the policy inference stage, prior URL algorithms suggest seemingly different pretraining objectives. Our proposed unified objective for unsupervised RL that covers a broad class of prior methods can be denoted as follows. 
+
+Box 4.1: Unified Objective Reward-Free Phase 
+
+Learn: M π(s, a, s +) ∀s ∈ S ∀a ∈ A ∀s+ ∈ S ∀π ∈ Π (2) 
+
+Reward-Based Phase : 
+
+For a reward r, obtain π∗ = arg max 
+
+> π∈Π
+
+X
+
+> s+
+
+M π(s, a, s +)r(s+) (3) 
+
+Proposition 1 The framework presented in the Algorithm Box 4.1 is sufficient to produce optimal policies for any reward function. 
+
+The successor-measure-based unified framework is simple: Learn successor measures for all policies (Π represents the class of all possible policies in the MDP), for all state-action pairs. Then policy inference is simply a search using the linear product of successor measure and reward, as seen in Equation 3. However, this simple framework in its full form is still intractable. The main reason for intractability is that there is no way to characterize the class of all possible policies: Π. There are |A| |S| possible deterministic policies in an MDP with 
+
+> 6A Successor-Measure-Based Framework for Unsupervised RL
+
+finite state and action spaces, and this number is infinite for MDPs with continuous states or actions. How can we perform an efficient search for π ∈ Π during the policy inference phase from such a large non-parametric set? We introduce a mechanism to derive tractable approximations in the next section, which we will show has connections to the different prior URL algorithms. 
+
+4.2 Tractable Approximations using Reduced Policy and Task Spaces 
+
+To tackle the intractability, different URL algorithm paradigms define a parametric approxi-mation of the policy class using a latent representation z. Mathematically, Π z := {πz |z ∈ Z} 
+
+with πz ∈ Πz being reduced to z ∈ Z . As a consequence, these frameworks have to addi-tionally define T , which is the set of reward functions for which their policy inference can be performed. Most of the paradigms try to ensure that Π z covers most of the desirable policies for the assumed task space T .Different URL paradigms make different choices for Π z and T . Some examples of choices for the latent parametric set Z could be: a set of goals (Kaelbling, 1993), a set of skills (Eysenbach et al., 2019a), a set of possible linear weights for the reward span (Touati and Ollivier, 2021), or a discrete codebook (Agarwal et al., 2025). These choices define the performance vs. efficiency trade-off of these paradigms. A large Π z implies a more complex and involved Reward-Free phase as well as a more computationally heavy Reward-Based 
+
+phase, as the search for the optimal policy is over a larger set. But, a larger Π z , in general, allows a larger T as there a way larger set of tasks that can be covered so the performance of the method improves. Goal-Conditioned RL, on one hand, has a small Π z and T , but its policy inference is simply indexing the goal-conditioned policy with the goal. World Models, on the other hand, have a large Π z and T but are computationally heavy during inference. Choosing paradigms to combine to derive novel algorithms also requires a closer look at Π z
+
+and T . A combination where the good policies of the tasks expected in T of a paradigm are covered by Π z of the other paradigm performs well. However, if Π z does not cover the desired policies, the combination is not expected to perform well. As an example, SF and PSM have a large Π z , so combining them with paradigms like World Models improves performance. Conversely, combining Goal-Conditioned RL or MISL with SF leads to poor performance due to policy coverage mismatch. While alignment between policy and task spaces is important for a performant combination, performance also depends on the inductive biases of the successor-measure representation and whether the learned estimates are sufficiently accurate for the chosen inference procedure. As discussed in Section 5, different paradigms retain different information about the successor measure, which guides the design of their inference procedures. Section 7 discusses such observations in detail. In the next section, we will describe assumptions made for both sets by each URL paradigm. 
+
+5 Unsupervised RL Objectives under the Lens of Unification 
+
+The diverse URL paradigms build practical algorithms by choosing tractable definitions of the policy space Π z and the task space T . Additionally, they approximate M π using an inductive structure and set the learning objectives for the Reward-Free and Reward-Based phases accordingly. In this section, we formalize the assumptions and the objectives used by the URL paradigms. Table 1 illustrates how the different paradigms emerge as a result of these approximations. Table 2 later provides a summary of the equivalences and                              
+
+> 7Agarwal and Chuck and Sikchi and Hu and Rudolph and Niekum and Stone and Zhang
+> Algorithm Class
+> ΠTReward-Free objective Reward-Based objective
+> GCRL Goal-reaching Goal-reaching TD/Contrastive Direct Query MISL At most |S|skills Set of rewards for which the skills are optimal Two-player Search SF Policies optimal for T
+> r(s) =
+> ϕ(s)Tz, z∈Rd
+> TD Linear Regression PSM Discrete codebook No restriction TD Constrained LP Lap Uniformly random Rewards such that the optimal values are within the convex hull of state-reaching values Eigen-decomposition LSPI CR Dataset policy No restriction Self-supervised Encoder RL World Model Policy covered by the dataset Reward covered by the dataset Supervised Planning
+
+Table 1: Unsupervised RL paradigms as tractable approximations of the successor-measure-based unified objective with choices for Reward-Free and Reward-Based optimiza-tion objectives unification discussed in this Section. A detailed study about the trade-offs and algorithm design is provided in the subsequent sections. All proofs for the theorems are included in the Appendix. 
+
+5.1 Goal-Conditioned Reinforcement Learning (GCRL) 
+
+Goal-Conditioned RL (GCRL) refers to a class of algorithms that learn policies to reach goal states g ∈ G , where the set of goals, G ⊆ S , is a subset of the state space. While GCRL algorithms do train for a set of reward functions, they have also been studied through the lens of URL. Since G ⊆ S , GCRL algorithms can be considered learning in a reward-free MDP with a strong assumption about the set of downstream tasks. 
+
+5.1.1 Mathematical Setup 
+
+GCRL algorithms operate on Goal-Conditioned MDPs (Kaelbling, 1993) which are denoted by, ( S, A, P, G, γ ). The Reward-Free phase involves the agent learning a goal-reaching value function ( V (s, g )) or goal-reaching policies π(a|s; g), which optimizes for a goal-conditioned reward function. The Reward-Based phase is a simple query of these value functions and the policies for the required goal. The most commonly used goal-conditioned reward function is simply 1(s = g). However, a wide variety of alternative reward functions can be derived based on this reward class, including: −1(s̸ = g) and probabilistic p(s = g). The distribution of policies represented by these methods is optimal goal-reaching policies. So, representing these policies using z implies that z simply corresponds to the goal the 
+
+> 8A Successor-Measure-Based Framework for Unsupervised RL
+
+policy is optimal for. In other words, πz is the optimal policy for goal z. Hence the space of all zs, Z is simply G.
+
+5.1.2 Unifying GCRL 
+
+The equivalences between GCRL and successor measures have already been hinted at in contrastive RL (Eysenbach et al., 2022b), where GCRL was seen as a density estimation problem. We formally extend this hinted equivalence by defining the following assumptions for the successor-measure-based unified framework. 
+
+Assumption 2 (GCRL Policy Assumption) Πz = {πz |z ∈ G ; πz is optimal to reach z}.
+
+This assumption formally defines the tractable class of policies that is considered by GCRL. Consider the next assumption on the set of tasks or rewards ( T ) for which GCRL performs policy inference, 
+
+Assumption 3 (GCRL Reward Assumption) T = {rz (s)|rz (s) = p(s = z) ∀z ∈G } .
+
+With the assumptions formally defined for GCRL, we can bring GCRL into the unified objective: 
+
+Theorem 4 With Πz and T defined as per Assumptions 2 and 3, GCRL learns Qπz (s, a ) ∝
+
+M πz (s, a, z ) for s ∈ S , z ∈ Z , a ∈ A . The optimal policy inference for reward, rz is πz by construction. 
+
+Theorem 4 unifies GCRL with the successor measure framework. GCRL algorithms learn a representation for the successor measure only for optimal goal-reaching policies (queried at s+ = z, not for arbitrary s+). 
+
+5.2 Mutual Information Skill Learning (MISL) 
+
+Skill Learning is a common URL paradigm for learning diverse skill policies. Often, these methods represent the skills using a latent variable z ∈ Z (where Z is the skill space) and corresponding skill-conditioned policies as π(a|s, z ) or πz (Zheng et al., 2025; Gregor et al., 2017; Park et al., 2023b; Campos et al., 2020; Laskin et al., 2022; Wang et al., 2024; Hu et al., 2024; Baumli et al., 2021). Skill learning algorithms can be further classified into different categories based on the objective used to characterize the diversity of the skill policies. In this article, we focus on Mutual Information Skill Learning (MISL) methods. 
+
+5.2.1 Mathematical Setup 
+
+As mentioned, skill learning methods represent the skill latent variable using z. The distri-bution of policies represented by them is also given by the distribution of skill-conditioned policies learned by them. We will be using z as the latent skill variable and Z as the skill space describing the distribution of policies, in this case, skills. 
+
+> 9Agarwal and Chuck and Sikchi and Hu and Rudolph and Niekum and Stone and Zhang
+
+Mutual-Information-Based Skill Discovery or Mutual-Information-Based Skill Learning or simply Mutual Information Skill Learning (MISL) refers to methods that characterize the diversity of skills using mutual information. Explicitly, they learn skills by maximizing the mutual information I(S; Z), where Z is the random variable representing skill and S
+
+is a random variable derived from the state visitation, such as the final state ( sT ) (Gregor et al., 2017), any state along a skill-conditioned trajectory ( st) (Eysenbach et al., 2019b), or the transition ( st, s t+1 ) (Baumli et al., 2021) encountered in the skill-conditioned trajectory. Optimizing this mutual information objective directly is intractable. Instead, it can be decomposed in either the forward or reverse form, yielding different ways to approximate 
+
+I(S; Z) using entropy, H.
+
+I(S; Z) = H(Z) − H(Z | S) (reverse) (4) = H(S) − H(S | Z) (forward) (5) The forward form leads to an objective of optimizing the skill-conditioned future-state occupancy ( p(s|z), where s and z are specific samples from the random variables S and Z,respectively) while maximizing the overall state coverage ( H(S)). 
+
+I(S; Z) = Es,z ∼p(s,z ) [log p(s | z)] − Es∼p(s) [log p(s)] (6) The reverse view often requires variational inference (using a variational distribution 
+
+qθ(z | s)) to estimate the distribution of skills given a state (or transition) encountered during the execution of the skill. Specifically, 
+
+I(S; Z) = Es,z ∼p(s,z ) [log p(z | s)] − Ez∼p(z) [log p(z)] (7) 
+
+≥ Es,z ∼p(s,z ) [log qθ(z | s)] − Ez∼p(z) [log p(z)] (8) 
+
+5.2.2 Unifying MISL 
+
+We demonstrate that the variational distribution q(z|s) can be used to estimate successor measures (Theorem 7). The policy class Π z is not generally fixed in MISL, but rather emerges as a property of the objective. At convergence, the following assumption holds, 
+
+Assumption 5 (MISL Policy Assumption) Let Z be the set of diverse skills recovered by MISL, Πz = {πz |z ∈ Z i.e. πz is a skill discovered by MISL }.
+
+The set of skills discovered by MISL algorithms can be discrete (Eysenbach et al., 2019a, 2022a) or continuous (Park et al., 2024b; Zheng et al., 2025). Eysenbach et al. (2022a) finds that Z represents the set of policies optimal for some reward function and, in general, MISL does not recover all optimal policies. We can define the assumption on the set of tasks considered by MISL, 
+
+Assumption 6 (MISL Reward Assumption) T = {r(s) | ∃ z ∈ Z s.t. 
+
+πz ∈ arg max π Eπ[P 
+
+> t
+
+γtr(st)] }.
+
+Finally, we can connect MISL to the unified objective using Theorem 7: 
+
+> 10 A Successor-Measure-Based Framework for Unsupervised RL
+
+Theorem 7 For Πz defined using Assumption 5 and T defined using Assumption 6, MISL objectives approximate M πz (s, s +) as q(z|s+,s )p(s+|s)(1 −γ)p(z) for s ∈ S , and s+ ∈ S . The policy inference can be performed by searching through the space of z ∈ Z for rewards defined in T .
+
+Theorem 7 illustrates the decomposition of the successor measure, as approximated by MISL. q(z|s+, s ) is simply the variational distribution learned in the reverse view, and 
+
+p(s+|s) implies reachability. The (1 − γ) is needed as M π is defined as an unnormalized successor measure. The policy inference step in the above theorem is not as simple as described, as the set of rewards T is not known. Prior work has used hierarchical policy inference (Eysenbach et al., 2019a) and warm-starting their policy networks (Eysenbach et al., 2019a) or exploration buffers (Eysenbach et al., 2022a; Zahavy et al., 2023). 
+
+5.3 Successor Features (SF) 
+
+A commonly studied class of multi-task RL and unsupervised RL algorithms is Successor Features (Barreto et al., 2017), which extend the Successor Representations introduced in Dayan (1993). These approaches assume that the set of reward functions can be spanned by state functions, r(s) = ϕ(s)⊤w for some weight w, and learn optimal policies for these reward functions. A recently explored line of research called zero-shot RL (Touati et al., 2023; Touati and Ollivier, 2021), is built out of Successor Features. 
+
+5.3.1 Mathematical Setup 
+
+These algorithms learn policies for the set of reward functions that are spanned using state features, i.e., r(s) = Pdi ϕi(s)wi or commonly written in vectorized notation as, r = ϕw,where ϕ are the state features, ϕ : S → Rd, and w is the task-dependent linear weight vector, 
+
+w ∈ Rd. Having linearized the reward function, the Q functions can be decomposed as 
+
+Qπ(s, a ) = Eπ
+
+"X
+
+> t
+
+γtr(st)|s0 = s, a 0 = a
+
+#
+
+= Eπ
+
+"X
+
+> t
+
+γtϕ(st)|s0 = s, a 0 = a
+
+#⊤
+
+w = ψπ(s, a )⊤w, (9) where ψπ(s, a ) is called the successor feature, ψπ : S × A → Rd, and is defined as, ψπ(s, a ) = 
+
+Eπ
+
+P  
+
+> t
+
+γtϕ(st)|s0 = s, a 0 = a. These successor features are a generalization over successor representation (Dayan, 1993) with state features, ϕ(s), replacing 1s. Learning the optimal policy πw for the reward, r = ϕw, leads to a fixed point iteration, πw = arg max ψπw (s, a )⊤w.During the Reward-Based phase, for any reward function, all that is needed is to find the correct w for the reward, which can be obtained simply using linear regression, w∗ =arg min w(ϕw − r)2. These methods do not need any rewards during training as they train for all rewards in the span of state features and can produce optimal (or near optimal) policies for any reward function (in the span) quickly, making SFs a popular choice for unsupervised RL and the recently introduced zero-shot RL (Touati et al., 2023). 
+
+> 11 Agarwal and Chuck and Sikchi and Hu and Rudolph and Niekum and Stone and Zhang
+
+5.3.2 Unifying SF 
+
+The connections between successor features and successor measures have already been established in prior literature (Touati et al., 2023; Agarwal et al., 2025). Here, we situate prior work in the unified framework by first posing the assumption that follows from the definition of SF: 
+
+Assumption 8 (SF Reward Approximation) T = {r(s)|r(s) = ϕ(s)⊤z for some z ∈
+
+Rd}
+
+To enable fast policy inference, prior work assumes an injective mapping between the optimal policy and reward. Optimal policies are represented by the same latent that defines the reward function linearly. 
+
+Assumption 9 (SF Policy Approximation) Πz = {πz | πz is optimal for the reward 
+
+r(s) = ϕ(s)⊤z}.
+
+This assumption has led to widespread success, as policy inference reduces to linear regression to find the z that minimizes the squared distance to the reward function: z∗ = arg min z [( r −
+
+ϕz)2]. This assumption also leads to suboptimalities as discussed in (Sikchi et al., 2025). With these assumptions, we can finally write the SF in terms of the unified objective, 
+
+Theorem 10 With Πz and T as defined by Assumptions 9 and 8, SF methods learn 
+
+M πz (s, a, s +) = ψ(s, a, z )( ϕ⊤ϕ)−1ϕ⊤(s+), ∀ s, s + ∈ S and a ∈ A . The inference on any reward function in T requires solving a linear regression problem, z∗ = arg min z (r − ϕz)2.
+
+The policy inference for SF involves solving a linear regression, which also has a closed-form solution. The Forward Backward representation (Touati and Ollivier, 2021) modifies SFs to further make the inference more efficient. Several methods (Park et al., 2024a; Zheng et al., 2025; Jajoo et al., 2026) employ diverse state-abstraction objectives in conjunction with SF. 
+
+5.4 Proto Successor Measures (PSM) 
+
+A recently proposed method, Proto Successor Measures (PSM) (Agarwal et al., 2025), leverages the observation that successor measures satisfy linear Bellman equations. As a result, they can be represented using an affine set. 
+
+5.4.1 Mathematical Setup 
+
+PSM uses the linearity of the Bellman equations to define a decomposition of successor measures using basis vectors, M π(s, a, s +) = ϕ(s, a, s +)⊤wπ + b(s, a, s +), where ϕ : S × A × S → Rd represents the basis, b : S × A × S → R represents the bias, and wπ ∈ Rd is a policy-dependent weight. This parameterization makes PSM similar to successor features, but the representation is simpler as ϕ is independent of policy π.
+
+> 12 A Successor-Measure-Based Framework for Unsupervised RL
+
+5.4.2 Unifying PSM 
+
+PSM directly learns a representation for M π and uses these representations to infer a policy for any reward function. PSM uses a discrete codebook z ∈ I+ to parameterize the distribution of policies. The policy πz is given by Uniform( z + hash( s)) where hash( ·)represents a hash function. Formally, the approximation is as follows, 
+
+Assumption 11 (PSM Policy Assumption) Πz = {πz | πz = U nif orm (z + hash (s)) ,
+
+z ∈ [0 , 2h] ∩ I} where h is the codebook dimension. 
+
+PSM does not make any assumptions on the reward class and hence can produce optimal policies for T = { All reward functions }. The inference step requires solving a constrained linear program arg max w(ϕT w)r s.t. ϕT w + b ≥ 0. 
+
+Theorem 12 PSM learns M πz (s, a, s +) = P 
+
+> i
+
+ϕi(s, a, s +)wπz 
+
+> i
+
++ b(s, a, s +) for πz ∈ Πz
+
+as defined in Assumption 11. The optimal policy inference for PSM requires solving the constrained linear program arg max w ϕwr s.t. ϕw + b ≥ 0.
+
+5.5 Laplacian Representations (Lap) 
+
+Laplacian Representations are the approximate spectral decomposition of the graph Laplacian of the MDP. The eigenvectors of the Laplacian (either extracted approximately (Wu et al., 2019) or through matrix decompositions (Mahadevan, 2005)) form the representation space and can be used to span quantities such as value functions and reward functions. 
+
+5.5.1 Mathematical Setup 
+
+The combinatorial graph Laplacian matrix L is defined as L = D − A where D is the degree matrix and A is the adjacency matrix. The normalized Laplacian will be I − D−1/2AD −1/2.Computing the normalized Laplacian can be difficult; hence, methods (Mahadevan and Maggioni, 2007) have used the eigenvectors of the random walk operator for a random policy, 
+
+D−1A.The eigenvectors can be used to represent a variety of quantities such as value func-tions (Mahadevan, 2005; Farebrother et al., 2023), reward functions (Chandrasekar and Machado, 2025) and options (Machado et al., 2018). In this section, we consider value func-tion representations. Representing reward functions is similar to the discussion of Successor Features. The value functions are represented as, V π(s) = P 
+
+> i
+
+ϕi(s)wπi (or simply Vπ = ϕwπ)where ϕ : S → Rd are the eigenvectors, while wπ is a policy-dependent d-dimensional linear weight vector. While Mahadevan and Maggioni (2007) approximated the graph Laplacian using a random walk operator, others (Farebrother et al., 2023; Bellemare et al., 2019) simply minimize the regression loss against value functions of some auxiliary tasks. 
+
+5.5.2 Unifying Laplacian Representations 
+
+Prior work (Farebrother et al., 2023; Stachenfeld et al., 2014) has drawn connections between these representations and successor representations/measures. 
+
+Assumption 13 (Lap Policy Assumption) Πz = {πz |Vπz = ϕ⊤w for w ∈ Rd, rz =
+
+1s=z }.
+
+> 13 Agarwal and Chuck and Sikchi and Hu and Rudolph and Niekum and Stone and Zhang
+
+The sets of downstream tasks and inference techniques are defined according to how these representations are used. 
+
+Theorem 14 The eigenvectors of the Laplacian are the same as those of M πU (s, s +).Therefore, Laplacian representations learn M πU (s, s +) = ϕw for some linear weight w.
+
+This theorem builds on the discussions in Farebrother et al. (2023) and Stachenfeld et al. (2014). This representation looks similar to PSM, but here the features span the successor measure for only the uniformly random policy. The set of downstream tasks that can be solved by these methods is not trivial to define. Bellemare et al. (2019) describes how these spectral methods represent value functions belonging to the set V = {V |V is in the convex hull of V aux } where V aux is the set of auxiliary value functions defined by the set V aux = {(I − γP π)−1rz } and rz is an indicator reward rz = 1s=z . Formally, the assumption is as follows, 
+
+Assumption 15 (Lap Reward Assumption) T = {r | V ∗ 
+
+> r
+
+∈ ConvexHull (V aux )} where 
+
+V aux = {(I − γP π)−1rz }.
+
+The inference method for these involves fitting wπ according to the reward function and policy with methods such as LSPI. 
+
+5.6 Controllable Representations 
+
+Controllable Representation learning compresses the state to retain only the controllable factors, i.e. the components in the state that can be controlled. Several prior approaches (Is-lam et al., 2023; Lamb et al., 2022; Levine et al., 2024; Rudolph et al., 2024) have used inverse dynamics models, p(a|s, s ′) to model controllability. These representations learn the minimum necessary state information to recover actions, but are often insufficient to measure long-term controllability. Extending these representations to multi-step requires k-step inverse dynamics models (Islam et al., 2023; Lamb et al., 2022; Levine et al., 2024) or recursive computations through Wasserstein distance (Rudolph et al., 2024). 
+
+5.6.1 Mathematical Setup 
+
+Formally, a Controllable Representation is one in which only the features of the state that can change as a result of the policy are captured, and all other information is excluded. The controllable features are well described by the endogenous state of an Exogenous-MDP. 
+
+Definition 16 (Exogenous Markov Decision Process (Efroni et al., 2022)). An exogenous-MDP (Exo-MDP) is a Block MDP where the observation s can be factored into two parts 
+
+s = ( x, ξ ) where x ∈ X is the endogenous state and ξ ∈ Ξ is the exogenous state. The transitions of the exogenous and endogenous components of the state are independent as follows: P (s′|s, a ) = P (x′|x, a )P (ξ′|ξ).
+
+Methods such as (Rudolph et al., 2024; Islam et al., 2023; Efroni et al., 2022) attempt to learn an encoder ϕ : S → X that only captures the endogenous components of the state. Notably, ACRO (Islam et al., 2023) learns the encoder ϕ by performing a multi-step inverse dynamics prediction between two states k steps apart. The optimization is as follows, 
+
+> 14 A Successor-Measure-Based Framework for Unsupervised RL
+
+ϕ⋆ ∈ arg max  
+
+> ϕ∈Φ
+
+Et∼U (0 ,N ) 
+
+> k∼U(0 ,K )
+
+log ( p (at | ϕ(st), ϕ (st+k))) , (10) where N is the maximum length of the episode and K is the time horizon of interest. A small modification to this objective, as shown in Levine et al. (2024), provably extracts the full N -step endogenous state. 
+
+5.6.2 Unifying CR 
+
+While Controllable Representations might look different from the various paradigms discussed here, their adherence to the use of multi-step future predictability ties them back to the notion of successor measures. These methods use a behavioral policy, πβ , to compute multi-step controllability and learn using the successor measure based only on πβ , M πβ .Methods such as Rudolph et al. (2024); Levine et al. (2024) use a uniform random policy as the behavioral policy. 
+
+Assumption 17 (Controllable Representations Policy Assumption) Πz = {πβ }.
+
+The inference steps of these methods also differ from those previously discussed, as they do not explicitly model M π. Rather, they use the state compression ϕ as a representation for downstream RL, which defines the reward functions as T = {All reward functions on X } .Methods by Lamb et al. (2022); Islam et al. (2023); Levine et al. (2024) model P (at|ϕ(st), ϕ (st+k)) using a classifier f . This classifier, f , is trying to model PKk=1 P (at|st, s t+k) (in the case of Islam et al. (2023)) or PKk=1 p(at|st, s t+k) = PKk=1 f (· , · , k ) (in case of Lamb et al. (2022); Levine et al. (2024). Let F (st, a t, s +) be defined as the sum, PKk=1 p(at|st, s t+k). Further, define M πK as the K-step undiscounted successor measure, M πK (s, a, s +) = PKk=1 p(st+k =
+
+s+|st, a t). Consider the following theorem, 
+
+Theorem 18 Controllable Representation learning methods like Lamb et al. (2022); Islam et al. (2023); Levine et al. (2024), model M πβ 
+
+> K
+
+, as M πβ 
+
+> K
+
+(s, a, s +) = F (s,a,s +)pπβ (s+|s)  
+
+> πβ(a|s)
+
+∀ s ∈S, a ∈ A , s + ∈ S .
+
+Theorem 18 shows that using the classifier learned by Controllable Representation learning methods, it is possible to estimate a K-step undiscounted successor measure. This K-step successor measure is a result of the setting in which Controllable Representation learning algorithms operate. They assume a fixed trajectory length and a horizon of interest, which is different from the infinite-horizon setting we have been dealing with in the other paradigms. We can obtain an infinite horizon approximation by defining, 
+
+F (st, a t, s +) = P∞ 
+
+> k=1
+
+γkP (at|st, s t+k = s+). 
+
+5.7 Planning With World Models 
+
+World Models loosely describe a wide variety of algorithms that predict future trajectories from the current state, action, and policy. These could be as simple as learning single-step dynamics models (Nagabandi et al., 2020), learning latent dynamics models (Hafner et al., 2020a), or learning generative models predicting several steps in the future (Ding et al., 
+
+> 15 Agarwal and Chuck and Sikchi and Hu and Rudolph and Niekum and Stone and Zhang
+
+2024). Generally, these algorithms also model the environment reward functions along with the dynamics. This discussion focuses on the unsupervised versions of these algorithms, which learn only the dynamics and use the dynamics to infer policies given the reward function. 
+
+5.7.1 Mathematical Setup 
+
+The simplest world model is a single-step dynamics model pθ(s′|s, a ) which can be used to rollout trajectories for any policy, π, as pπ(τ ) = p(s0)Π tpθ(st+1 |st, a t)π(at|st). World Models could also be predicting long-term dynamics,i.e., using generative models to predict several states in the future. In either case, single-step or multi-step, world models can be trained to predict states or latent states. While a dynamics model can be trained to model the entire distribution of p(s′|s, a ), they are more commonly trained as generative models i.e. models that generate s′ ∼ p(s′|s, a ) or some s+k ∼ Πtpθ(st+1 |st, a t)π(at|st). 
+
+5.7.2 Unifying WM 
+
+World Models are generative models for the distribution whose likelihood is defined using successor measures. This is investigated in γ−discounted models (Farebrother et al., 2025; Thakoor et al., 2022). This perspective is also related to expectation models, which predict expected next-state features for use in planning (Wan et al., 2019). Successor measures provide a corresponding discounted multistep description through expected future state occupancies, while successor features represent the resulting expected discounted feature sums. We investigate the different assumptions on Π z and T that arise from single-step or multi-step models. The set of policies is the one that is covered by the dataset policy, πβ .
+
+Assumption 19 (World Models Policy Assumption) Πz = {π|π ≪ πβ } where ≪
+
+represents the distribution coverage operator. 
+
+Correspondingly, the reward class is defined as, 
+
+Assumption 20 (World Models Task Assumption) T = {r|π∗(r) ≪ πβ }, where π∗(r)
+
+is the optimal policy for reward r.
+
+Assumptions 19 and 20 are for the most general case. Recent world models (Ding et al., 2024; Janner et al., 2022) that predict several steps in the future severely restrict the policy and reward classes. With these assumptions, the unified perspective for World Models: 
+
+Theorem 21 World Models learn the generative form of M π(s, a, s +) for π ∈ Πz as defined in Assumption 19. The inference requires planning using samples from M π.
+
+Theorem 21 simply states that the distribution modeled by World Models is the same as the successor measure, and World Models simply learn a generative form of this distribution. The above theorem, while simple, establishes a very interesting relation. World Models are inherently model-based RL methods, while successor measures are commonly trained in a model-free way. Theorem 21 connects the two subfields of RL using the same mathematical structure: successor measures. 
+
+> 16
+
+A Successor-Measure-Based Framework for Unsupervised RL 
+
+Algorithm Class 
+
+M π Approximation Policy Space Task Space 
+
+GCRL Qπz (s, a ) ∝ M πz (s, a, z ) Πz = {πz |z ∈G; πz is optimal to reach z}T = {rz (st, a t) = (1 − γ)p(st+1 = z|st, a t)}
+
+MISL M πz (s, s +) = 
+
+> q(z|s+,s )p(s+|s)(1 −γ)p(z)
+
+Πz = {πz |z ∈ Z i.e. πz is a skill discovered by MISL }T = {r | π∗(r) ∈ { πz }} 
+
+SF M πz (s, a, s +) = 
+
+ψ(s, a, z )( ϕ⊤ϕ)−1ϕ⊤(s+)Πz = {πz | πz is optimal for the reward 
+
+r(s) = ϕ(s)⊤z}T = {r|r = ϕz for some 
+
+z ∈ Rd}
+
+PSM M πz (s, a, s +) = 
+
+Pdi ϕi(s, a, s +)wπi +
+
+b(s, a, s +)Πz = {πz | πz =
+
+U nif orm (z + hash (obs )), 
+
+z ∈ [0 , 2h] ∩ I}T = Any reward Lap M πU (s, s +) = ϕw Πz = {πz |V πz =
+
+ϕ⊤w for w ∈ Rd, rz =
+
+1s=z }T = { Any r for which 
+
+V ∗ ∈ convex hull of 
+
+V aux }
+
+CR M πβ 
+
+> K
+
+(s, a, s +) =   
+
+> f(a|s,s +)p(s+|s)
+> πβ(a|s)
+
+Πz = {πβ } T = Any reward World Model M π (s, a, s +) is a generative model Πz = {π|π ≪ πβ } T = Any reward covered by πβ
+
+Table 2: Comparison of Unsupervised Reinforcement Learning Methods 
+
+6 Trade-offs of Various URL paradigms 
+
+In the previous section, we demonstrated the unification of various URL paradigms into the successor-measure-based framework. We identified (a) the policy class assumption, (b) the reward class assumption, and (c) the approximation of the successor measure learned by them. These paradigms also use various inference strategies that depend on these three choices. Table 2 summarizes these for all the discussed URL paradigms. Before we demonstrate the novel algorithms obtained by combining these paradigms, we highlight their strengths and weaknesses. In this article, we aim to show that no single paradigm is optimal. Some paradigms may produce high-performing policies over a large set of downstream tasks, but at the cost of inference efficiency. While we empirically show this trade-off in the next section, we identify the strengths and weaknesses of these methods as a direct consequence of their assumptions and approximations. Table 3 summarizes the strengths and weaknesses of these paradigms. 
+
+7 Empirical Analysis 
+
+In this section, we empirically demonstrate the theoretical insights from the framework and the introduced formalism. We describe the recipe for systematically constructing new algorithms using our formalism. Our experiments in both discrete and continuous settings validate this claim and derive performant algorithms by combining several of these paradigms. The best algorithm in terms of both performance and efficiency is obtained by combining PSM (and SF) with World Models. Our experiments focus on two major studies, 
+
+17 Agarwal and Chuck and Sikchi and Hu and Rudolph and Niekum and Stone and Zhang 
+
+Algorithm Class Pros Cons 
+
+GCRL 
+
+• Inference is direct (instantaneous). 
+
+• Pretraining is easy to optimize. 
+
+• T is restricted to only goal condi-tioned rewards. MISL 
+
+• Allows for simultaneous training of policy and representation. 
+
+• Good for online exploration. 
+
+• Does not explicitly model M π so inference is difficult. 
+
+• Πz and T are often restricted. SF 
+
+• Rapid inference. 
+
+• T is large and expressive. 
+
+• Learns M π for large Π z .
+
+• Requires a good choice of original features. 
+
+• Requires good coverage in data. PSM 
+
+• T is large and expressive 
+
+• Represents M π directly for a large Πz set. 
+
+• Representing M π for all policies is tough so pretraining is involved and requires coverage. PVF 
+
+• The learned spaces are often intu-itive to interpret. 
+
+• Policy inference is inefficient. Controllable Rep. • Representing p(a|s, s +) is often much easier than representing 
+
+p(s+|s, a ). 
+
+• Inference is involved and inefficient. World Model 
+
+• Pretraining is simple. • Policy inference requires planning which can be costly. 
+
+Table 3: Pros and Cons of Unsupervised Reinforcement Learning Methods 1. We empirically show the trade-off between the performance of a paradigm, i.e., its ability to produce optimal policies over a wide variety of tasks, and the efficiency of its policy optimization. 2. We demonstrate algorithms derived by cross-combining these paradigms using our framework and show how our formalism can predict their performance. We choose two environmental settings to perform our experiments: a discrete four-room gridworld and the continuous DM Control suite. 
+
+Four-room Gridworld: The four-room gridworld is inspired by prior work (Touati and Ollivier, 2021; Agarwal et al., 2025). We build off the publicly available codebase: 
+
+https://github.com/facebookresearch/controllable_agent . The gridworld is 11 × 11, partitioned into four rooms with openings in the walls to traverse from one room to the other. We use the one-hot encoding of the state, which makes the state 121-dimensional. There are five actions at every state, {stay, up, down, lef t, right }. All our experiments are offline, and 
+
+18 A Successor-Measure-Based Framework for Unsupervised RL 
+
+each algorithm has access to a dataset containing all transitions of the reward-free four-room environment. We chose this domain to create a wide set of tasks to analyze the performance of the various algorithm families. We have two types of tasks: Goal-Conditioned and RNI (Random Network Indicator) generated .
+
+Goal-Conditioned: As the name suggests, the task consists of the agent reaching a goal. The episode length is fixed to be 100, i.e., it does not end upon reaching the goal, and the agent executes as if in an infinite horizon setting. (Example Figure 1). 
+
+Figure 1: Example Goal-Condition-ed Task 
+
+RNI Generated: Prior work (Farebrother et al., 2023) used a random network indicator to generate ar-bitrary auxiliary tasks. The smoothness of a randomly initialized neural network does not permit entirely random rewards, yet it still substantially covers the space of rewards. For each task instantiation, we initialize a random neural network f that takes in the state s and assigns it a set based on a threshold. 
+
+r(s) = 
+
+
+
+1.0, f (s) + b1 ≥ 0
+
+−1.0, f (s) + b2 ≤ 00.0, otherwise .
+
+(11) The thresholds b1 and b2 are obtained using expec-tile regression to allow 20% of states to have a reward of 1 .0 and 20% of states to have a reward of −1.0. Like Goal-Conditioned tasks, the episode length for this task is also set to 100. (Example Figure 2). 
+
+Figure 2: Example RNI Task 
+
+Continuous Control: We use the DM Con-trol Suite (Tassa et al., 2018) as a continuous con-trol benchmark to evaluate our framework. We fo-cus on Walker, Cheetah and Quadruped environ-ments. For the Reward-Free phase, we use the ExoRL dataset (Yarats et al., 2022) which consists of several datasets collected using diverse exploration strategies. Following prior work (Agarwal et al., 2025; Jajoo et al., 2026), we use datasets collected using RND (Burda et al., 2019c). We build our code on top of https: //github.com/facebookresearch/metamotivo .We investigate the same policy inference strategies with diverse Reward-Free objectives. We also com-pare against the Direct SM-based methods, which approximate the successor measure most accurately. 
+
+Algorithms: We have discussed seven paradigms in detail and unified them into our successor-measure-based framework. Our experiments focus on these paradigms as well as a number of algorithms that can be created by combining them (Section 7.2). For each paradigm, we implement it using similarly sized models (not exactly the same size, as the inputs and outputs often differ across paradigms). We implement GCRL as goal-conditioned 
+
+> 19 Agarwal and Chuck and Sikchi and Hu and Rudolph and Niekum and Stone and Zhang
+
+double Q-learning (Hasselt, 2010), MISL using DIAYN (Eysenbach et al., 2019a), and Successor Features using Forward Backward Representation (Touati and Ollivier, 2021). We implement PSM as proposed in Agarwal et al. (2025) and Laplace Representations as Proto Value Functions (Mahadevan, 2005). We implement ACRO (Islam et al., 2023) for Controllable Representations. We implement World Models as simple dynamics models that predict the next state given the current state and action. Policy inference in them is done by using them to generate interactions for the double Q-learning agent. In the continuous domain, we move from double Q-learning to TD3 (Fujimoto et al., 2018), while most other algorithms remain the same. 
+
+7.1 Performance vs. Efficiency Trade-offs 
+
+Figure 3: A Pareto Frontier for URL: Performance vs training cost (the number of training parameters during the  
+
+> Reward-Based phase) between different URL formula-tions. We computed these in a four-room environment across a variety of tasks. The methods at the bottom right provide the best trade-off between performance and efficiency. Detailed performance provided in Ap-pendix C.
+
+We have discussed how the choices of Π z and T affect the algorithmic paradigms. In this analysis, we take a closer look at how these choices affect the paradigms’ performance and efficiency. The goal of any URL algorithm is to produce optimal policies for a wide dis-tribution of tasks in the most efficient way. Hence, the per-formance of a URL paradigm is the mean performance over the distribution of tasks in the suite. Efficiency during pol-icy inference can be measured in many ways, such as sam-ple efficiency, computational efficiency, runtime, etc. Some methods are good in one but worse in the other. For in-stance, world models have good sample efficiency because they can imagine rollouts during policy inference, but they lack computational efficiency because the search still needs to be performed. We use the number of trainable parameters during inference as a proxy for efficiency. In general, the fewer trainable parameters, the higher the efficiency. Note that this might not be true in all cases. 
+
+Key Empirical Observations: Figure 3 plots the various paradigms along the performance and efficiency axes. It also plots some combinations of paradigms, which we discuss in detail in the next section. The paradigms seem to lie on a Pareto Frontier. GCRL has the lowest performance as it can solve only goal-conditioned tasks, but arguably is the most efficient algorithm. The other extreme is full RL, with no representation learning and no 
+
+Reward-Free phase. It can produce the optimal policy for all tasks but is the most inefficient. While MISL may seem to have a larger Π z , Eysenbach et al. (2022a) established that Π z
+
+> 20 A Successor-Measure-Based Framework for Unsupervised RL
+
+has at most |S| policies, and Choi et al. (2021b) talked about some connections to GCRL. Naturally, the performance of MISL is similar to GCRL on these tasks, although it performs better as it is not restricted to goal-conditioned tasks. While, in terms of the number of trainable parameters during inference, MISL has very good efficiency, here we infer through a search in Π z , finding the optimal policy for each reward. Proto-Value Functions (Laplace Representations) and SF methods are in a similar performance range, but SF methods are more efficient because they have a closed-form solution for linear regression, while methods like PVF rely on Least Squares Policy Iteration(LSPI) (Lagoudakis and Parr, 2003). PSM performs slightly better than SF methods at the cost of some inference compute. Methods like WM, CR, and RL are more expensive as they need to perform RL updates during inference but perform better than most URL paradigms. While WM (World Models) have a very good sample efficiency during inference, our efficiency metric measures computational efficiency. We also provide detailed performance numbers and wall-clock times in Appendix C. 
+
+Key Takeaways: The performance depends on how accurately M π(s, a, s +) is estimated and the capacity of the policy class Π z , i.e., whether the desired performant policy exists in Π. The efficiency of policy inference depends on the cost of computing P 
+
+> s+
+
+M π(s, a, s +)r(s+)and of search in Π. We analyze the different algorithm families empirically along both axes. In general, improving performance requires sacrificing efficiency. GCRL is the most efficient but least performant, while RL is most performant but the least efficient. There are two key observations from this plot. Adding compute during inference, in general, leads to better performance. Within similar inference cost, the methods with more diverse and large Π z , T ,and more accurate representations for M π(s, a, s +) perform better. 
+
+7.2 Novel Algorithm Design by Combining URL Paradigms 
+
+The unified framework frames each algorithm as a series of design choices for the Reward-Free 
+
+and Reward-Based phases, as shown in Figure 4. A direct application of this framework is to combine the design choices of various algorithms to develop novel algorithms. While some of these combinations have been explored in these works, CSF → MISL + SF (Zheng et al., 2025) and HILP → GCRL + SF (Park et al., 2024a), many cross-combinations remain unexplored. More importantly, how do we know which combinations will yield performant methods? Can we predict anything about these combinations? Can we use this framework to formalize this algorithm creation? Each paradigm makes four major decisions, as highlighted in Tables 1 and 2. These are the policy class Π z , the task space T , the approximation of the successor measure M π, and the inference strategy. Naturally, all these choices are not independent. If a larger T is assumed, a large and diverse enough Π z is needed. To represent successor measures for a large Π z , and to search the space efficiently, inductive biases are added to the representation of successor measures. Finally, the inference strategy depends on this very representation of successor measures. The accuracy required of the representation depends on how it is used during inference. Some paradigms have inference methods, such as planning, that require sufficiently accurate predictions about future occupancies and successor measures, while others, like encoder-based RL, depend on the information retained for downstream control. 
+
+> 21
+
+Agarwal and Chuck and Sikchi and Hu and Rudolph and Niekum and Stone and Zhang TD Learning Direct Lookup Reward-Free Phase Reward-Based Phase Skills Dynamics Value Functions Contrastive Learning Supervised Learning Linear Regression Planning 
+
+> Unsupervised Skill Discovery Goal Conditioned RL Successor Features/PSM World Models
+
+Representation Learning Objectives Policy Optimization Objectives Successor Measure Representation Space LRA of Successor Measure 
+
+> GCRL + SF
+
+Figure 4: Algorithm Design using the unified framework for Unsupervised RL : Using the unified framework through the successor measure, different URL algorithms can be seen as instantiations of the framework with specific design choices. 
+
+Figure 5: Performance vs training cost (the number of training parameters during the Reward-Based phase) for dif-ferent cross-combinations. 
+
+We perform a detailed com-parison with several such com-binations on the same experi-mental setup. We do this by ap-plying three different Reward-Based strategies lying at the different ends of the spectrum of efficiency, and combine them with the representation learn-ing elements of GCRL, FB, PSM, World Models, and con-trollable representations. The 
+
+Reward-Based strategies are chosen with a large T . Specif-ically, we choose, 
+
+SF-based policy inference: 
+
+Policy inference with Successor Features utilizes linear regression, which has a closed-form solution. Thus, this method is the most computationally efficient. However, learning the successor features incurs additional cost during the Reward-Free phase, where, in addition to the representative method’s objective, the corresponding Successor Features for a wide set of policies must be learned. 
+
+22 A Successor-Measure-Based Framework for Unsupervised RL 
+
+RL-based policy inference: This inference strategy refers to using the state abstractions from the Reward-Free phase as state encoders to parameterize policies and value functions for downstream RL. For some representative methods, the state abstractions may not be directly apparent, but each method has its own way of compressing the state space. RL-based policy inference is the most computationally expensive, as it requires a large number of samples and computations for RL optimization. However, using this inference with the learned representations remains more efficient than RL from scratch due to compressed state representations. 
+
+Fast Finetuning: This policy inference strategy combines policy optimization with planning and is inspired by Generalized Policy Iteration and Farebrother et al. (2025). Given a task, we infer its corresponding policy using a fast inference technique such as the one used by SFs or PSM. Then, policies in the neighborhood of the inferred policy (in the latent space) are evaluated for the given task, and the most performant policy is chosen. Naturally, this method depends on accurate successor measure estimates from the corresponding method and on the availability of fast evaluation/policy inference. The Fast Finetuning inference strategy adds some computational complexity at policy inference in the hope of obtaining a more performant policy. 
+
+Key Empirical Observations: In Figure 5, we plot these combinations along the same performance vs. efficiency axes. The RL Inference strategy will have the largest and widest task space. Naturally, methods like GCRL, which have a small policy class, will underperform when combined with RL. On the other hand, methods like FB, PSM, and WM assume larger policy classes and produce better-performing combinations. CR performs best when combined with RL, which is due to the behavioral policy, in this case, being a uniform policy over all actions (other policies being covered in it). Also, as discussed, policy and task spaces are not the only assumptions made by the paradigms. Assumptions about the representation of successor measures and the inference strategy also guide algorithm performance. As a result, CR performs well when combined with the RL Inference strategy, as the representation was designed for this inference strategy. Methods with more restricted policy class assumptions, such as GCRL, MISL, and CR, underperform compared to PVF, WM, and PSM. A similar trend is seen with SF Inference , where PVF, PSM, and WM are the three best-performing combinations with SF Inference . Interestingly, some Reward-Free methods work better with SF Inference than with RL Inference . These Reward-Free 
+
+objectives produce representations that are accurate for estimating successor measures but, in this domain, do not have the best representations for RL Inference . Finally, combinations of PSM and FB with Fast Finetuning are the most performant among all the combinations. Some of the combinations are also plotted in Figure 3 on the Pareto Frontier. 
+
+Key Takeaways: A direct result of our unified framework is the formalization of the Π z
+
+and T assumptions made by the paradigms. While these are useful for understanding their performance-efficiency trade-offs, they are particularly useful in providing a systematic way to combine paradigms. A combined algorithm will work well on a task if it is present in the algorithm’s distribution of tasks T . Moreover, the desired policy should be available in Π z ,which is provided by the paradigm used during pretraining. The three inference strategies chosen for the combinations have very large T , and would naturally work well with paradigms having a diverse and large Π z . So, methods like WM, FB, and PSM produce performant combinations with these various inference strategies. The Fast-Finetuning strategy combined 
+
+> 23 Agarwal and Chuck and Sikchi and Hu and Rudolph and Niekum and Stone and Zhang
+
+with FB and PSM performs the best across these tasks and is also efficient during inference. Not all combinations are simply governed by the choices of Π z and T . Another important factor is the approximation of M π(s, a, s +). If the inference paradigm relies on an accurate representation of M π(s, a, s +) but the pretraining paradigm does not produce one, the combined algorithm will perform poorly, and vice versa. This explains why the combination of CR with RL does better than methods like FB, PSM, or WM with RL. We extend our empirical analysis of various URL paradigms and the algorithms de-rived using combinations to a continuous control setting. We use the Walker , Cheetah 
+
+and Quadruped environments in DeepMind Control Suite (Tassa et al., 2018) and the ExoRL (Yarats et al., 2022) dataset as the offline dataset during the Reward-Free phase and Reward-Based phase (for some methods). The tasks in these environments are standard tasks used in the evaluation of zero-shot RL methods (Touati et al., 2023; Agarwal et al., 2025). We evaluate Reward-Based strategies that have a wider task distribution (whose task distribution contains these tasks). We consider some of the fast policy extraction objectives, such as SF-based and Fast Finetuning , alongside the Direct SM strategies. We also use 
+
+RL-based policy inference , which is not as efficient as the ones mentioned earlier but has the widest task distribution. In this domain, we will primarily consider the efficient inference strategies for comparison. The RL Inference will be used to illustrate how the takeaways carry from the previous experiments. The results can be seen in Table 4. We also compare against a Full RL oracle—training an RL policy to convergence for each task (requires almost double the number of samples as the other methods using representations). We also have two self-supervised learning objectives to compare against, namely AE (Auto-Encoders) and Ortho (Orthonormal representations). It can be argued that Orthonormal representations can be related to a lot of the methods studied here, such as Laplacian Representations and Successor Features. 
+
+Key Observations and Takeaways: The Fast Finetuning strategy, which combines successor measures with world-model-style planning, improves performance over the Direct SM-based methods (by around 5%). This improvement not only establishes the connection between world models and successor measures, but also validates the hypothesis about successful combinations. Both FB (an SF method) and PSM have a large Π z , and world models have a large T , making them a strong combination. SF Inference performs best with World Models, again showing that combining these two paradigms is successful. GCRL and MISL, as in Figure 5, do not perform well with SF for the same reasons. Similarly, PVF performs well with SF. RL Inference arguably has the widest task distribution and so it should work well if combined with a Reward-Free objective having a large Π z . Naturally, combining it with FB (SF), PSM, and PVF is performant, while combining it with MISL does not perform very well. It is interesting to note that the combinations of FB and PSM with RL Inference were not as performant in the discrete domains. Furthermore, the combination of WM with RL Inference is not very performant, as observed in Figure 5, though it performs better than the combination with MISL; still, WM + RL Inference underperforms compared to FB + RL Inference or PVF + RL Inference. 
+
+Limitations in our experimental evaluations: The task space chosen in the gridworld experiments contains a significant proportion of goal-conditioned tasks, while the remaining tasks are generated using random network indicators, as in Farebrother et al. (2023). Hence, these do not represent the full task distribution and introduce bias 
+
+> 24
+
+A Successor-Measure-Based Framework for Unsupervised RL 
+
+> Env  Task  Direct SM-based  Fast Finetuning  SF Inference FB  PSM  FB  PSM  PVF  MISL  GCRL  WM Walker  Stand  927.99  ± 14.28  946.50  ± 11.62  890.21  ± 56.39  928.58  ± 46.81  393.72  ± 93.74  718.06  ± 38.75  620.17  ± 52.59  853.45  ± 10.53
+> Run  344.97  ± 26.76  356.71  ± 19.74  388.57  ± 72.95  382.75  ± 38.20  103.65  ± 88.42  363.28  ± 55.52  127.12  ± 35.84  291.67  ± 25.69
+> Walk  885.77  ± 4.60  875.50  ± 21.66  901.40  ± 21.20  899.05  ± 40.77  465.75  ± 105.71  683.70  ± 42.41  428.27  ± 20.31  689.26  ± 11.10
+> Flip  328.24  ± 25.10  607.18  ± 34.00  310.34  ± 34.09  655.19  ± 82.76  68.84  ± 30.25  380.21  ± 48.44  288.25  ± 48.44  461.28  ± 24.10
+> Average  621.74  ± 16.82  696.48  ± 14.69  622.63  ± 42.33  716.39  ± 48.24  257.99  ± 57.32  536.32  ± 18.48  365.95  ± 23.48  573.92  ± 17.49
+> Cheetah  Run  137.50  ± 23.01  175.66  ± 22.86  132.91  ± 38.71  310.38  ± 89.37  216.34  ± 15.83  105.52  ± 21.54  59.21  ± 24.82  155.12  ± 42.59
+> Run Backward  190.35  ± 26.64  237.67  ± 20.40  178.52  ± 63.30  344.73  ± 52.94  196.90  ± 25.10  183.83  ± 62.77  48.92  ± 16.37  291.26  ± 32.54
+> Walk  544.03  ± 61.69  690.08  ± 36.49  587.49  ± 70.59  710.28  ± 63.25  507.45  ± 69.20  468.55  ± 82.25  330.38  ± 10.51  608.25  ± 28.54
+> Walk Backward  870.64  ± 66.09  968.71  ± 10.14  920.11  ± 48.42  965.84  ± 29.32  739.86  ± 48.33  777.04  ± 182.88  322.21  ± 43.59  910.85  ± 8.24
+> Average  435.63  ± 43.78  518.03  ± 22.47  454.76  ± 50.32  582.81  ± 52.39  415.14  ± 35.24  383.73  ± 74.74  190.18  ± 21.31  491.37  ± 24.10
+> Quadruped  Stand  647.27  ± 62.48  842.86  ± 15.60  676.15  ± 78.66  856.15  ± 24.57  857.72  ± 12.41  220.99  ± 15.64  420.84  ± 14.21  920.82  ± 11.21
+> Run  269.04  ± 14.90  431.77  ± 42.57  352.53  ± 90.52  432.53  ± 78.83  420.78  ± 24.64  97.10  ± 11.13  232.24  ± 15.30  418.08  ± 41.95
+> Walk  383.38  ± 67.91  603.97  ± 14.90  450.01  ± 101.20  580.01  ± 18.39  509.26  ± 20.11  33.01  ± 13.25  204.14  ± 32.10  440.49  ± 23.94
+> Jump  453.49  ± 41.26  596.37  ± 47.91  495.29  ± 40.34  635.29  ± 96.25  614.14  ± 19.68  71.49  ± 23.24  340.81  ± 19.48  683.29  ± 15.53
+> Average  438.30  ± 38.59  618.74  ± 29.18  493.50  ± 68.30  625.99  ± 42.58  600.48  ± 16.30  105.65  ± 6.01  299.51  ± 20.24  615.67  ± 19.24
+> Env  Task  RL Inference  Not SM-based  Full RL FB  PSM  PVF  MISL  WM  Ortho  AE Walker  Stand  957.52  ± 6.76  951.36  ± 11.84  962.39  ± 9.0  668.49  ± 104.09  839.20  ± 41.13  836.84  ± 23.40  858.39  ± 19.57  982.31  ± 2.39
+> Run  497.75  ± 38.91  558.10  ± 13.39  493.55  ± 46.30  138.76  ± 23.71  333.55  ± 13.91  400.19  ± 9.70  411.01  ± 29.33  759.09  ± 13.51
+> Walk  947.65  ± 8.18  935.60  ± 4.30  583.19  ± 230.42  355.38  ± 68.31  713.67  ± 112.94  802.60  ± 19.57  602.86  ± 434.23  977.10  ± 1.89
+> Flip  898.96  ± 16.01  903.20  ± 17.05  495.89  ± 142.43  265.35  ± 65.38  533.02  ± 20.29  387.91  ± 93.31  486.44  ± 182.27  820.42  ± 8.41
+> Average  825.47  ± 13.36  837.07  ± 4.90  633.75  ± 96.99  357.00  ± 62.66  604.86  ± 31.26  606.88  ± 26.53  589.67  ± 153.46  884.73  ± 5.20
+> Cheetah  Run  454.82  ± 3.38  452.04  ± 73.34  252.29  ± 26.57  52.92  ± 12.42  150.60  ± 17.82  185.18  ± 46.32  294.02  ± 43.67  809.42  ± 4.94
+> Run Backward  364.63  ± 73.43  435.88  ± 22.85  337.71  ± 32.99  119.21  ± 67.98  273.39  ± 35.14  214.68  ± 18.94  273.75  ± 31.01  522.81  ± 14.59
+> Walk  911.72  ± 35.23  929.94  ± 50.15  829.60  ± 164.75  352.83  ± 57.04  506.99  ± 91.85  632.31  ± 162.76  690.83  ± 60.68  985.69  ± 1.22
+> Walk Backward  963.39  ± 15.37  948.97  ± 52.66  972.55  ± 5.23  692.57  ± 12.34  930.10  ± 21.75  865.58  ± 8.87  877.06  ± 2.66  979.90  ± 2.01
+> Average  673.64  ± 22.48  691.71  ± 14.16  598.04  ± 26.15  304.38  ± 32.18  465.27  ± 25.02  474.44  ± 49.17  533.92  ± 22.45  824.45  ± 5.18
+> Quadruped  Stand  798.26  ± 26.57  832.38  ± 6.82  662.94  ± 71.91  133.62  ± 62.77  203.62  ± 142.17  146.67  ± 56.79  104.27  ± 72.84  940.15  ± 2.61
+> Run  482.39  ± 12.43  490.24  ± 10.38  336.41  ± 62.08  45.71  ± 16.64  114.75  ± 27.86  56.04  ± 3.61  46.89  ± 10.22  778.41  ± 3.80
+> Walk  741.89  ± 44.19  766.58  ± 52.30  349.42  ± 57.94  76.39  ± 18.15  127.19  ± 45.80  95.90  ± 26.59  64.50  ± 16.20  923.84  ± 1.79
+> Jump  628.84  ± 14.59  654.03  ± 12.57  588.97  ± 137.98  76.24  ± 21.63  121.04  ± 45.80  107.62  ± 41.35  89.81  ± 32.16  895.27  ± 2.44
+> Average  662.85  ± 12.82  685.81  ± 13.41  484.44  ± 44.20  82.99  ± 25.32  141.65  ± 41.02  101.56  ± 16.98  76.37  ± 16.98  884.42  ± 2.28
+> Table 4: Comparison of the performance of various URL algorithms on continuous control environments. For each algorithm, we report the mean and standard deviation across 4 seeds when evaluated for 10 episodes. The top table reports the methods whose inference time is within a few seconds, while the bottom table considers methods with inference time around 1-2 hours.
+
+25 Agarwal and Chuck and Sikchi and Hu and Rudolph and Niekum and Stone and Zhang 
+
+toward state-reaching tasks. As a result, methods such as GCRL, which can only solve goal-conditioned tasks, get around 50% performance. The continuous domain (DM Control) uses the standard tasks defined by human-designed reward functions on the various environments. Clearly, purely goal-conditioned (or even MISL) methods cannot solve this task and therefore are not compared against it in Table 4. We combine these methods with other inference strategies to evaluate the combined algorithms. While the gridworlds allowed us to investigate these methods solely on the basis of the objective, such comparisons are harder in continuous domains. Some of these methods were proposed as online algorithms, and we implemented their offline versions for a fair comparison with other methods. We used a full-coverage dataset in gridworld, but the datasets used here, though well-covered, are still partially covered. Finally, there have been many past observations on factors that can affect performance in these domains (Barkley and Fridovich-Keil, 2025; Hussing et al., 2024; Jajoo et al., 2026). 
+
+8 Conclusion and Future Work 
+
+The goal of unsupervised reinforcement learning is to enable reward-free pretraining to improve the efficiency of policy optimization. However, the abundance of recent work with disparate objectives complicates both identifying unexplored areas and differentiating existing methods. In this work, we provide a framework to unify, analyze, and combine the several paradigms in URL. We demonstrate that each of these methods can be traced back to optimizing a form of the successor measure. Through this unified framework, we aim to formalize the assumptions and approximations made by various algorithmic paradigms, which provides a systematic process of combining them towards deriving new algorithms. This formalization also provides deep insights into the trade-off between the performance of algorithms over a distribution of tasks and the efficiency of their policy learning. In our empirical study over both discrete and continuous domains, we not only highlight this trade-off, but we also discuss the development of novel algorithms by combining paradigms and produce various performant combinations. The best combinations are the ones that align their policy and task spaces well. Thus, this work offers a deep theoretical understanding of unsupervised RL, a common basis for studying the advantages and limitations of different URL paradigms, and a systematic approach to developing novel unsupervised RL algorithms. This work, by showing equivalences across these paradigms, opens opportunities to use transfer learning objectives across methods. Some learning objectives have been shown to scale better than others. Using the deeper understanding of these methods, we aim to develop unsupervised learning algorithms that scale to complex domains as future work. 
+
+Acknowledgments and Disclosure of Funding 
+
+We would like to thank Claas Voelcker, Benjamin Eysenbach, Ishan Durugkar, Haoran Xu, Carl Qi and members of LARG and MIDI labs for valuable discussions and feedback during the research. SA, CC, HS, MR and AZ were supported by NSF 2340651, NSF 2402650, DARPA HR00112490431, and ARO W911NF-24-1-0193. This work has taken place in the Learning Agents Research Group (LARG) at the Artificial Intelligence Laboratory, The University of Texas at Austin. LARG research is supported in part by the National Science Foundation 
+
+> 26 A Successor-Measure-Based Framework for Unsupervised RL
+
+(FAIN-2019844, NRT-2125858, OIC-2535195), the Office of Naval Research (N00014-24-1-2550), Army Research Office (W911NF-17-2-0181, W911NF-23-2-0004, W911NF-25-1-0065), Lockheed Martin, Lyda Hill Philanthropies, Nuro and Good Systems, a research grand challenge at the University of Texas at Austin. JH is supported in part by a PhD fellowship from Two Sigma Investments, LP. The views and conclusions contained in this document are those of the authors alone. Peter Stone serves as the Chief Scientist of Sony Corporate Technology Center and receives financial compensation for that role. The terms of this arrangement have been reviewed and approved by the University of Texas at Austin in accordance with its policy on objectivity in research. 
+
+> 27 Agarwal and Chuck and Sikchi and Hu and Rudolph and Niekum and Stone and Zhang
+
+Appendix Appendix A. Proofs 
+
+A.1 Proof of Proposition 1 Proposition 1 The framework presented in the Algorithm Box 4.1 is sufficient to produce optimal policies for any reward function. 
+
+Proof The algorithm contained in Algorithm Box 4.1 consists of two parts: 
+
+Pretraining: Learning M π(s, a, s +), ∀ s, a, s +, π .
+
+Inference: Obtaining π∗ for the given reward function using the pretrained representa-tions. The pretraining step simply ensures that M π can be represented for any s, a, s +, π .As long as this is true, the question is whether the inference step can produce optimal policies given that pretraining is true. To argue whether the algorithm actually produces optimal policies for any reward function, we need to inspect inference. The inference Q∗ = max π
+
+P 
+
+> s+
+
+M π(s, a, s +)r(s+) produces a Q∗ ≥ Qπ for all π. Hence for any reward function, the corresponding policy, max π
+
+P 
+
+> s+
+
+M π(s, a, s +)r(s+) produces the optimal policy as long as M π correctly represents successor measures for all πs. 
+
+A.2 Proofs for Section 5.1 
+
+A.2.1 Proof of Theorem 4 
+
+Theorem 4 With Πz and T defined as per Assumptions 2 and 3, GCRL learns Qπz (s, a ) ∝
+
+M πz (s, a, z ) for s ∈ S , z ∈ Z , a ∈ A . The optimal policy inference for reward, rz is πz by construction. 
+
+Proof The proof follows simply from the definition of Q-function for goal conditioned RL. With reward function rz (st, a t) = (1 − γ)p(st+1 = z|st, a t), the Q-function is defined as: 
+
+Qπz (s, a ) = (1 − γ)Eπz
+
+" ∞X
+
+> t=0
+
+[γtp(st+1 = z|st, a t)] 
+
+#
+
+= M πz (s, a, z ) (12) 
+
+A.3 Proofs for Section 5.2 
+
+A.3.1 Proof of Theorem 7 
+
+Theorem 7 For Πz defined using Assumption 5 and T defined using Assumption 6, MISL objectives approximate M πz (s, s +) as q(z|s+,s )p(s+|s)(1 −γ)p(z) for s ∈ S , and s+ ∈ S . The policy inference can be performed by searching through the space of z ∈ Z for rewards defined in T .
+
+> 28 A Successor-Measure-Based Framework for Unsupervised RL
+
+Proof Start with the MISL conditional distribution p(z|s+, s ), where s is the starting state and typically omitted from MISL formulations, and s+ is the current state, which is approximated by the variational distribution q(z|s+, s ). Applying bayes rule gives: 
+
+p(z|s+, s )p(s+|s) = p(s+|z, s )p(z|s)
+
+p(z|s+, s )p(s+|s)
+
+p(z|s) = p(s+|z, s )
+
+q(z|s+, s )p(s+|s)
+
+p(z) ≈ p(s+|z, s )
+
+q(z|s+, s )p(s+|s)(1 − γ)p(z) ≈ M πz (s, s +) (13) The second line replaces p(z|s) with p(z), because the skills in MISL are sampled inde-pendently of the starting state. p(s+|z, s ) is the probability of seeing a future state s+
+
+starting from state s and following a skill z. p(s+|z, s ) = (1 − γ) P 
+
+> t> 0
+
+p(st = s+|s, z ) = (1 − γ)M πz (s, s +). The final transformation utilizes the fact that z is the parameterization of a policy. 
+
+Remark. While q(z|s+,s )p(s+|s)(1 −γ)p(z) appears to be quite messy, note that the state-covering nature of MISL which arises from policies optimizing the reward r(s+) = log q(z|s+, s ) − log p(z)actually helps to remove the complexity. 
+
+A.4 Proofs for Section 5.3 
+
+A.4.1 Proof of Theorem 10 
+
+Theorem 10 With Πz and T as defined by Assumptions 9 and 8, SF methods learn 
+
+M πz (s, a, s +) = ψ(s, a, z )( ϕ⊤ϕ)−1ϕ⊤(s+), ∀ s, s + ∈ S and a ∈ A . The inference on any reward function in T requires solving a linear regression problem, z∗ = arg min z (r − ϕz)2.
+
+Proof Successor Features assume r = ϕz for some linear weight z. This assumption directly leads to Qπ(s, a ) = ψπ(s, a )z where ψπ is the successor feature using the state features ϕ.As r = ϕz , =⇒ z = ( ϕT ϕ)−1ϕT r.Substituting in Qπz (following from Section B.3, π is conditioned on z), 
+
+Qπz (s, a ) = ψ(s, a, z )z
+
+=⇒ Qπz (s, a ) = ψ(s, a, z )( ϕT ϕ)−1ϕT r (14) Following from Qπz = M πz r for all r, it can be shown that M π = ψ(s, a, z )( ϕT ϕ)−1ϕT .
+
+A.5 Proofs for Section 5.4 
+
+A.5.1 Proof of Theorem 12 
+
+Theorem 12 PSM learns M πz (s, a, s +) = P 
+
+> i
+
+ϕi(s, a, s +)wπz 
+
+> i
+
++ b(s, a, s +) for πz ∈ Πz
+
+as defined in Assumption 11. The optimal policy inference for PSM requires solving the constrained linear program arg max w ϕwr s.t. ϕw + b ≥ 0.
+
+> 29 Agarwal and Chuck and Sikchi and Hu and Rudolph and Niekum and Stone and Zhang
+
+Proof Proto Successor Measure (PSM) (Agarwal et al., 2025) parametrizes successor mea-sures using an affine decomposition, i.e., using basis and bias functions. Theorem 12 follows directly from the parameterization. 
+
+A.6 Proofs for Section 5.5 
+
+A.6.1 Proof of Theorem 14 
+
+Theorem 14 The eigenvectors of the Laplacian are the same as those of M πU (s, s +).Therefore, Laplacian representations learn M πU (s, s +) = ϕw for some linear weight w.
+
+Proof PVFs learn eigenvectors for the graph laplacian given by, 
+
+L = D − A (15) where D is the degree matrix and A is the adjacency matrix. The normalized graph laplacian is given by, I −D−1/2AD −1/2. The random walk operator is given by, 
+
+L = I − T (16) where T = D−1A
+
+The Successor Representation(SR) (Ψ π) is a quantity related to successor measures as, Ψπ(s, s ′) = X
+
+> t≥0
+
+γtP(st = s′|s0 = s, π ) (17) Clearly, M π(s, s +) is the same as Ψ π(s, s +). Additionally, for a value function, V π =Ψπr = ( I − γP π)−1r. This implies, Ψ π = ( I − γP π)−1.The eigen-decomposition of SR and the graph Laplacians have been extensively studied by Machado et al. (2018); Stachenfeld et al. (2014); Farebrother et al. (2023). They have shown that if ϕ is an eigenvector of the random walk operator ( L), γϕ is the correspond-ing eigenvector for discounted random walk laplacian, I − γT . And ( I − γT )−1 has the corresponding eigenvector of γD −1/2ϕ.Hence, if π is uniform, i.e. P π = T , PVFs which finds the eigenvectors for the graph laplacians (random walk or normalized), also correspondingly obtain the eigenvectors for 
+
+M πU (s, s +). 
+
+A.6.2 Comparison with PSM 
+
+PSM (Agarwal et al., 2025) has introduced the following theorem that compares the representational powers of PVFs compared to PSM: 
+
+Theorem 23 (Agarwal et al., 2025) Given a d-dimensional basis B : Rn → Rd, define 
+
+span {B} as the span of all linear combinations of basis B. Further define span {Br} as the span of inner products of all linear combinations of basis B and all possible reward functions 
+
+> 30 A Successor-Measure-Based Framework for Unsupervised RL
+
+r. Let span {Φvf } denote the space of the value functions spanned by Φvf while {span {Φ}r}
+
+denotes the space of value functions using the successor measures spanned by Φ. For the same dimensionality of task (policy or reward) independent basis, span {Φvf } ⊆ { span {Φ}r}
+
+for some Φ.
+
+The theorem suggests that given the same number of dimensions, d, any method that spans the space of successor measures represents a larger set of value functions from the methods that span the space of value functions. We present a short adaptation of the proof from Agarwal et al. (2025). 
+
+Proof We need to show that any element that belongs to the set span {Φvf } also belongs to the set {span {Φ}r}.Any element belonging to the set {span {Φvf }} is represented by, 
+
+V π(s) = X
+
+> i
+
+βπi Φvf i (s).
+
+Similarly, any element in {span {Φ}r} can be represented by, 
+
+V π(s) = X
+
+> i
+
+wπi
+
+X
+
+> s′
+
+Φi(s, s ′)r(s′)It is possible to show that for every element in {span {Φvf }} , there exists some element in {span {Φ}r} but the reverse is not true. Only when Φ i(s, s ′) = σi(s)ηi(s′) for some σ and 
+
+η, can an element from {span {Φ}r} is present in {span {Φvf }} .
+
+A.7 Proofs for Section 5.6 
+
+A.7.1 Proof of Theorem 18 
+
+Theorem 18 Controllable Representation learning methods like Lamb et al. (2022); Islam et al. (2023); Levine et al. (2024), model M πβ 
+
+> K
+
+, as M πβ 
+
+> K
+
+(s, a, s +) = F (s,a,s +)pπβ (s+|s)  
+
+> πβ(a|s)
+
+∀ s ∈S, a ∈ A , s + ∈ S .
+
+Proof Starting from the definition of K step inverse dynamics p(a|s, s +), where s+ is a state 
+
+K steps distant, πβ is the behavior policy and f (a, s, s +) is the learned inverse dynamics, and the definition of M πβ 
+
+> K
+
+(s, a, s +) = Eπβ p(st+k = s+|st, a t), we can apply bayes rule to 
+
+> 31 Agarwal and Chuck and Sikchi and Hu and Rudolph and Niekum and Stone and Zhang
+
+achieve the transformations: 
+
+p(a|s, s +, π β )p(s+|s, π β ) = p(s+|a, s, π β )p(a|s, π β )
+
+p(a|s, s +, π β )p(s+|s, π β )
+
+p(a|s, π β ) = p(s+|a, s, π β )
+
+p(a|s, s +, π β )p(s+|s, π β )
+
+πβ (a|s, π β ) = p(s+|a, s, π β )
+
+f (a, s, s +)p(s+|s, π β )
+
+πβ (a|s) ≈ p(s+|a, s )
+
+f (a|s, s +)p(s+|s, π β )
+
+πβ (a|s) ≈ M πβ 
+
+> K
+
+(s, a, s +) (18) Notice that line 3 utilizes the fact that p(a|s) in the offline distribution is the definition of the behavior policy, and line 4 uses the learned inverse dynamics to approximate the true inverse probability, where the learned inverse dynamics are learned according to πβ .
+
+A.8 Proofs in Section 5.7 
+
+A.8.1 Proof of Theorem 21 
+
+Theorem 21 World Models learn the generative form of M π(s, a, s +) for π ∈ Πz as defined in Assumption 19. The inference requires planning using samples from M π.
+
+Proof For single step dynamics world model, M π(s, a, s +) can be given as, 
+
+M π(s, a, s +) = Es∼μ,π,t ∼Geom (1 −γ)[Π T −1 
+
+> t=1
+
+p(st|st−1, a t−1)π(at|st)p(sT = s+|sT −1, a T −1)] (19) 
+
+Appendix B. Extended Related Work 
+
+We have discussed the prior work on relations between various URL paradigms in the main text. In this extended related work section, we discuss prior work within each URL paradigm. While not a comprehensive survey, the extended related work will provide a deeper analysis of the broad URL paradigms and the discussions within them. 
+
+B.1 Goal-Conditioned RL 
+
+Goal-Conditioned RL (GCRL) refers to a class of algorithms that learn policies (and value functions) to reach goal states g ∈ G . While GCRL is a popular paradigm for multi-task RL (Goyal et al., 2021; Wantlin et al., 2026), it has also been used by methods for representation learning (Ma et al., 2023; Park et al., 2024a), skill learning (Choi et al., 2021b; Park et al., 2024b), as a high-level policy in hierarchical policy learning (Park et al., 2023a; 
+
+> 32 A Successor-Measure-Based Framework for Unsupervised RL
+
+Chuck et al., 2020, 2023), and in factored settings (Chuck, 2024; Chuck et al., 2025) to select goal factors. The challenge with GCRL has been dealing with sparse rewards, which limits policy learning. Past research has used diverse formulations to provide dense learning signals for policy learning (Durugkar et al., 2021; Wang et al., 2023a) and exploration (Agarwal et al., 2023; Lee et al., 2019). A common strategy has been to augment the goal-reaching rewards with intrinsic learning signals, i.e. r = rext + rint . The extrinsic reward rext is the sparse goal-reaching reward, which is 0 for most transitions. rext is augmented with an intrinsic reward rint that is dense and provides the necessary learning signal. This intrinsic reward can take the form of goal-directed shaping rewards (Durugkar et al., 2021) or curiosity-driven rewards that promote exploration (Pathak et al., 2017). Other commonly used strategies include goal relabeling (Andrychowicz et al., 2017) and distribution matching (Agarwal et al., 2023). 
+
+B.1.1 Shaping Rewards 
+
+One way to define rint is as increasing reward density closer to the goal. These rewards often require additional information about the environment. This information could be extracted through pre-known priors such as metrics (Harutyunyan et al., 2015; Akella et al., 2023; Ding et al., 2023), through expert demonstrations (Wang et al., 2023a; Goyal et al., 2021; Hussein et al., 2017; Vecerik et al., 2017), or inferred from environment interactions (Durugkar et al., 2021; Chen et al., 2021). Since r is different from rext , the optimal policy for r will also, in general, be different from the desired policy (the optimal policy for rext ). Ng et al. (1999) discussed the policy invariance when rint takes the form of potential-based shaping reward: rint = γf p(s′) − fp(s) for some state based potential function fp (Note that the GCRL literature typically uses ϕ to represent the potential function. We use fp to avoid overloading ϕ, which is used to describe state embeddings). Regardless, approaches have defined intrinsic rewards using various other forms (Nair et al., 2018; Choi et al., 2021b). A large number of these approaches (Durugkar et al., 2021; Wang et al., 2023a; Chen et al., 2021) define rint as policy-dependent, which makes the reward, r, non-Markovian. 
+
+B.1.2 Goal Relabeling 
+
+The other main strategy for providing dense signals is converting failed trajectories into successful ones by relabeling the goal. Specifically, if a goal-conditioned trajectory, τ (g) = [s0, a 0, s 1, a 1, ..., s T ] has sT̸ = g, it can be relabeled as τ (sT ), i.e., a successful trajectory towards the goal sT . Referred to as Hindsight Relabeling (Andrychowicz et al., 2017), this strategy has been adopted widely (Lanka and Wu, 2018; Fang et al., 2019; Li et al., 2020; Chuck et al., 2025). Several recent GCRL methods (Park et al., 2024a, 2023a; Ghosh et al., 2023; Huang et al., 2024) use this relabeling trick as a default way of sampling trajectories from the buffer. 
+
+B.2 Mutual-Information-based Skill Learning 
+
+Another common paradigm for unsupervised RL is Skill Learning, i.e., learning diverse skill policies. Often, these methods represent the skills using a latent variable z ∈ Z (where Z is the skill space) and corresponding skill-conditioned policies as π(a|s, z ) or πz (Zheng et al., 
+
+> 33 Agarwal and Chuck and Sikchi and Hu and Rudolph and Niekum and Stone and Zhang
+
+2025; Gregor et al., 2017; Park et al., 2023b; Campos et al., 2020; Laskin et al., 2022; Wang et al., 2024; Hu et al., 2024; Baumli et al., 2021). Skill learning algorithms can be further classified into different categories based on the objective used to characterize the diversity of the skill policies. Mutual-Information-Based Skill Discovery or Mutual-Information-Based Skill Learning (MISL) refers to methods that characterize the diversity of skills using mutual information. Explicitly, they learn skills by maximizing the mutual information I(S; Z), where Z is the random variable representing skill and S is a random variable derived from the state visitation, such as the final state ( sT ) (Gregor et al., 2017), any state along a skill-conditioned trajectory ( st) (Eysenbach et al., 2019b), or the transition ( st, s t+1 ) (Baumli et al., 2021) encountered in the skill-conditioned trajectory. The forward formulation has been used by Laskin et al. (2022); Campos et al. (2020) and Eysenbach et al. (2022a). This view is useful for studying skill learning from the exploration or state-coverage perspective. The reverse view is useful for learning skill-conditioned policies πz and is therefore commonly used in most MISL work (Eysenbach et al., 2019a; Choi et al., 2021b). The marginal distribution of skills in this view, p(z), is often fixed to a uniform discrete (Eysenbach et al., 2019b) or continuous distribution (Choi et al., 2021b). Recently, variations of the original mutual information objective have been proposed, including the Wasserstein dependency measure (Park et al., 2024b), factorized mutual information (Hu et al., 2024, 2025), and conditional mutual information based on objects or interactions (Wang et al., 2024). Early work in MISL revealed a tight connection with empowerment (Eysenbach et al., 2019b), in which the skill parameter z can be considered to parameterize the action sequences ⃗A. Adding the initial-state parameter to the MISL objective gives I(S; Z|S0 = s0), where MISL optimizes a variational lower bound on computing empowerment, a perspective that also ties empowerment closely to GCRL (Choi et al., 2021a). This perspective has been recently extended to Empowerment-based skill discovery (Levy et al., 2024). Another class of skill discovery algorithms that differs from MISL, but has received less attention, is Feature-Diversity-based Skill Learning . These methods (Zahavy et al., 2023; Leon et al., 2024; Le Tolguenec et al., 2024; Zahavy et al., 2021) maximize the distance between successor features of skills. Eysenbach et al. (2022a) showed that skills can be obtained using a convex combination of other skills, providing strong motivations towards using the discovered skills to plan and learn hierarchical policies for complex tasks (Eysenbach et al., 2019b; Levy et al., 2023). Recent approaches (Park et al., 2024b; Zheng et al., 2025) have used this observation to construct different skills by composing reward functions using discovered skills. The discovered skills have also been viewed from the lens of policy initialization and exploration (Eysenbach et al., 2019b, 2022a). 
+
+B.3 Successor Features 
+
+SFs depend on the choice of state features, ϕ(s). A number of methods have used simple heuristic-based features such as fixed, random, or Fourier features (Barreto et al., 2017; Zhu et al., 2024) while others have used different learning objectives to add inductive biases to these features (Park et al., 2024a; Zheng et al., 2025; Jajoo et al., 2026). Touati and Ollivier (2021) and Agarwal et al. (2025) use successor-measure-based learning to jointly learn state features and their successor features. SFs can be closely related to General Value 
+
+> 34 A Successor-Measure-Based Framework for Unsupervised RL
+
+Functions (Sutton et al., 2011) and Universal Successor Features Approximators (Borsa et al., 2019). In fact, recent SF methods combine SFs with General Value Functions to obtain value functions for a wide distribution of rewards. Zero-shot RL (Touati et al., 2023) has recently been developed to obtain policies quickly, without any gradient updates, for a wide variety of reward functions. The majority of these methods (Touati and Ollivier, 2021; Park et al., 2024a; Jajoo et al., 2026; Bagatella et al., 2026) fall under the paradigm of SFs. While these are traditionally offline methods trained on large exploratory datasets, recent developments have enabled online training through exploration (Urp´ ı et al., 2025), regularization to human datasets (Tirinzoni et al., 2025), or online finetuning (Sikchi et al., 2025). These have also been expanded to imitation learning settings (Pirotta et al., 2024). 
+
+B.4 Laplacian Representations 
+
+Laplacian Representations are broadly referred to as methods that use the eigenvectors of the graph Laplacian of the MDP. Computing the normalized Laplacian can be difficult; hence, methods such as PVF (Mahadevan and Maggioni, 2007) have used the eigenvectors of the random walk operator for a random policy. While methods such as Machado et al. (2018) used representations from PVFs, recent methods (Wu et al., 2019; Farebrother et al., 2023) use more tractable approximations to estimate the eigenvectors of the graph Laplacian, which scale better with deep learning methods. A common approximation comes from graph drawing objectives (Wu et al., 2019). Several recent methods (Gomez et al., 2024; Wang et al., 2021) have extensively used graph drawing to approximate these eigenvectors. Spectral decomposition of the transition kernel has also been widely studied (Ren et al., 2023; Gao et al., 2025; Voelcker et al., 2024; Jajoo et al., 2026) and is related to the eigenvector decomposition of the graph Laplacian. Methods using this decomposition (Ren et al., 2023; Gao et al., 2025) assume a simpler low-rank MDP, i.e., an MDP where the transition kernel and reward function can be linearized using these features. These representations can be used to span value functions, such as in PVFs (Mahade-van, 2005) and later work (Farebrother et al., 2023; Bellemare et al., 2019), to describe options (Machado et al., 2018, 2017), span reward functions (Touati et al., 2023; Wu et al., 2019) and define shaping rewards (Wu et al., 2019; Wang et al., 2021). 
+
+B.5 World Modeling 
+
+A different class of methods aims to abstract the entire dynamics of the MDP. “World Models” refers to a broad class of methods that learn the dynamics of the environment. They could be single-step dynamics (Nagabandi et al., 2020), latent dynamics (Hafner et al., 2020a), multi-step generations (Ding et al., 2024; Janner et al., 2022), state space models (Hafner et al., 2020a) or geometric models (Thakoor et al., 2022). The inference style generally requires some form of planning, depending on the cost of search and the way the world model is defined. For instance, if the method learns single-step dynamics (Janner et al., 2019b; Nagabandi et al., 2020), often a planning algorithm such as CEM (cross-entropy method) or MPPI (model predictive path integral control) is used to obtain the optimal policy. Alternatively, other methods (Hafner et al., 2023; Janner et al., 2019a) use the learned single-step dynamics model to imagine rollouts for a few steps and perform 
+
+> 35 Agarwal and Chuck and Sikchi and Hu and Rudolph and Niekum and Stone and Zhang
+
+policy optimization using classical RL algorithms. Methods that generate long sequences, such as Ding et al. (2024) and Janner et al. (2022), plan by sampling multiple candidate trajectories. 
+
+B.5.1 Single-Step Dynamics 
+
+The simplest world model is a single step dynamics model pθ(s′|s, a ) which can be used to rollout trajectories for any policy, π as pπ(τ ) = p(s0)Π tpθ(st+1 |st, a t)π(at|st). Several proposed algorithms (Nagabandi et al., 2020; Janner et al., 2019a; Hafner et al., 2020a) have used this simple world model. Some of these methods (Nagabandi et al., 2020) have used planning-based objectives like CEM, MPPI to obtain an action by looking ahead for a few steps using the learned dynamics model, others (Janner et al., 2019a; Hafner et al., 2023) have combined it with model-free algorithms as a means to improve sample efficiency for the underlying RL algorithm. 
+
+B.5.2 Multi-Step Trajectories 
+
+The success of generative models has spurred investigation into world models capable of predicting several steps at once. Naturally, these mitigate the compounding errors observed in single-step models. Unlike single-step dynamics, these are policy-dependent because they need to predict several steps of interleaved policy and dynamics. Some of these methods (Jackson et al., 2024; Ding et al., 2024) also predict the rewards obtained along the trajectory and thus can be combined with model-free policy optimization algorithms. Others (Ajay et al., 2023; Janner et al., 2022) simply generate state-action trajectories and can be used for trajectory optimization. Multi-step dynamics modeling does not always mean generating the entire trajectory at once; it could also mean generating a state from the future density (Farebrother et al., 2025; Lawson et al., 2026), which can be used to compute the expected return. Multi-step trajectory generation methods have seen significant success in recent years in the development of foundation models (Farebrother et al., 2025). 
+
+B.5.3 Latent Dynamics 
+
+The recent success in world models can also be attributed to the use of latent dynamics. These could be dynamics models over latent states (Hafner et al., 2023, 2020b, 2019; Fujimoto et al., 2025) or latent actions (Wang et al., 2026; Zhang et al., 2025; QIU et al., 2026). The use of latent states has been crucial in scaling world models to larger input spaces such as images. Latent dynamics models have been used to model both single-step dynamics (Janner et al., 2019b; Hafner et al., 2019, 2020b) and multi-step trajectory models (Xie et al., 2025). State-Space Models (Hafner et al., 2019, 2020b; Doerr et al., 2018) are commonly used to model latent states and their dynamics and have been successfully extended to POMDPs. 
+
+B.6 Controllable Representations 
+
+A controllable representation is one in which only the features of the state that can change as a result of the policy are captured, and all other information is excluded. The controllable features are well described by the endogenous state of an Exogenous-MDP. 
+
+> 36 A Successor-Measure-Based Framework for Unsupervised RL
+
+Definition 24 (Exogenous Markov Decision Process (Efroni et al., 2022)). An exogenous-MDP (Exo-MDP) is a Block MDP where the observation s can be factored into two parts 
+
+s = ( x, ξ ) where x ∈ X is the endogenous state and ξ ∈ Ξ is the exogenous state. The transitions of the exogenous and endogenous components of the state are independent as follows: P (s′|s, a ) = P (x′|x, a )P (ξ′|ξ).
+
+Methods such as (Rudolph et al., 2024; Islam et al., 2023; Efroni et al., 2022) attempt to learn an encoder ϕ : S → X that only captures the endogenous components of the state. Notably, ACRO (Islam et al., 2023) learns the encoder ϕ by performing a multi-step inverse dynamics prediction between two states k steps apart. The optimization is as follows, 
+
+ϕ⋆ ∈ arg max  
+
+> ϕ∈Φ
+
+Et∼U (0 ,N ) 
+
+> k∼U(0 ,K )
+
+log ( P (at | ϕ(st), ϕ (st+k))) , (20) where N is the maximum length of the episode and K is the time horizon of interest. A small modification to this objective, as shown in Levine et al. (2024), provably extracts the full N -step endogenous state. In contrast, Action-Bisimulation (Rudolph et al., 2024) learns a discounted infinite-horizon representation of controllability based on a minimal single-step inverse dynamics representation. The bisimulation metric (Ferns et al., 2011) is based on the bisimulation relation (Givan et al., 2003) and learns a representation to approximately obey the following relation: 
+
+ψ(si) = ψ(sj ) (21) 
+
+P (G | si, a ) = P (G | sj , a ) ∀a ∈ A , ∀G ∈ S AB 
+
+where SAB is the partition of S under the relation AB (the set of all groups G of equivalent states), P (G | s, a ) = P 
+
+> s′∈G
+
+p(s′ | s, a ), and ψ : S → Z is a representation such that 
+
+P (a | ψ(s), ψ (s′)) = P (a | s, s ′) for all s, a, s ′. The single-step representation ψ(s) learns the features required to predict the action that causes a transition. This representation is the basis of action-bisimulation because it filters out features that do not provide any signal to predict the action. 
+
+Appendix C. Experimental Evaluations 
+
+For each method, we measure the performance as the fraction of states on which they predicted the optimal action correctly. Along with performance, we measure the number of trainable parameters during inference and wall clock time as means of measuring efficiency. The performance, number of trainable parameters, and wall clock times are given in Table 5. 
+
+C.1 Cross-Combinations 
+
+The performance, number of trainable parameters, and wall clock times are given in Table 6. We have used the dimensionality of the latent that we perturb in FF as the number of trainable parameters for it.                                                            
+
+> 37 Agarwal and Chuck and Sikchi and Hu and Rudolph and Niekum and Stone and Zhang
+> Algorithm Class Goal RNI Overall #Train-able Params Wall Clock Time(s)
+> GCRL 0.98 0.0 0.49 00MISL 0.383 0.731 0.557 00.02 SF 0.837 0.814 0.826 00.00 PSM 0.906 0.937 0.922 50 40.62 PVF 0.739 0.720 0.730 200 45.86 CR 0.871 0.773 0.822 26112 55.70 WM 0.880 0.830 0.855 588800 383.21 RL 0.967 0.898 0.932 588800 70.34 GCRL+SF 0.772 0.764 0.768 00.03 MISL+SF 0.696 0.814 0.755 00.01 PVF + SF 0.798 0.839 0.819 00.01
+
+Table 5: Performance and Efficiency of different Methods (mean over 4 seeds)                                                                     
+
+> Algorithm Class Goal RNI Overall #Trainable Params Wall Clock Time(s)
+> GCRL+SF 0.772 0.764 0.768 00.03 MISL+SF 0.696 0.814 0.755 00.01 PSM + SF 0.912 0.828 0.870 00.01 PVF + SF 0.798 0.839 0.819 00.01 CR + SF 0.678 0.823 0.751 00.01 WM + SF 0.889 0.748 0.818 00.01 GCRL+RL 0.505 0.531 0.518 26112 49.72 PSM+RL 0.735 0.695 0.715 26112 53.49 FB + RL 0.635 0.646 0.639 26112 52.91 WM + RL 0.749 0.689 0.719 26112 53.17 CR + RL 0.871 0.773 0.822 26112 55.70 FB + FF 0.834 0.841 0.837 50 0.05 PSM + FF 0.912 0.929 0.921 50 48.61
+
+Table 6: Performance and Efficiency of different Cross-Combinations (mean over 4 seeds) 
+
+Appendix D. Additional Unsupervised RL Methods 
+
+While this work draws equivalences between several major classes of Unsupervised RL algorithms, we certainly do not cover all possible methods. This is not because we do not believe that these methods have relevant equivalences, but rather for time and space constraints. In this section, we mention a number of additional directions that we believe share links, if not explicit reductions, to the successor measure. In representation learning, Bootstrap your own latent (Grill et al., 2020) and Contrastive RL (Eysenbach et al., 2022b) show close similarities with both action representations and successor features. Empowerment (Klyubin et al., 2005; Eysenbach et al., 2019b) has long been linked to mutual information skills, while the graph Laplacian (Machado et al., 2017) and reward-free world models (Ha and Schmidhuber, 2018; Fujimoto et al., 2025) show close ties to spectral methods. Inverse reinforcement learning (Ng and Russell, 2000; Ghasemipour et al., 2020) 
+
+> 38 A Successor-Measure-Based Framework for Unsupervised RL
+
+and even behavior cloning (Ke et al., 2021; Brohan et al., 2023) might be seen as identifying a particular expert visitation distribution. Finally, exploration methods utilize estimates of the current state visitation distribution either through counts (Burda et al., 2019b; Bellemare et al., 2016) or curiosity (Wang et al., 2023b; Burda et al., 2019a; Pathak et al., 2017), and have close ties with mutual information objectives. As we can see, this work just begins a process of finding similarities and differences between existing reward-free methods. Through this work, we hope to clarify the avenues for cross-pollination and improvement in identifying the best tools when learning policies in complex environments. 
+
+References 
+
+Pieter Abbeel and Andrew Y. Ng. Apprenticeship learning via inverse reinforcement learning. In Proceedings of the Twenty-First International Conference on Machine Learning , ICML ’04, page 1, New York, NY, USA, 2004. Association for Computing Machinery. ISBN 1581138385. doi: 10.1145/1015330.1015430. URL https://doi.org/10.1145/1015330. 1015430 .Siddhant Agarwal, Ishan Durugkar, Peter Stone, and Amy Zhang. f-policy gradients: A general framework for goal-conditioned rl using f-divergences. Advances in Neural Information Processing Systems , 36:12100–12123, 2023. Siddhant Agarwal, Harshit Sikchi, Peter Stone, and Amy Zhang. Proto successor measure: Representing the behavior space of an rl agent. In Forty-second International Conference on Machine Learning , 2025. Anurag Ajay, Yilun Du, Abhi Gupta, Joshua B. Tenenbaum, Tommi S. Jaakkola, and Pulkit Agrawal. Is conditional generative modeling all you need for decision making? In The Eleventh International Conference on Learning Representations , 2023. URL 
+
+https://openreview.net/forum?id=sP1fo2K9DFG .Ravi Tej Akella, Benjamin Eysenbach, Jeff Schneider, and Ruslan Salakhutdinov. Dis-tributional distance classifiers for goal-conditioned reinforcement learning. In ICML Workshop on New Frontiers in Learning, Control, and Dynamical Systems , 2023. URL 
+
+https://openreview.net/forum?id=yuLAGjRwk9 .Marcin Andrychowicz, Filip Wolski, Alex Ray, Jonas Schneider, Rachel Fong, Peter Welinder, Bob McGrew, Josh Tobin, Pieter Abbeel, and Wojciech Zaremba. Hindsight experience replay. In Proceedings of the 31st International Conference on Neural Information Pro-cessing Systems , NIPS’17, page 5055–5065, Red Hook, NY, USA, 2017. Curran Associates Inc. ISBN 9781510860964. Marco Bagatella, Matteo Pirotta, Ahmed Touati, Alessandro Lazaric, and Andrea Tirinzoni. Td-jepa: Latent-predictive representations for zero-shot reinforcement learning. In In-ternational Conference on Learning Representations , volume 2026, pages 36211–36244, 2026. 
+
+> 39 Agarwal and Chuck and Sikchi and Hu and Rudolph and Niekum and Stone and Zhang
+
+Brett Barkley and David Fridovich-Keil. Stealing that free lunch: Exposing the limits of dyna-style reinforcement learning. In Forty-second International Conference on Machine Learning , 2025. URL https://openreview.net/forum?id=Zt05jXhqXx .Andr´ e Barreto, Will Dabney, R´ emi Munos, Jonathan J Hunt, Tom Schaul, Hado P van Hasselt, and David Silver. Successor features for transfer in reinforcement learning. 
+
+Advances in neural information processing systems , 30, 2017. Kate Baumli, David Warde-Farley, Steven Hansen, and Volodymyr Mnih. Relative variational intrinsic control. In Proceedings of the AAAI conference on artificial intelligence , volume 35, pages 6732–6740, 2021. Marc Bellemare, Sriram Srinivasan, Georg Ostrovski, Tom Schaul, David Saxton, and Remi Munos. Unifying count-based exploration and intrinsic motivation. Advances in neural information processing systems , 29, 2016. Marc Bellemare, Will Dabney, Robert Dadashi, Adrien Ali Taiga, Pablo Samuel Cas-tro, Nicolas Le Roux, Dale Schuurmans, Tor Lattimore, and Clare Lyle. A geo-metric perspective on optimal representations for reinforcement learning. In H. Wal-lach, H. Larochelle, A. Beygelzimer, F. d 'Alch´ e-Buc, E. Fox, and R. Garnett, editors, 
+
+Advances in Neural Information Processing Systems , volume 32. Curran Associates, Inc., 2019. URL https://proceedings.neurips.cc/paper_files/paper/2019/file/ 3cf2559725a9fdfa602ec8c887440f32-Paper.pdf .L´ eonard Blier, Corentin Tallec, and Yann Ollivier. Learning successor states and goal-dependent values: A mathematical viewpoint. CoRR , abs/2101.07123, 2021. URL 
+
+https://arxiv.org/abs/2101.07123 .Diana Borsa, Andre Barreto, John Quan, Daniel J. Mankowitz, Hado van Hasselt, Remi Munos, David Silver, and Tom Schaul. Universal successor features approximators. In 
+
+International Conference on Learning Representations , 2019. URL https://openreview. net/forum?id=S1VWjiRcKX .Anthony Brohan, Noah Brown, Justice Carbajal, Yevgen Chebotar, Xi Chen, Krzysztof Choromanski, Tianli Ding, Danny Driess, Avinava Dubey, Chelsea Finn, et al. Rt-2: Vision-language-action models transfer web knowledge to robotic control. arXiv preprint arXiv:2307.15818 , 2023. Yuri Burda, Harri Edwards, Deepak Pathak, Amos Storkey, Trevor Darrell, and Alexei A. Efros. Large-scale study of curiosity-driven learning. In International Conference on Learn-ing Representations , 2019a. URL https://openreview.net/forum?id=rJNwDjAqYX .Yuri Burda, Harrison Edwards, Amos Storkey, and Oleg Klimov. Exploration by random network distillation. In International Conference on Learning Representations , 2019b. URL https://openreview.net/forum?id=H1lJJnR5Ym .Yuri Burda, Harrison Edwards, Amos Storkey, and Oleg Klimov. Exploration by random network distillation. In International Conference on Learning Representations , 2019c. 
+
+> 40 A Successor-Measure-Based Framework for Unsupervised RL
+
+V´ ıctor Campos, Alexander Trott, Caiming Xiong, Richard Socher, Xavier Gir´ o-i Nieto, and Jordi Torres. Explore, discover and learn: Unsupervised discovery of state-covering skills. In International conference on machine learning , pages 1317–1327. PMLR, 2020. Siddarth Chandrasekar and Marlos C Machado. Towards an option basis to optimize all rewards. In Workshop on Reinforcement Learning Beyond Rewards@ Reinforcement Learning Conference 2025 , 2025. Yifei Chen, Hamidreza Kasaei, Lambert Schomaker, and Marco Wiering. Reinforcement learning with potential functions trained to discriminate good and bad states. In 2021 International Joint Conference on Neural Networks (IJCNN) , pages 1–7. IEEE, 2021. Yuri Chervonyi, Trieu H. Trinh, Miroslav Olˇ s´ ak, Xiaomeng Yang, Hoang Nguyen, Marcelo Menegali, Junehyuk Jung, Vikas Verma, Quoc V. Le, and Thang Luong. Gold-medalist performance in solving olympiad geometry with alphageometry2, 2025. URL https: //arxiv.org/abs/2502.03544 .Jongwook Choi, Archit Sharma, Honglak Lee, Sergey Levine, and Shixiang Shane Gu. Variational empowerment as representation learning for goal-conditioned reinforcement learning. In Marina Meila and Tong Zhang, editors, Proceedings of the 38th International Conference on Machine Learning , volume 139 of Proceedings of Machine Learning Research ,pages 1953–1963. PMLR, 18–24 Jul 2021a. URL https://proceedings.mlr.press/ v139/choi21b.html .Jongwook Choi, Archit Sharma, Honglak Lee, Sergey Levine, and Shixiang Shane Gu. Variational empowerment as representation learning for goal-conditioned reinforcement learning. In Marina Meila and Tong Zhang, editors, Proceedings of the 38th International Conference on Machine Learning , volume 139 of Proceedings of Machine Learning Research ,pages 1953–1963. PMLR, 18–24 Jul 2021b. URL https://proceedings.mlr.press/ v139/choi21b.html .Caleb Chuck. Control-based factorization through causal interactions and hierarchical reinforcement learning . PhD thesis, 2024. Caleb Chuck, Supawit Chockchowwat, and Scott Niekum. Hypothesis-driven skill discovery for hierarchical deep reinforcement learning. In 2020 IEEE/RSJ International Conference on Intelligent Robots and Systems (IROS) , pages 5572–5579. IEEE, 2020. Caleb Chuck, Kevin Black, Aditya Arjun, Yuke Zhu, and Scott Niekum. Granger-causal hierarchical skill discovery. arXiv e-prints , pages arXiv–2306, 2023. Caleb Chuck, Fan Feng, Carl Qi, Chang Shi, Siddhant Agarwal, Amy Zhang, and Scott Niekum. Null counterfactual factor interactions for goal-conditioned rein-forcement learning. In Y. Yue, A. Garg, N. Peng, F. Sha, and R. Yu, editors, 
+
+International Conference on Learning Representations , volume 2025, pages 21220– 21244, 2025. URL https://proceedings.iclr.cc/paper_files/paper/2025/file/ 36848567d39a5128e671ad04a6075374-Paper-Conference.pdf .
+
+> 41 Agarwal and Chuck and Sikchi and Hu and Rudolph and Niekum and Stone and Zhang
+
+Peter Dayan. Improving generalization for temporal difference learning: The successor representation. Neural computation , 5(4):613–624, 1993. Jonas Degrave, Federico Felici, Jonas Buchli, Michael Neunert, Brendan Tracey, Francesco Carpanese, Timo Ewalds, Roland Hafner, Abbas Abdolmaleki, Diego de las Casas, Craig Donner, Leslie Fritz, Cristian Galperti, Andrea Huber, James Keeling, Maria Tsimpoukelli, Jackie Kay, Antoine Merle, Jean-Marc Moret, Seb Noury, Federico Pesamosca, David Pfau, Olivier Sauter, Cristian Sommariva, Stefano Coda, Basil Duval, Ambrogio Fasoli, Pushmeet Kohli, Koray Kavukcuoglu, Demis Hassabis, and Martin Riedmiller. Magnetic control of tokamak plasmas through deep reinforcement learning. Nature , 602(7897): 414–419, 2022. doi: 10.1038/s41586-021-04301-9. URL https://doi.org/10.1038/ s41586-021-04301-9 .Hongyu Ding, Yuanze Tang, Qing Wu, Bo Wang, Chunlin Chen, and Zhi Wang. Magnetic field-based reward shaping for goal-conditioned reinforcement learning. IEEE/CAA Journal of Automatica Sinica , 10(12):2233–2247, December 2023. ISSN 2329-9274. doi: 10.1109/jas.2023.123477. URL http://dx.doi.org/10.1109/JAS.2023.123477 .Zihan Ding, Amy Zhang, Yuandong Tian, and Qinqing Zheng. Diffusion world model: Future modeling beyond step-by-step rollout for offline reinforcement learning. arXiv preprint arXiv:2402.03570 , 2024. Andreas Doerr, Christian Daniel, Martin Schiegg, Nguyen-Tuong Duy, Stefan Schaal, Marc Toussaint, and Trimpe Sebastian. Probabilistic recurrent state-space models. In Interna-tional conference on machine learning , pages 1280–1289. PMLR, 2018. Ishan Durugkar, Mauricio Tec, Scott Niekum, and Peter Stone. Adversarial intrinsic motivation for reinforcement learning. Advances in Neural Information Processing Systems ,34:8622–8636, 2021. Yonathan Efroni, Dipendra Misra, Akshay Krishnamurthy, Alekh Agarwal, and John Langford. Provably filtering exogenous distractors using multistep inverse dynamics. In 
+
+International Conference on Learning Representations , 2022. URL https://openreview. net/forum?id=RQLLzMCefQu .Benjamin Eysenbach, Abhishek Gupta, Julian Ibarz, and Sergey Levine. Diversity is all you need: Learning skills without a reward function. In International Conference on Learning Representations , 2019a. URL https://openreview.net/forum?id=SJx63jRqFm .Benjamin Eysenbach, Abhishek Gupta, Julian Ibarz, and Sergey Levine. Diversity is all you need: Learning skills without a reward function. In International Conference on Learning Representations (ICLR) , 2019b. https://arxiv.org/abs/1802.06070 .Benjamin Eysenbach, Ruslan Salakhutdinov, and Sergey Levine. The information geom-etry of unsupervised reinforcement learning. In International Conference on Learning Representations , 2022a. URL https://openreview.net/forum?id=3wU2UX0voE .Benjamin Eysenbach, Tianjun Zhang, Sergey Levine, and Russ R Salakhutdinov. Contrastive learning as goal-conditioned reinforcement learning. Advances in Neural Information Processing Systems , 35:35603–35620, 2022b. 
+
+> 42 A Successor-Measure-Based Framework for Unsupervised RL
+
+Meng Fang, Tianyi Zhou, Yali Du, Lei Han, and Zhengyou Zhang. Curriculum-guided hindsight experience replay. In H. Wallach, H. Larochelle, A. Beygelzimer, F. d 'Alch´ e-Buc, E. Fox, and R. Garnett, editors, Advances in Neural Information Processing Systems ,volume 32. Curran Associates, Inc., 2019. URL https://proceedings.neurips.cc/ paper_files/paper/2019/file/83715fd4755b33f9c3958e1a9ee221e1-Paper.pdf .Jesse Farebrother, Joshua Greaves, Rishabh Agarwal, Charline Le Lan, Ross Goroshin, Pablo Samuel Castro, and Marc G Bellemare. Proto-value networks: Scaling representation learning with auxiliary tasks. In The Eleventh International Conference on Learning Representations , 2023. URL https://openreview.net/forum?id=oGDKSt9JrZi .Jesse Farebrother, Matteo Pirotta, Andrea Tirinzoni, Remi Munos, Alessandro Lazaric, and Ahmed Touati. Temporal difference flows. In Forty-second International Conference on Machine Learning , 2025. URL https://openreview.net/forum?id=j6H7c3aQyb .Alhussein Fawzi, Matej Balog, Aja Huang, Thomas Hubert, Bernardino Romera-Paredes, Mohammadamin Barekatain, Alexander Novikov, Francisco J R Ruiz, Julian Schrit-twieser, Grzegorz Swirszcz, et al. Discovering faster matrix multiplication algorithms with reinforcement learning. Nature , 610(7930):47–53, 2022. Norm Ferns, Prakash Panangaden, and Doina Precup. Bisimulation metrics for continuous markov decision processes. SIAM Journal on Computing , 40(6):1662–1714, 2011. Scott Fujimoto, Herke van Hoof, and David Meger. Addressing function approximation error in actor-critic methods. In Jennifer Dy and Andreas Krause, editors, Proceedings of the 35th International Conference on Machine Learning , volume 80 of Proceedings of Machine Learning Research , pages 1587–1596. PMLR, 10–15 Jul 2018. URL https: //proceedings.mlr.press/v80/fujimoto18a.html .Scott Fujimoto, Pierluca D’Oro, Amy Zhang, Yuandong Tian, and Michael Rabbat. Towards general-purpose model-free reinforcement learning. In The Thirteenth International Conference on Learning Representations , 2025. URL https://openreview.net/forum? id=R1hIXdST22 .Chenxiao Gao, Haotian Sun, Na Li, Dale Schuurmans, and Bo Dai. Spectral representation-based reinforcement learning. arXiv preprint arXiv:2512.15036 , 2025. Seyed Kamyar Seyed Ghasemipour, Richard Zemel, and Shixiang Gu. A divergence min-imization perspective on imitation learning methods. In Conference on robot learning ,pages 1259–1277. PMLR, 2020. Dibya Ghosh, Chethan Anand Bhateja, and Sergey Levine. Reinforcement learning from passive data via latent intentions. In International Conference on Machine Learning ,pages 11321–11339. PMLR, 2023. Robert Givan, Thomas Dean, and Matthew Greig. Equivalence notions and model mini-mization in markov decision processes. Artificial intelligence , 147(1-2):163–223, 2003. 
+
+> 43 Agarwal and Chuck and Sikchi and Hu and Rudolph and Niekum and Stone and Zhang
+
+Diego Gomez, Michael Bowling, and Marlos C. Machado. Proper laplacian representation learning. In The Twelfth International Conference on Learning Representations , 2024. URL https://openreview.net/forum?id=7gLfQT52Nn .Prasoon Goyal, Scott Niekum, and Raymond Mooney. Pixl2r: Guiding reinforcement learning using natural language by mapping pixels to rewards. In Conference on Robot Learning , pages 485–497. PMLR, 2021. Karol Gregor, Danilo Jimenez Rezende, and Daan Wierstra. Variational intrinsic control. In International Conference on Learning Representations (ICLR) , 2017. https://arxiv. org/abs/1611.07507 .Jean-Bastien Grill, Florian Strub, Florent Altch´ e, Corentin Tallec, Pierre Richemond, Elena Buchatskaya, Carl Doersch, Bernardo Avila Pires, Zhaohan Guo, Mohammad Gheshlaghi Azar, Bilal Piot, koray kavukcuoglu, Remi Munos, and Michal Valko. Boot-strap your own latent - a new approach to self-supervised learning. In H. Larochelle, M. Ranzato, R. Hadsell, M.F. Balcan, and H. Lin, editors, Advances in Neural Information Processing Systems , volume 33, pages 21271–21284. Curran Associates, Inc., 2020. URL https://proceedings.neurips.cc/paper_files/paper/2020/file/ f3ada80d5c4ee70142b17b8192b2958e-Paper.pdf .Daya Guo, Dejian Yang, Haowei Zhang, Junxiao Song, Ruoyu Zhang, Runxin Xu, Qihao Zhu, Shirong Ma, Peiyi Wang, Xiao Bi, et al. Deepseek-r1: Incentivizing reasoning capability in llms via reinforcement learning. arXiv preprint arXiv:2501.12948 , 2025. David Ha and J¨ urgen Schmidhuber. Recurrent world models facilitate policy evolution. In S. Bengio, H. Wallach, H. Larochelle, K. Grauman, N. Cesa-Bianchi, and R. Garnett, editors, Advances in Neural Information Processing Systems , volume 31. Curran Associates, Inc., 2018. URL https://proceedings.neurips.cc/paper_files/paper/2018/file/ 2de5d16682c3c35007e4e92982f1a2ba-Paper.pdf .Danijar Hafner, Timothy Lillicrap, Ian Fischer, Ruben Villegas, David Ha, Honglak Lee, and James Davidson. Learning latent dynamics for planning from pixels. In Kamalika Chaudhuri and Ruslan Salakhutdinov, editors, Proceedings of the 36th International Conference on Machine Learning , volume 97 of Proceedings of Machine Learning Research ,pages 2555–2565. PMLR, 09–15 Jun 2019. URL https://proceedings.mlr.press/v97/ hafner19a.html .Danijar Hafner, Timothy Lillicrap, Jimmy Ba, and Mohammad Norouzi. Dream to control: Learning behaviors by latent imagination. In International Conference on Learning Representations , 2020a. URL https://openreview.net/forum?id=S1lOTC4tDS .Danijar Hafner, Timothy Lillicrap, Jimmy Ba, and Mohammad Norouzi. Dream to control: Learning behaviors by latent imagination. In International Conference on Learning Representations , 2020b. Danijar Hafner, Jurgis Pasukonis, Jimmy Ba, and Timothy Lillicrap. Mastering diverse domains through world models. arXiv preprint arXiv:2301.04104 , 2023. 
+
+> 44 A Successor-Measure-Based Framework for Unsupervised RL
+
+Anna Harutyunyan, Sam Devlin, Peter Vrancx, and Ann Nowe. Expressing arbitrary reward functions as potential-based advice. 01 2015. Hado van Hasselt. Double q-learning. In Proceedings of the 24th International Conference on Neural Information Processing Systems - Volume 2 , NIPS’10, page 2613–2621, Red Hook, NY, USA, 2010. Curran Associates Inc. Jiaheng Hu, Zizhao Wang, Peter Stone, and Roberto Mart´ ın-Mart´ ın. Disentangled unsuper-vised skill discovery for efficient hierarchical reinforcement learning. Advances in Neural Information Processing Systems , 37:76529–76552, 2024. Jiaheng Hu, Peter Stone, and Roberto Mart´ ın-Mart´ ın. Slac: Simulation-pretrained latent action space for whole-body real-world rl. Conference on Robot Learning , 2025. RenMing Huang, Shaochong Liu, Yunqiang Pei, Peng Wang, Guoqing Wang, Yang Yang, and Heng Tao Shen. Goal-reaching policy learning from non-expert observations via effective subgoal guidance. In 8th Annual Conference on Robot Learning , 2024. URL 
+
+https://openreview.net/forum?id=kEZXeaMrkD .Ahmed Hussein, Eyad Elyan, Mohamed Medhat Gaber, and Chrisina Jayne. Deep reward shaping from demonstrations. In 2017 International Joint Conference on Neural Networks (IJCNN) , pages 510–517, 2017. doi: 10.1109/IJCNN.2017.7965896. Marcel Hussing, Claas A Voelcker, Igor Gilitschenski, Amir-massoud Farahmand, and Eric Eaton. Dissecting deep RL with high update ratios: Combatting value divergence. 
+
+Reinforcement Learning Journal , 2:995–1018, 2024. Riashat Islam, Manan Tomar, Alex Lamb, Yonathan Efroni, Hongyu Zang, Aniket Didolkar, Dipendra Misra, Xin Li, Harm Van Seijen, Remi Tachet Des Combes, and John Langford. Principled offline rl in the presence of rich exogenous information. In Proceedings of the 40th International Conference on Machine Learning , ICML’23. JMLR.org, 2023. Matthew Thomas Jackson, Michael Matthews, Cong Lu, Benjamin Ellis, Shimon White-son, and Jakob Nicolaus Foerster. Policy-guided diffusion. In Reinforcement Learning Conference , 2024. URL https://openreview.net/forum?id=m1cjbAZGbO .Pranaya Jajoo, Harshit Sikchi, Siddhant Agarwal, Amy Zhang, Scott Niekum, and Martha White. Regularized latent dynamics prediction is a strong baseline for behavioral foundation models. In The Fourteenth International Conference on Learning Representations , 2026. URL https://openreview.net/forum?id=jdL6WB5jHZ .Michael Janner, Justin Fu, Marvin Zhang, and Sergey Levine. When to trust your model: Model-based policy optimization. Advances in neural information processing systems , 32, 2019a. Michael Janner, Justin Fu, Marvin Zhang, and Sergey Levine. When to trust your model: Model-based policy optimization. In H. Wallach, H. Larochelle, A. Beygelzimer, F. d 'Alch´ e-Buc, E. Fox, and R. Garnett, editors, Advances in Neural Information Processing Systems ,volume 32. Curran Associates, Inc., 2019b. URL https://proceedings.neurips.cc/ paper_files/paper/2019/file/5faf461eff3099671ad63c6f3f094f7f-Paper.pdf .
+
+> 45 Agarwal and Chuck and Sikchi and Hu and Rudolph and Niekum and Stone and Zhang
+
+Michael Janner, Yilun Du, Joshua Tenenbaum, and Sergey Levine. Planning with diffusion for flexible behavior synthesis. In International Conference on Machine Learning , pages 9902–9915. PMLR, 2022. Chi Jin, Akshay Krishnamurthy, Max Simchowitz, and Tiancheng Yu. Reward-free ex-ploration for reinforcement learning. In Hal Daum´ e III and Aarti Singh, editors, Pro-ceedings of the 37th International Conference on Machine Learning , volume 119 of Pro-ceedings of Machine Learning Research , pages 4870–4879. PMLR, 13–18 Jul 2020. URL 
+
+https://proceedings.mlr.press/v119/jin20d.html .Leslie Pack Kaelbling. Learning to achieve goals. In IJCAI , pages 1094–1099. Citeseer, 1993. Liyiming Ke, Sanjiban Choudhury, Matt Barnes, Wen Sun, Gilwoo Lee, and Siddhartha Srinivasa. Imitation learning as f-divergence minimization. In Algorithmic Foundations of Robotics XIV: Proceedings of the Fourteenth Workshop on the Algorithmic Foundations of Robotics 14 , pages 313–329. Springer, 2021. John G Kemeny and J Laurie Snell. Finite markov chains , volume 26. van Nostrand Princeton, NJ, 1969. Alexander S Klyubin, Daniel Polani, and Chrystopher L Nehaniv. Empowerment: A universal agent-centric measure of control. In 2005 ieee congress on evolutionary computation ,volume 1, pages 128–135. IEEE, 2005. Michail G. Lagoudakis and Ronald Parr. Least-squares policy iteration. J. Mach. Learn. Res. , 4(null):1107–1149, December 2003. ISSN 1532-4435. Alex Lamb, Riashat Islam, Yonathan Efroni, Aniket Didolkar, Dipendra Misra, Dylan Foster, Lekan Molu, Rajan Chari, Akshay Krishnamurthy, and John Langford. Guaranteed discovery of control-endogenous latent states with multi-step inverse models, 2022. URL 
+
+https://arxiv.org/abs/2207.08229 .Sameera Lanka and Tianfu Wu. Archer: Aggressive rewards to counter bias in hindsight experience replay, 2018. URL https://arxiv.org/abs/1809.02070 .Michael Laskin, Denis Yarats, Hao Liu, Kimin Lee, Albert Zhan, Kevin Lu, Catherine Cang, Lerrel Pinto, and Pieter Abbeel. URLB: Unsupervised reinforcement learning benchmark. In Thirty-fifth Conference on Neural Information Processing Systems Datasets and Benchmarks Track (Round 2) , 2021. URL https://openreview.net/forum?id= lwrPkQP_is .Michael Laskin, Hao Liu, Xue Bin Peng, Denis Yarats, Aravind Rajeswaran, and Pieter Abbeel. Unsupervised reinforcement learning with contrastive intrin-sic control. In S. Koyejo, S. Mohamed, A. Agarwal, D. Belgrave, K. Cho, and A. Oh, editors, Advances in Neural Information Processing Systems , vol-ume 35, pages 34478–34491. Curran Associates, Inc., 2022. doi: 10.52202/ 068431-2498. URL https://proceedings.neurips.cc/paper_files/paper/2022/ file/debf482a7dbdc401f9052dbe15702837-Paper-Conference.pdf .
+
+> 46 A Successor-Measure-Based Framework for Unsupervised RL
+
+Daniel Lawson, Adriana Hugessen, Charlotte Cloutier, Glen Berseth, and Khimya Khetarpal. Self-predictive representations for combinatorial generalization in behavioral cloning. In The Fourteenth International Conference on Learning Representations , 2026. URL 
+
+https://openreview.net/forum?id=FkeURAdA0h .Paul-Antoine Le Tolguenec, Yann Besse, Florent Teichteil-Konigsbuch, Dennis G. Wilson, and Emmanuel Rachelson. Exploration by learning diverse skills through successor state representations. In Proceedings of the 38th International Conference on Neural Information Processing Systems , NIPS ’24, Red Hook, NY, USA, 2024. Curran Associates Inc. ISBN 9798331314385. Lisa Lee, Benjamin Eysenbach, Emilio Parisotto, Eric Xing, Sergey Levine, and Rus-lan Salakhutdinov. Efficient exploration via state marginal matching. arXiv preprint arXiv:1906.05274 , 2019. Borja G Leon, Francesco Riccio, Kaushik Subramanian, Peter R Wurman, and Peter Stone. Discovering creative behaviors through duplex: Diverse universal features for policy exploration. Advances in Neural Information Processing Systems , 37:49625–49648, 2024. Alexander Levine, Peter Stone, and Amy Zhang. Multistep inverse is not all you need. 
+
+Reinforcement Learning Journal , 2:884–925, 2024. Andrew Levy, Sreehari Rammohan, Alessandro Allievi, Scott Niekum, and George Konidaris. Hierarchical empowerment: Towards tractable empowerment-based skill learning. arXiv preprint arXiv:2307.02728 , 2023. Andrew Levy, Alessandro Allievi, and George Konidaris. Latent-predictive empowerment: Measuring empowerment without a simulator. arXiv preprint arXiv:2410.11155 , 2024. Alexander Li, Lerrel Pinto, and Pieter Abbeel. Generalized hindsight for reinforcement learning. Advances in neural information processing systems , 33:7754–7767, 2020. Yecheng Jason Ma, Shagun Sodhani, Dinesh Jayaraman, Osbert Bastani, Vikash Kumar, and Amy Zhang. VIP: Towards universal visual reward and representation via value-implicit pre-training. In The Eleventh International Conference on Learning Representations , 2023. URL https://openreview.net/forum?id=YJ7o2wetJ2 .Marlos C Machado, Marc G Bellemare, and Michael Bowling. A laplacian framework for option discovery in reinforcement learning. In International Conference on Machine Learning , pages 2295–2304. PMLR, 2017. Marlos C. Machado, Clemens Rosenbaum, Xiaoxiao Guo, Miao Liu, Gerald Tesauro, and Murray Campbell. Eigenoption discovery through the deep successor representation. In 
+
+International Conference on Learning Representations , 2018. URL https://openreview. net/forum?id=Bk8ZcAxR-.Sridhar Mahadevan. Proto-value functions: Developmental reinforcement learning. In 
+
+Proceedings of the 22nd international conference on Machine learning , pages 553–560, 2005. 
+
+> 47 Agarwal and Chuck and Sikchi and Hu and Rudolph and Niekum and Stone and Zhang
+
+Sridhar Mahadevan and Mauro Maggioni. Proto-value functions: A laplacian framework for learning representation and control in markov decision processes. Journal of Machine Learning Research , 8(10), 2007. Anusha Nagabandi, Kurt Konolige, Sergey Levine, and Vikash Kumar. Deep dynamics models for learning dexterous manipulation. In Leslie Pack Kaelbling, Danica Kragic, and Komei Sugiura, editors, Proceedings of the Conference on Robot Learning , volume 100 of 
+
+Proceedings of Machine Learning Research , pages 1101–1112. PMLR, 30 Oct–01 Nov 2020. URL https://proceedings.mlr.press/v100/nagabandi20a.html .Ashvin V Nair, Vitchyr Pong, Murtaza Dalal, Shikhar Bahl, Steven Lin, and Sergey Levine. Visual reinforcement learning with imagined goals. Advances in neural information processing systems , 31, 2018. A. Ng, Daishi Harada, and Stuart J. Russell. Policy invariance under reward transformations: Theory and application to reward shaping. In International Conference on Machine Learning , 1999. Andrew Y Ng and Stuart Russell. Algorithms for inverse reinforcement learning. In Icml ,volume 1, page 2, 2000. Aaron van den Oord, Yazhe Li, and Oriol Vinyals. Representation learning with contrastive predictive coding. arXiv preprint arXiv:1807.03748 , 2018. Seohong Park, Dibya Ghosh, Benjamin Eysenbach, and Sergey Levine. Hiql: Offline goal-conditioned rl with latent states as actions. Advances in Neural Information Processing Systems , 36:34866–34891, 2023a. Seohong Park, Kimin Lee, Youngwoon Lee, and Pieter Abbeel. Controllability-aware unsupervised skill discovery. In Andreas Krause, Emma Brunskill, Kyunghyun Cho, Barbara Engelhardt, Sivan Sabato, and Jonathan Scarlett, editors, Proceedings of the 40th International Conference on Machine Learning , volume 202 of Proceedings of Machine Learning Research , pages 27225–27245. PMLR, 23–29 Jul 2023b. URL 
+
+https://proceedings.mlr.press/v202/park23h.html .Seohong Park, Tobias Kreiman, and Sergey Levine. Foundation policies with Hilbert representations. In Ruslan Salakhutdinov, Zico Kolter, Katherine Heller, Adrian Weller, Nuria Oliver, Jonathan Scarlett, and Felix Berkenkamp, editors, Proceedings of the 41st International Conference on Machine Learning , volume 235 of Proceedings of Machine Learning Research , pages 39737–39761. PMLR, 21–27 Jul 2024a. URL 
+
+https://proceedings.mlr.press/v235/park24g.html .Seohong Park, Oleh Rybkin, and Sergey Levine. Metra: Scalable unsupervised rl with metric-aware abstraction. In B. Kim, Y. Yue, S. Chaudhuri, K. Fragkiadaki, M. Khan, and Y. Sun, editors, International Conference on Learning Representations , volume 2024, pages 18579–18603, 2024b. URL https://proceedings.iclr.cc/paper_files/paper/ 2024/file/516593a423838642a2eb4e9c5b9c7f44-Paper-Conference.pdf .
+
+> 48 A Successor-Measure-Based Framework for Unsupervised RL
+
+Deepak Pathak, Pulkit Agrawal, Alexei A Efros, and Trevor Darrell. Curiosity-driven exploration by self-supervised prediction. In International conference on machine learning ,pages 2778–2787. PMLR, 2017. Matteo Pirotta, Andrea Tirinzoni, Ahmed Touati, Alessandro Lazaric, and Yann Ollivier. Fast imitation via behavior foundation models. In The Twelfth International Conference on Learning Representations , 2024. URL https://openreview.net/forum?id=qnWtw3l0jb .Yifu QIU, Zheng Zhao, Weixian Waylon Li, Yftah Ziser, Anna Korhonen, Shay B Cohen, and Edoardo Ponti. Self-improving world modelling with latent actions. In The Fortieth Annual Conference on Neural Information Processing Systems , 2026. URL https:// openreview.net/forum?id=4ow6O2MFtV .Tongzheng Ren, Tianjun Zhang, Lisa Lee, Joseph E Gonzalez, Dale Schuurmans, and Bo Dai. Spectral decomposition representation for reinforcement learning. In The Eleventh International Conference on Learning Representations , 2023. Max Rudolph, Caleb Chuck, Kevin Black, Misha Lvovsky, Scott Niekum, and Amy Zhang. Learning action-based representations using invariance. In Reinforcement Learning Con-ference , 2024. Harshit Sikchi, Andrea Tirinzoni, Ahmed Touati, Yingchen Xu, Anssi Kanervisto, Scott Niekum, Amy Zhang, Alessandro Lazaric, and Matteo Pirotta. Fast adaptation with behavioral foundation models. In Reinforcement Learning Conference , 2025. URL https: //openreview.net/forum?id=soeW8RGo1N .David Silver, Thomas Hubert, Julian Schrittwieser, Ioannis Antonoglou, Matthew Lai, Arthur Guez, Marc Lanctot, Laurent Sifre, Dharshan Kumaran, Thore Graepel, Timothy P. Lillicrap, Karen Simonyan, and Demis Hassabis. Mastering chess and shogi by self-play with a general reinforcement learning algorithm. CoRR , abs/1712.01815, 2017. URL 
+
+http://arxiv.org/abs/1712.01815 .Kimberly L. Stachenfeld, Matthew M. Botvinick, and Samuel J. Gershman. Design principles of the hippocampal cognitive map. In Z. Ghahramani, M. Welling, C. Cortes, N. Lawrence, and K.Q. Weinberger, editors, Advances in Neural Information Processing Systems ,volume 27. Curran Associates, Inc., 2014. URL https://proceedings.neurips.cc/ paper_files/paper/2014/file/6083b607d0b81940c0280e465c79f5d5-Paper.pdf .Richard S. Sutton, Joseph Modayil, Michael Delp, Thomas Degris, Patrick M. Pilarski, Adam White, and Doina Precup. Horde: a scalable real-time architecture for learning knowledge from unsupervised sensorimotor interaction. In The 10th International Conference on Autonomous Agents and Multiagent Systems - Volume 2 , AAMAS ’11, page 761–768, Richland, SC, 2011. International Foundation for Autonomous Agents and Multiagent Systems. ISBN 0982657161. Yuval Tassa, Yotam Doron, Alistair Muldal, Tom Erez, Yazhe Li, Diego de Las Casas, David Budden, Abbas Abdolmaleki, Josh Merel, Andrew Lefrancq, Timothy Lillicrap, and Martin Riedmiller. Deepmind control suite, 2018. URL https://arxiv.org/abs/1801.00690 .
+
+> 49 Agarwal and Chuck and Sikchi and Hu and Rudolph and Niekum and Stone and Zhang
+
+Shantanu Thakoor, Mark Rowland, Diana Borsa, Will Dabney, R´ emi Munos, and Andr´ eBarreto. Generalised policy improvement with geometric policy composition. In ICML ,pages 21272–21307, 2022. URL https://proceedings.mlr.press/v162/thakoor22a. html .Andrea Tirinzoni, Ahmed Touati, Jesse Farebrother, Mateusz Guzek, Anssi Kanervisto, Yingchen Xu, Alessandro Lazaric, and Matteo Pirotta. Zero-shot whole-body humanoid control via behavioral foundation models. In International Conference on Learning Representations , volume 2025, pages 21693–21748, 2025. Ahmed Touati and Yann Ollivier. Learning one representation to optimize all rewards. 
+
+Advances in Neural Information Processing Systems , 34:13–23, 2021. Ahmed Touati, J´ er´ emy Rapin, and Yann Ollivier. Does zero-shot reinforcement learning exist? In The Eleventh International Conference on Learning Representations , 2023. URL 
+
+https://openreview.net/forum?id=MYEap_OcQI .N´ uria Armengol Urp´ ı, Marin Vlastelica, Georg Martius, and Stelian Coros. Epistemically-guided forward-backward exploration. In Reinforcement Learning Conference , 2025. URL 
+
+https://openreview.net/forum?id=rJ0QbzBTRF .Mel Vecerik, Todd Hester, Jonathan Scholz, Fumin Wang, Olivier Pietquin, Bilal Piot, Nicolas Heess, Thomas Roth¨ orl, Thomas Lampe, and Martin Riedmiller. Leveraging demonstrations for deep reinforcement learning on robotics problems with sparse rewards. 
+
+arXiv preprint arXiv:1707.08817 , 2017. Claas A Voelcker, Tyler Kastner, Igor Gilitschenski, and Amir-massoud Farahmand. When does self-prediction help? understanding auxiliary tasks in reinforcement learning. In 
+
+Reinforcement Learning Conference , 2024. Yi Wan, Muhammad Zaheer, Adam White, Martha White, and Richard S. Sutton. Planning with expectation models. In Sarit Kraus, editor, Proceedings of the Twenty-Eighth International Joint Conference on Artificial Intelligence, IJCAI-19 , pages 3649–3655. International Joint Conferences on Artificial Intelligence Organization, 8 2019. doi: 10. 24963/ijcai.2019/506. URL https://doi.org/10.24963/ijcai.2019/506 . Main track. Caroline Wang, Garrett Warnell, and Peter Stone. D-shape: Demonstration-shaped rein-forcement learning via goal-conditioning. In AAMAS , 2023a. Kaixin Wang, Kuangqi Zhou, Qixin Zhang, Jie Shao, Bryan Hooi, and Jiashi Feng. Towards better laplacian representation in reinforcement learning with generalized graph drawing. In International Conference on Machine Learning , pages 11003–11012. PMLR, 2021. Zizhao Wang, Jiaheng Hu, Peter Stone, and Roberto Mart´ ın-Mart´ ın. Elden: Exploration via local dependencies. Advances in Neural Information Processing Systems , 36:15456–15474, 2023b. Zizhao Wang, Jiaheng Hu, Caleb Chuck, Stephen Chen, Roberto Mart´ ın-Mart´ ın, Amy Zhang, Scott Niekum, and Peter Stone. Skild: Unsupervised skill discovery guided 
+
+> 50 A Successor-Measure-Based Framework for Unsupervised RL
+
+by factor interactions. In A. Globerson, L. Mackey, D. Belgrave, A. Fan, U. Pa-quet, J. Tomczak, and C. Zhang, editors, Advances in Neural Information Process-ing Systems , volume 37, pages 77748–77776. Curran Associates, Inc., 2024. doi: 10.52202/079017-2471. URL https://proceedings.neurips.cc/paper_files/paper/ 2024/file/8e3b2fb66db1930ae7fcee712770e48a-Paper-Conference.pdf .Zizhao Wang, Chang Shi, Jiaheng Hu, Kevin Rohling, Roberto Mart´ ın-Mart´ ın, Amy Zhang, and Peter Stone. Factored latent action world models. In Tong Zhang, Miroslav Dudik, Martin Jaggi, Alekh Agarwal, Sharon Li, Dale Schuurmans, Jerry Zhu, Felix Berkenkamp, Hanze Dong, and Alberto Bietti, editors, Proceedings of the 43rd International Conference on Machine Learning , volume 306 of Proceedings of Machine Learning Research , pages 129753–129775. PMLR, 06–11 Jul 2026. URL https://proceedings.mlr.press/v306/ wang26gs.html .Kathryn Wantlin, Chongyi Zheng, and Benjamin Eysenbach. Consistent zero-shot imitation with contrastive goal inference. In Tong Zhang, Miroslav Dudik, Martin Jaggi, Alekh Agar-wal, Sharon Li, Dale Schuurmans, Jerry Zhu, Felix Berkenkamp, Hanze Dong, and Alberto Bietti, editors, Proceedings of the 43rd International Conference on Machine Learning ,volume 306 of Proceedings of Machine Learning Research , pages 133195–133214. PMLR, 06–11 Jul 2026. URL https://proceedings.mlr.press/v306/wantlin26a.html .Yifan Wu, George Tucker, and Ofir Nachum. The laplacian in rl: Learning representations with efficient approximations. In International Conference on Learning Representations ,2019. Peter R. Wurman, Samuel Barrett, Kenta Kawamoto, James MacGlashan, Kaushik Subrama-nian, Thomas J. Walsh, Roberto Capobianco, Alisa Devlic, Franziska Eckert, Florian Fuchs, Leilani Gilpin, Piyush Khandelwal, Varun Kompella, HaoChih Lin, Patrick MacAlpine, Declan Oller, Takuma Seno, Craig Sherstan, Michael D. Thomure, Houmehr Aghabozorgi, Leon Barrett, Rory Douglas, Dion Whitehead, Peter D¨ urr, Peter Stone, Michael Spranger, and Hiroaki Kitano. Outracing champion gran turismo drivers with deep reinforcement learning. Nature , 602(7896):223–228, 2022. doi: 10.1038/s41586-021-04357-7. URL 
+
+https://doi.org/10.1038/s41586-021-04357-7 .Amber Xie, Oleh Rybkin, Dorsa Sadigh, and Chelsea Finn. Latent diffusion planning for imitation learning. In Forty-second International Conference on Machine Learning , 2025. URL https://openreview.net/forum?id=vhACnRfuYh .Denis Yarats, David Brandfonbrener, Hao Liu, Michael Laskin, Pieter Abbeel, Alessandro Lazaric, and Lerrel Pinto. Don’t change the algorithm, change the data: Exploratory data for offline reinforcement learning. arXiv preprint arXiv:2201.13425 , 2022. Tom Zahavy, Andre Barreto, Daniel J Mankowitz, Shaobo Hou, Brendan O’Donoghue, Iurii Kemaev, and Satinder Singh. Discovering a set of policies for the worst case reward. In 
+
+International Conference on Learning Representations , 2021. Tom Zahavy, Yannick Schroecker, Feryal Behbahani, Kate Baumli, Sebastian Flennerhag, Shaobo Hou, and Satinder Singh. Discovering policies with DOMiNO: Diversity optimiza-
+
+> 51 Agarwal and Chuck and Sikchi and Hu and Rudolph and Niekum and Stone and Zhang
+
+tion maintaining near optimality. In The Eleventh International Conference on Learning Representations , 2023. URL https://openreview.net/forum?id=kjkdzBW3b8p .Chuheng Zhang, Tim Pearce, Pushi Zhang, Kaixin Wang, Xiaoyu Chen, Wei Shen, Li Zhao, and Jiang Bian. What do latent action models actually learn? In The Thirty-ninth Annual Conference on Neural Information Processing Systems , 2025. URL https://openreview. net/forum?id=DQMjemrVhe .Chongyi Zheng, Jens Tuyls, Joanne Peng, and Benjamin Eysenbach. Can a MISL fly? analysis and ingredients for mutual information skill learning. In The Thirteenth International Conference on Learning Representations , 2025. URL https://openreview.net/forum? id=xoIeVdFO7U .Chuning Zhu, Xinqi Wang, Tyler Han, Simon Shaolei Du, and Abhishek Gupta. Distributional successor features enable zero-shot policy optimization. In A. Globerson, L. Mackey, D. Bel-grave, A. Fan, U. Paquet, J. Tomczak, and C. Zhang, editors, Advances in Neural Informa-tion Processing Systems , volume 37, pages 124612–124639. Curran Associates, Inc., 2024. doi: 10.52202/079017-3959. URL https://proceedings.neurips.cc/paper_files/ paper/2024/file/e15ef893e137cd40e6c7313a04307437-Paper-Conference.pdf .

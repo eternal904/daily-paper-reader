@@ -48,7 +48,7 @@
 <section class="dpr-home-dashboard-card dpr-home-report-card">
   <div class="dpr-home-dashboard-header">
     <div>
-      <span class="dpr-home-dashboard-kicker">2026-12-11</span>
+      <span class="dpr-home-dashboard-kicker">2026-12-12</span>
       <h3 class="dpr-home-dashboard-title">今日汇总</h3>
     </div>
     <strong class="dpr-home-dashboard-count">共 17 篇</strong>
@@ -58,7 +58,7 @@
     <div class="dpr-home-dashboard-stat"><dt>精读</dt><dd>6</dd></div>
     <div class="dpr-home-dashboard-stat"><dt>速读</dt><dd>11</dd></div>
   </dl>
-  <p class="dpr-home-dashboard-body">最近更新：2026-12-11 09:51:49 UTC<br>状态：成功</p>
+  <p class="dpr-home-dashboard-body">最近更新：2026-12-12 10:06:16 UTC<br>状态：成功</p>
 </section>
 <section class="dpr-home-dashboard-card dpr-home-brief-card">
   <div class="dpr-home-dashboard-header">
@@ -69,7 +69,7 @@
     <strong class="dpr-home-dashboard-count">AI</strong>
   </div>
   <div class="dpr-home-dashboard-body">
-<p>今日精选 17 篇论文（6 篇精读、11 篇速读），重点聚焦智能体训练与环境优化。最值得看的两篇各 9.0 分：一是让具身智能体先依据视觉问答中的证据进行推理，再据此执行动作；二是为 LLM 探索设计上下文感知的内在奖励。普通读者可先读这两篇精读，再顺带浏览《EnvOpt》和《No Reset》，了解如何用环境优化与连续任务训练提升智能体表现。</p>
+<p>今日完成 17 篇论文筛选，精读 6 篇、速读 11 篇，重点跟进强化学习后训练与序列策略优化。最值得看的是 9.0 分的《Variance-Aware Sequence Policy Optimization》，以及 8.0 分的后训练 PAC 理论框架。普通读者可先读高分精读，再按兴趣浏览 CoRoll、CARTER 等高效后训练与工具推理速读篇目。</p>
   </div>
 </section>
 <section class="dpr-home-dashboard-card dpr-home-deep-card">
@@ -81,7 +81,7 @@
     <strong class="dpr-home-dashboard-count">6 篇</strong>
   </div>
   <div class="dpr-home-dashboard-body">
-<ul class="dpr-home-dashboard-paper-list"><li><span class="dpr-home-dashboard-paper-title" title="From Visual Questions to Execution: Learning Embodied Agents via Evidence-Grounded Agentic Post-Training">From Visual Questions to Execution: Learning Embodied Agents via Evidence-Grounded Agentic Post-Training</span></li><li><span class="dpr-home-dashboard-paper-title" title="Context-Aware Intrinsic Reward for LLM Exploration">Context-Aware Intrinsic Reward for LLM Exploration</span></li><li><span class="dpr-home-dashboard-paper-title" title="CF-MoE: Decision-Aligned Credit Factorization for Mixture-of-Experts Agents">CF-MoE: Decision-Aligned Credit Factorization for Mixture-of-Experts Agents</span></li></ul>
+<ul class="dpr-home-dashboard-paper-list"><li><span class="dpr-home-dashboard-paper-title" title="Variance-Aware Sequence Policy Optimization">Variance-Aware Sequence Policy Optimization</span></li><li><span class="dpr-home-dashboard-paper-title" title="A PAC Theory of Post-Training: Feasibility, Compounding, and Internalization">A PAC Theory of Post-Training: Feasibility, Compounding, and Internalization</span></li><li><span class="dpr-home-dashboard-paper-title" title="Neso: Unlocking Robot-Use Capability in LLMs Efficiently via Reinforcement Learning">Neso: Unlocking Robot-Use Capability in LLMs Efficiently via Reinforcement Learning</span></li></ul>
   </div>
   <div class="dpr-home-dashboard-tags"><span class="dpr-home-dashboard-tag">rl-posttrain <strong>6</strong></span></div>
 </section>
@@ -94,7 +94,7 @@
     <strong class="dpr-home-dashboard-count">11 篇</strong>
   </div>
   <div class="dpr-home-dashboard-body">
-<ul class="dpr-home-dashboard-paper-list"><li><span class="dpr-home-dashboard-paper-title" title="TAR: Tool-Attributed Regularization for Search-Efficient Multimodal Agents">TAR: Tool-Attributed Regularization for Search-Efficient Multimodal Agents</span></li><li><span class="dpr-home-dashboard-paper-title" title="No Reset: Evaluating and Training Persistent Agents on Task Sequences">No Reset: Evaluating and Training Persistent Agents on Task Sequences</span></li><li><span class="dpr-home-dashboard-paper-title" title="EnvOpt: Closed-Loop Environment Optimization for Agent Post-Training">EnvOpt: Closed-Loop Environment Optimization for Agent Post-Training</span></li></ul>
+<ul class="dpr-home-dashboard-paper-list"><li><span class="dpr-home-dashboard-paper-title" title="CoRoll: Fast and Memory-Efficient Mixed-Version Rollout for Asynchronous RL Post-Training">CoRoll: Fast and Memory-Efficient Mixed-Version Rollout for Asynchronous RL Post-Training</span></li><li><span class="dpr-home-dashboard-paper-title" title="CARTER: Capability-Aware Reinforcement for Tool-Efficient visual Reasoning">CARTER: Capability-Aware Reinforcement for Tool-Efficient visual Reasoning</span></li><li><span class="dpr-home-dashboard-paper-title" title="Learning Set-Valued Generation for Language Models through Structured Deliberation and Attribution">Learning Set-Valued Generation for Language Models through Structured Deliberation and Attribution</span></li></ul>
   </div>
   <div class="dpr-home-dashboard-tags"><span class="dpr-home-dashboard-tag">rl-posttrain <strong>11</strong></span></div>
 </section>

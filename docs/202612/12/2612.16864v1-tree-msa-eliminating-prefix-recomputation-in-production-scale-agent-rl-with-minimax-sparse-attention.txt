@@ -1,0 +1,650 @@
+Title: Tree-MSA: Eliminating Prefix Recomputation in Production-Scale Agent RL with MiniMax Sparse Attention
+
+URL Source: https://arxiv.org/pdf/2612.16864v1
+
+Published Time: Fri, 11 Dec 2026 03:19:13 GMT
+
+Number of Pages: 18
+
+Markdown Content:
+# Tree-MSA: Eliminating Prefix Recomputation in Production-Scale Agent RL with MiniMax Sparse Attention 
+
+Zihang Ma 1,2 , Yudong Pan 1,3 , Da Chen 1, Yufeng Yang 1, Zhi Zhang 1, Qingliang Zhang 1, Xunhao Lai 1 and Yunan Huang 1  
+
+> 1MiniMax, 2Tsinghua University, 3University of Chinese Academy of Sciences
+
+In agentic reinforcement learning (agent RL), multi-turn trajectories frequently branch from shared interaction histories rather than strictly extending prior turns, forcing training updates to recompute common prefixes. Organizing shared prefixes into a tree avoids this redundancy, but flattening trees into training batches breaks the contiguous causal structure assumed by context parallelism (CP) and block-sparse attention kernels. We introduce Tree-MSA, a prefix-sharing training system for long-context models with MiniMax Sparse Attention (MSA), where an indexer scans each query’s visible history to select TopK KV blocks for main attention. Tree-MSA packs block-aligned prefix trees into self-contained, fixed-capacity inputs with low prefix replication, recovering per-call losses and mathematically equivalent gradients from a single forward and backward pass. Because branch-visibility masks are derived ahead of execution, Tree-MSA balances the indexer scan across GPUs, exchanges shared history hierarchically across nodes, and overlaps communication with sparse block selection. It also precompiles reusable tile masks for the indexer kernel and passes the selected blocks directly to existing sparse-attention kernels. Across representative agent RL workloads, prefix sharing reduces training tokens by 25–83%. Tree-MSA accelerates the training phase of 192K-context agent RL on MiniMax-M3.1 by 1.31 × (up to 1.77 × per step) while matching baseline reward curves, and delivers 1.4×–2.5× per-step speedups in large-scale post-training of MiniMax-M4 at up to 1M context length. 
+
+## 1. Introduction 
+
+Large language models keep accumulating interaction history across multi-turn dialogue and tool calls (Wang et al., 2025c), so agentic reinforcement learning (agent RL) must process large volumes of long-context training sequences (MiniMax, 2026a; Sheng et al., 2025). Context parallelism (CP) relieves memory pressure by distributing each sequence across GPUs (Jacobs et al., 2023; Liu et al., 2024; Tao and Huang, 2025), and sparse attention reduces computation by selecting only the most relevant past tokens or blocks for each query (DeepSeek-AI, 2025; Yuan et al., 2025). However, the training sequences produced by multi-turn calls may still share long prefixes, so the same history is computed multiple times within one training update. When every model call only appends to the end of the existing history, the training sequences of all turns can be merged into the last one, and a single forward and backward pass computes the losses of all responses. We refer to this practice as full-prefix merging. In real interactions, however, re-tokenization, context management, and retries and rewrites can break this containment, so different calls branch after a common prefix (Section 2.1), leaving 25–83% of training tokens as repeated prefixes that full-prefix merging cannot eliminate. Organizing these branches into a prefix tree avoids recomputing common history. Inference systems already share prefixes widely through prefix caching (Zheng et al., 2024) and shared-prefix attention (Juravsky et al., 2024; Yao et al., 2025), whereas training must additionally recover per-call losses and accumulate branch gradients onto the shared prefix. In training, Forge (MiniMax, 2026a) introduced prefix-tree merging 
+
+> © 2026 MiniMax. All rights reserved arXiv:2612.16864v1 [cs.LG] 10 Dec 2026 Tree-MSA: Eliminating Prefix Recomputation in Production-Scale Agent RL with MiniMax Sparse Attention
+
+for multi-turn agent RL under dense attention with MagiAttention (Tao and Huang, 2025), and related work explores shared-prefix execution and state reuse for dense or hybrid linear attention (Li et al., 2026; Liu et al., 2025; Meng et al., 2026; Wang et al., 2025a; Yu et al., 2026). This paper extends prefix-tree training to long-context block-sparse attention across input organization, context parallelism, and sparse attention kernels. To execute each microbatch without retaining prefix states across microbatches, each prefix tree must be flattened into linear storage with non-contiguous masks that isolate branch histories, and large trees must be split across fixed-capacity rows without replicating too much common prefix. Meanwhile, MiniMax Sparse Attention (MSA) (Lai et al., 2026a) and its successor MSA2 (Lai et al., 2026b) use an index branch that scans each query’s entire visible history to select TopK fixed-size KV blocks, whereas the main attention computes only over the selected blocks. Flattening a tree breaks the contiguous causal prefix that this pipeline assumes: the indexer must score non-contiguous history intervals, and equal token counts in context parallelism can carry very different scan volumes. We present Tree-MSA, a prefix-sharing training system for long-context sparse-attention models. On the input side, we build a prefix tree aligned to the KV blocks of MSA so every path keeps the block partition of its original sequence, and map call positions onto the tree to recover per-call losses and accumulate branch gradients that are mathematically equivalent to separate training. Oversized trees are split in heavy-first order into self-contained groups that fit the row capacity with low prefix replication, and each tree or group is flattened in the same order into linear storage with interval path masks describing branch visibility. In context parallelism, we compute the indexer scan volume from the path masks and balance the scan work subject to every GPU holding the same number of tokens. We also merge the transfer demands of common history at node granularity, reducing repeated inter-node communication. Because path masks determine each GPU’s visible history ahead of TopK selection, the forward pass exchanges index K during main-branch projections and prefetches main KV during indexer scoring and selection. The backward pass likewise overlaps history fetches and gradient reductions with computation on the other branch. At the kernel level, we compile tree visibility into reusable tile lists and packed masks aligned with the score accumulator layout. Decoding the packed bits supplies Boolean predicates that directly control score reductions, keeping path and interval decoding outside per-layer execution. Because shared prefixes are block-aligned, the selected block indices are passed directly to the existing sparse-attention forward and backward kernels, with shared prefixes stored once in KV memory. Tree-MSA has been integrated into Forge (MiniMax, 2026a) and deployed across MSA and MSA2 post-training, including MiniMax-M4 (MiniMax, 2026b). We evaluate Tree-MSA on real agent trajec-tories, using the existing training implementation with full-prefix merging as the baseline. In context parallelism, scan-balanced distribution shortens the indexer time by about 40%, and hierarchical ex-change reduces the pure communication time by 45–58%, so the remaining communication is almost entirely hidden behind computation. In 192K-context agent RL of MiniMax-M3.1 on Automation-Bench (Shepard and Salimans, 2026), even when branches arise almost entirely from re-tokenization, Tree-MSA speeds up the training phase by 1 .31 × without changing the reward curve, and the per-step speedup reaches 1 .77 × late in training. In production agent RL post-training of MiniMax-M4 with MSA2 at 512K–1M context lengths, where branching is more frequent, Tree-MSA yields 1 .4×–2 .5×
+
+per-step training speedups. 
+
+> 2Tree-MSA: Eliminating Prefix Recomputation in Production-Scale Agent RL with MiniMax Sparse Attention
+
+## 2. Background and Motivation 
+
+2.1. Call Forking in Agent RL 
+
+Figure 1a illustrates full-prefix merging. The second-turn sequence contains the first-turn sequence, so a single sequence covers both calls, and the policy loss is applied at the response positions of both turns. In real rollouts, several behaviors break this containment (MiniMax, 2026a; Wang et al., 2025a; Yu et al., 2026). Because maintaining token-in-token-out (TITO) across serving and diverse agent harnesses is intrusive, turns typically pass through text APIs, where decoding and re-encoding with chat templates can split a response into different tokens; we refer to this as re-tokenization . Histories also branch under context management , which prunes or compacts older screenshots, tool outputs, reasoning, or earlier turns; and under retries and rewrites , where the harness rolls back failed turns, retries requests, or normalizes tool arguments while keeping every call in the rollout. In all these cases, calls agree only up to a divergence point and then extend independently (Figure 1b). Matching token prefixes in training handles all of these branches in one tree, so existing harnesses and chat templates can run unmodified. Statistics on real workloads are given in Appendix D. (a) Fully nested prefixes (b) Partially shared prefixes 
+
+Turn 1 A B
+
+Turn 2 A B C D
+
+Merged A B C D
+
+Turn 1 A B C
+
+Turn 2 A B D
+
+Shared A BCD
+
+Shared across turns Unshared suffix 
+
+Figure 1 | Full and partial prefix sharing between two calls. Letters denote token segments; blue denotes segments reused across calls, and underlines mark responses. 
+
+2.2. MiniMax Sparse Attention 
+
+MiniMax Sparse Attention (MSA) (Lai et al., 2026a), used in MiniMax-M3.1, and its successor MSA2 (Lai et al., 2026b), deployed across all attention layers of MiniMax-M4 (MiniMax, 2026b), are trainable sparse attention mechanisms that select history in fixed-size KV blocks. As shown in Figure 2, each layer consists of two branches. The index branch projects lightweight query and key states, scores every visible block of each query, and selects the TopK blocks. The main branch projects query, key, and value states and computes attention only over the selected blocks, while an auxiliary KL loss during training aligns the indexer scores on those blocks with the attention distribution of the main branch. MSA builds on grouped-query attention (GQA) with 128-token KV blocks and one index query head per group. To enable finer 16-token KV blocks, MSA2 instead adopts shared-KV multi-query attention (MQA), which caches a single vector per token for both key and rotary-free value, and pairs 
+
+> 3Tree-MSA: Eliminating Prefix Recomputation in Production-Scale Agent RL with MiniMax Sparse Attention
+
+it with an exponential-free multi-head indexer, 4-token Softmax Pool index-key compression, and 2-layer lookahead (Lai et al., 2026b; MiniMax, 2026b). In both architectures, the indexer reads the index-branch history ( index K , compressed in MSA2) over the entire visible range, whereas the main attention reads the main-branch history ( main KV ) only on the selected blocks, which are known only after scoring. Unless a specific version is named, we refer to both architectures as MSA below. Input Index Q/K Scoring TopK Main Q/K/V Attention Output projection 
+
+Visibility mask Selected blocks 
+
+Figure 2 | Computation dependencies of MSA. Blue denotes the index branch and orange the main branch. 
+
+## 3. Prefix-Shared Training Input 
+
+3.1. Prefix Tree Construction 
+
+For each trajectory, we insert the training sequences that remain after full-prefix merging into a prefix tree one at a time. Each sequence follows the path that matches its longest common prefix and attaches its remaining suffix as a new branch at the divergence point, so every sequence corresponds to a root-to-leaf path. Prefixes are matched token by token, and a position is shared only when its input token, prediction target, and image inputs all match. The shared prefix is then truncated to the last KV-block boundary of MSA (Appendix B.1). Every path thus keeps the KV-block partition of its original sequence, and the indexer produces the same block scores and TopK selection as under separate training. For a query 𝑞 , the visible history H ( 𝑞 ) consists of all tokens at or before 𝑞 on its path, which coincides with its causally visible range in the original sequence. 
+
+3.2. Per-Call Loss Recovery and Training Equivalence 
+
+Once the tokens of the prefix tree are placed at distinct positions in a shared input tensor, let 𝜋 (𝑖, 𝑝 )
+
+map logical position 𝑝 along the path of call 𝑖 to its physical index, and let C( 𝑗 ) = {( 𝑖, 𝑝 ) : 𝜋 (𝑖, 𝑝 ) = 𝑗 }
+
+denote the call positions that share physical position 𝑗 . If call 𝑖 has a prompt of length 𝑃 𝑖 and a response of length 𝑅 𝑖 , its response predictions lie in the logical interval [𝑃 𝑖 − 1, 𝑃 𝑖 + 𝑅 𝑖 − 1), giving the physical prediction index 𝜙 (𝑖, 𝑡 ) = 𝜋 (𝑖, 𝑃 𝑖 − 1 + 𝑡 ) for 0 ≤ 𝑡 < 𝑅 𝑖 (Appendix A). Let ℎ(ℓ) 
+
+> 𝑗
+
+and ℎind ,(ℓ) 
+
+> 𝑖,𝑝
+
+denote the hidden states entering layer ℓ under shared and separate training. Prefix matching guarantees identical token and multimodal inputs at ℓ = 0, so ℎ(0) 
+
+> 𝑗
+
+= ℎind ,(0) 
+
+> 𝑖,𝑝
+
+for all 
+
+(𝑖, 𝑝 ) ∈ C( 𝑗 ). Given ℎ(ℓ) 
+
+> 𝑗
+
+= ℎind ,(ℓ) 
+
+> 𝑖,𝑝
+
+at layer ℓ, any token-wise operator 𝑢 𝑗 = 𝑓 (ℎ(ℓ) 
+
+> 𝑗
+
+; 𝜃 ) (normalization, projections, and dense or MoE feed-forward layers) executes once at 𝑗 and produces 𝑢 𝑗 = 𝑢 ind  
+
+> 𝑖,𝑝
+
+for every (𝑖, 𝑝 ) ∈ C( 𝑗 ). In sparse attention, position 𝑗 carries the common logical position id 𝑝 for RoPE, 
+
+> 4Tree-MSA: Eliminating Prefix Recomputation in Production-Scale Agent RL with MiniMax Sparse Attention
+
+and its visible history H ( 𝑗 ) = {𝜋 (𝑖, 𝑝 ′) : 0 ≤ 𝑝 ′ ≤ 𝑝 } bijects with the causal prefix [0, 𝑝 ] of call 𝑖 under an identical KV-block partition. Both the selected token positions S( 𝑗 ) ⊆ H ( 𝑗 ) and the main-branch attention output 𝑜 𝑗 therefore match those at (𝑖, 𝑝 ) under separate training, giving by induction 
+
+ℎ(ℓ) 
+
+> 𝑗
+
+= ℎind ,(ℓ) 
+
+> 𝑖,𝑝
+
+∀ ℓ, ∀ ( 𝑖, 𝑝 ) ∈ C( 𝑗 ).
+
+Under separate training, let 𝑧 ind  
+
+> 𝑖,𝑡
+
+denote the negative log-probability of the target at response position 𝑡 of call 𝑖 . The policy objective is 
+
+L =∑︁ 
+
+> 𝑖
+
+L𝑖 , L𝑖 =∑︁ 
+
+> 𝑡<𝑅 𝑖
+
+ℓ𝑖,𝑡 (︁ 𝑧 ind 
+
+> 𝑖,𝑡
+
+)︁ ,
+
+where ℓ𝑖,𝑡 is determined by the advantage, sampling probability, reference probability, and loss weight of call 𝑖 . Under shared training, let 𝑧 𝑗 denote the negative log-probability of the target produced at physical position 𝑗 of the shared input. After the forward pass, the system gathers ˜︁ 𝑧 𝑖,𝑡 = 𝑧 𝜙 (𝑖,𝑡 )
+
+through 𝜙 and evaluates ℓ𝑖,𝑡 (˜︁ 𝑧 𝑖,𝑡 ) for each call separately. By forward invariance and target matching at shared positions, ˜︁ 𝑧 𝑖,𝑡 = 𝑧 ind  
+
+> 𝑖,𝑡
+
+; since the loss weights in ℓ𝑖,𝑡 count the original targets rather than the deduplicated storage, shared and separate training yield the same objective value. During backpropagation, the indexed gather sums the direct loss gradients of all calls that reference physical position 𝑗 : 𝜕 L
+
+𝜕𝑧 𝑗 
+
+=∑︁  
+
+> (𝑖,𝑡 ):𝜙 (𝑖,𝑡 )=𝑗
+
+𝜕 L
+
+𝜕 ˜︁ 𝑧 𝑖,𝑡 
+
+.
+
+Propagating backward across layers maintains 𝜕 L
+
+> 𝜕ℎ (ℓ)
+> 𝑗
+
+=∑︁ (𝑖,𝑝 ) ∈ C ( 𝑗 ) 𝜕 L𝑖 
+
+> 𝜕ℎ ind ,(ℓ)
+> 𝑖,𝑝
+
+. Within sparse attention, every call passing through a descendant query 𝑞 with 𝑗 ∈ S( 𝑞 ) passes through 𝑗 as well, so the pairs {︁ 
+
+(𝑞, (𝑖, 𝑝 ′)) : 𝑗 ∈ S( 𝑞 ), (𝑖, 𝑝 ′) ∈ C( 𝑞 )}︁ biject with {︁ (( 𝑖, 𝑝 ), 𝑝 ′) : (𝑖, 𝑝 ) ∈ C( 𝑗 ), 𝑝 ′ ≥ 𝑝, 𝑝 ∈ S ind 
+
+> 𝑖,𝑝 ′
+
+}︁ . Given  
+
+> 𝜕 L
+> 𝜕𝑜 𝑞
+
+=∑︁ (𝑖,𝑝 ′ ) ∈ C ( 𝑞 ) 𝜕 L𝑖 
+
+> 𝜕𝑜 ind
+> 𝑖,𝑝 ′
+
+, accumulating key and value gradients over all attending queries 𝑞 onto ancestor 
+
+𝑗 yields 
+
+𝜕 L
+
+𝜕 (𝐾 𝑗 , 𝑉 𝑗 ) =∑︁  
+
+> 𝑞 :𝑗 ∈ S ( 𝑞 )
+
+(︃ 
+
+𝜕𝑜 𝑞 
+
+𝜕 (𝐾 𝑗 , 𝑉 𝑗 ))︃  
+
+> ⊤
+
+𝜕 L
+
+𝜕𝑜 𝑞 
+
+=∑︁  
+
+> (𝑖,𝑝 ) ∈ C ( 𝑗 )
+
+𝜕 L𝑖 
+
+𝜕 (𝐾 ind  
+
+> 𝑖,𝑝
+
+, 𝑉 ind  
+
+> 𝑖,𝑝
+
+) .
+
+For any token-wise operator 𝑢 𝑗 = 𝑓 (ℎ𝑗 ; 𝜃 ), all (𝑖, 𝑝 ) ∈ C( 𝑗 ) share the forward activation ℎ𝑗 = ℎind 
+
+> 𝑖,𝑝
+
+and thus the same local Jacobians; factoring them out of 𝜕 L 
+
+> 𝜕𝑢 𝑗
+
+=∑︁ (𝑖,𝑝 ) ∈ C ( 𝑗 ) 𝜕 L𝑖 
+
+> 𝜕𝑢 ind
+> 𝑖,𝑝
+
+shows that a single backward pass per physical position recovers both the summed input gradients and the exact parameter gradients: 
+
+𝜕 L
+
+𝜕ℎ 𝑗 
+
+=(︃ 𝜕 𝑓 (ℎ𝑗 ; 𝜃 )
+
+𝜕ℎ 𝑗 )︃  
+
+> ⊤
+
+𝜕 L
+
+𝜕𝑢 𝑗 
+
+=∑︁  
+
+> (𝑖,𝑝 ) ∈ C ( 𝑗 )
+
+𝜕 L𝑖 
+
+𝜕ℎ ind 
+
+> 𝑖,𝑝
+
+, 𝜕 L
+
+𝜕𝜃 =∑︁ 
+
+> 𝑗
+
+(︃ 
+
+𝜕 𝑓 (ℎ𝑗 ; 𝜃 )
+
+𝜕𝜃 )︃  
+
+> ⊤
+
+𝜕 L
+
+𝜕𝑢 𝑗 
+
+=∑︁ 
+
+> 𝑖
+
+𝜕 L𝑖 
+
+𝜕𝜃 .
+
+3.3. Heavy-First Layout and Packing 
+
+Packing, CP partitioning, and the attention kernels all operate on one-dimensional token sequences, so we flatten each prefix tree into a single sequence. We use a heavy-first depth-first traversal: each node is stored once and is immediately followed by its child with the largest subtree by block count. This keeps the main line contiguous from the root and places side branches after it. Because tokens from other branches may precede a query in storage, its visible history forms a list of contiguous intervals, which we record as its path mask. Position ids follow each token’s logical position on its path, so flattening does not change the positions seen by the model (Appendix A). 
+
+> 5Tree-MSA: Eliminating Prefix Recomputation in Production-Scale Agent RL with MiniMax Sparse Attention
+
+Training inputs are packed into rows of at most 𝑀 tokens, each holding one or more units isolated by masks, and several rows form a microbatch. A fixed row capacity bounds activation memory and keeps the input compatible with the rest of the training pipeline. A tree whose storage length does not exceed 𝑀 forms a single unit, whereas a larger tree is partitioned into groups of root-to-leaf paths, each forming its own unit. Common prefixes within a group are stored once, and ancestors needed by several groups are replicated (Appendix B.2). Paths are added to groups greedily in heavy-first order while their incremental storage fits within 𝑀 , which keeps replication small on the prefix trees of agent trajectories. Re-tokenization, as well as retries and rewrites, leaves short branches along a main line, while context management can leave an earlier branch alongside a larger continuing subtree of later turns (Appendix D). Heavy-first order packs the continuing subtree and its deep forks together first, splitting off only branches near the root and replicating short prefixes (Figure 3b,c). Because every unit retains complete root-to-leaf paths, it can be placed in any row and run its forward and backward passes independently, without carrying state across microbatches. Units are assigned to rows in descending order of length so smaller trees fill the remaining capacity (Figure 3c), and offsetting the path masks of each unit into row coordinates lets CP and the attention kernels process the packed row as a single sequence. (a) Prefix tree         
+
+> ACEGHBDFP1 P2 P3 P4
+
+(b) Insertion order               
+
+> P1, P2, P3 ABCDEFP4 ACEGHABCDEFACEGHM
+> 11 blocks
+
+(c) Heavy-first order             
+
+> P4, P3, P2 ACEGHFDP1 ABACEGHFDABother trees M
+> 9 blocks
+
+Figure 3 | Capacity-aware packing of a trajectory tree with capacity 𝑀 = 7 blocks. Blue denotes the main line and orange the branches; brackets mark replicated ancestors, and dashed slots are filled by other trees. 
+
+## 4. Tree-Aware Context Parallelism 
+
+Context parallelism (CP) partitions a long sequence across GPUs either along the attention-head dimension (Jacobs et al., 2023) or along the token dimension by exchanging KV across devices (Li 
+
+> 6Tree-MSA: Eliminating Prefix Recomputation in Production-Scale Agent RL with MiniMax Sparse Attention
+
+et al., 2023; Liu et al., 2024). Head-wise partitioning cannot scale beyond the small number of KV and indexer heads in MSA, so we partition each packed row along the token dimension. Existing token-wise CP schemes do not directly cover prefix trees under MSA. Methods for causal sequences, whether dense (Brandon et al., 2023; Wang et al., 2025b) or sparse (Li et al., 2025), including MagiSparse for causal MSA training (Lai et al., 2026b; MiniMax, 2026b), assume that each sequence’s visible history forms a single contiguous prefix growing monotonically with position, which breaks once a prefix tree is flattened. General-mask CP frameworks (Jiang et al., 2025; Tao and Huang, 2025) support non-contiguous visibility, but model a single dense attention stage rather than an indexer scan followed by runtime TopK selection. Building on MagiAttention and MagiSparse, we extend dual-branch sparse CP to flattened prefix trees in three respects: the work assigned to each GPU, the remote history it fetches, and the overlap of communication with computation. 
+
+4.1. Scan-Balanced Work Distribution 
+
+Under a tree mask, a query placed after other branches may have a physical offset far larger than its visible history length, so its indexer cost depends on |H ( 𝑞 )| rather than on physical position. We therefore divide each packed row into equal-length contiguous chunks and compute the scan volume of each chunk from the path masks,  
+
+> 𝑊
+
+(𝐶 ) =∑︁ 
+
+> 𝑞 ∈𝐶
+
+|H ( 𝑞 )| .
+
+Subject to every GPU holding the same number of tokens, chunks are assigned in descending order of 𝑊 (𝐶 ) to the currently least-loaded GPU (Tao and Huang, 2025) (Figure 4). The main attention computes only the TopK selected blocks of each query, so its per-query cost is bounded and nearly uniform. Equal token counts therefore already balance the main attention and bound each GPU’s activation footprint, leaving only the indexer scan to balance. (a) Shared tree (b) Scan volume (c) Allocation 
+
+AB CD
+
+2 tokens / chunk 
+
+KQ W(C) A B C DA 3
+
+B 7
+
+C 11 
+
+D 7Scan volume: 3, 7, 11, 7 Descending W: C, B, D, A GPU 0 GPU 1 
+
+C A W = 14 
+
+B D W = 14 2 chunks / GPU 
+
+Figure 4 | Scan-balanced work distribution with two tokens per chunk. The scan volume 𝑊 (𝐶 ) does not increase with physical position. 
+
+4.2. Hierarchical History Exchange 
+
+The history needed by GPU 𝑟 is the union of the visible histories of its local queries, 
+
+K𝑟 =⋃︂ 
+
+> 𝑞 ∈𝑄 𝑟
+
+H ( 𝑞 ),
+
+> 7Tree-MSA: Eliminating Prefix Recomputation in Production-Scale Agent RL with MiniMax Sparse Attention
+
+and any remote position referenced by multiple local queries is fetched only once. Both index K and main KV are exchanged over K𝑟 : after fetching index K, each GPU prefetches the main KV of K𝑟 from the path masks as soon as indexer scoring begins, so the transfer proceeds in parallel with scoring (Section 4.3). Although this transfers some unselected blocks, fetching on demand from the TopK result would delay the transfer until selection completes, and the union of the blocks selected by all local queries may still approach K𝑟 (Lai et al., 2026b). When CP spans multiple nodes, the same segment of history is typically needed by several GPUs within a destination node. Merging these demands by node transfers each segment across the inter-node network only once per destination node before distributing it within the node over the intra-node interconnect. In the backward pass, gradients are first reduced within the node and then sent back across nodes to the owner. Because the layout and assignment remain unchanged across layers, the communication plan needs to be built only once per microbatch. 
+
+4.3. Communication Overlap 
+
+Each of the two MSA branches contains computation stages that do not depend on remote history, and we use these stages to overlap communication (Figure 5). In the forward pass, the index K exchange runs in parallel with the main-branch projection, and the main KV exchange runs in parallel with indexer scoring and block selection. Once both complete, the main attention executes without splitting. In the backward pass, history fetches for activation recomputation likewise run in parallel with recomputation and attention backward on the other branch, while main dKV and index dK reductions overlap with indexer KL backward and main-projection backward, respectively. In addition, CP communication uses one-sided transfers that do not occupy compute resources (Lai et al., 2026b), leaving only lightweight packing and unpacking on the GPU and avoiding contention with concurrent compute kernels. (a) Forward 
+
+Compute Transfer 
+
+> Index Q/K projection Main Q/K/V projection Index scoring + TopK Sparse attention Output projection Index K exchange Main KV exchange
+
+(b) Backward 
+
+Compute Transfer 
+
+> Main Q/K/V recompute Index Q/K recompute Sparse attn. recompute Output proj. backward Sparse attn. backward Indexer KL backward Main Q/K/V proj. bwd. Index proj. backward Main KV exchange Index K exchange Main dKV reduce Index dK reduce
+
+Execution order 
+
+Figure 5 | Communication overlap in the MSA forward and backward passes. Blue denotes the index branch and orange the main branch. 
+
+> 8Tree-MSA: Eliminating Prefix Recomputation in Production-Scale Agent RL with MiniMax Sparse Attention
+
+## 5. Tree-Aware Sparse Attention Kernels 
+
+After tree flattening and CP history gathering, each query’s visible history consists of non-contiguous intervals rather than a single causal prefix. Testing interval membership per query–key pair in every layer would add branching and decoding overhead to the indexer scan. Tree-MSA instead compiles the path masks ahead of execution into reusable tile lists and packed visibility bits for the indexer, and passes the selected physical block indices to the existing sparse-attention and auxiliary KL kernels. 
+
+5.1. Tree-Mask Planning 
+
+The planner converts the visible intervals of Section 3.3 into positions in the local index-K buffer, accounting for the history layout assembled by CP (Section 4.2). At the granularity of the indexer’s query–key execution tiles, each of which may cover several candidate KV blocks scored for TopK, the planner classifies a tile as full if every pair in the tile is visible, empty if none is visible, and partial 
+
+otherwise (Figure 6a). Empty tiles are skipped, full tiles use unmasked reductions, and partial tiles carry packed visibility bits. For partial tiles, we pack the visibility bits in the order of the score accumulator elements that each thread reduces rather than as a row-major bitmap. This fixes the correspondence between mask bits and scores before execution, so the kernel does not need to recover tree relations or test interval endpoints for each score. Because path visibility, storage layout, and tile shape remain unchanged across layers, all layers share the same tile lists and packed masks. (a) Tree mask 
+
+A C E G HFDBAACCEEGGHHFFDDBB
+
+Full Partial Empty 
+
+(b) Packed-mask reduction 
+
+A
+
+1
+
+C
+
+1
+
+E
+
+1
+
+G
+
+0
+
+H
+
+0
+
+F
+
+1
+
+D
+
+0
+
+B
+
+0Packed bits Decode bits Predicates T T T F F T F FAccumulator a0 a1 a2 a3 a4 a5 a6 a7
+
+Masked reduction 
+
+Figure 6 | Tree-mask planning and packed-mask reduction. (a) Ancestor tiles are full, diagonal tiles are partial, and tiles on other branches are empty. (b) Visibility bits sampled from the highlighted query row follow accumulator order and decode into predicates that control score reduction. 
+
+> 9Tree-MSA: Eliminating Prefix Recomputation in Production-Scale Agent RL with MiniMax Sparse Attention
+
+5.2. Tree-Aware Indexer 
+
+The indexer iterates over the non-empty tile lists and computes QK scores via tile-level matrix multiplication. Full tiles reduce all scores directly, whereas partial tiles load their packed bits and decode them into Boolean predicates. Each predicate controls whether the corresponding accumulator score 𝑎 𝑗 participates in the reduction (Figure 6b), excluding invisible pairs from maximum or sum updates just as −∞ masking would while preserving the scoring rules of MSA and MSA2. Each tile’s scores are reduced on chip, writing only per-block scores and normalization statistics into a compact output for non-empty tiles. The TopK stage reads this compact output directly and returns the selected physical KV-block indices in the local history buffer. 
+
+5.3. Integration with Sparse Attention 
+
+The selected block indices and layout metadata are passed directly to the existing sparse-attention and auxiliary KL kernels without per-element tree masks. Because the indexer excludes other branches and Section 3.1 aligns shared prefixes to KV-block boundaries, every selected ancestor block is visible in full, and only the block containing each query retains causal masking. Queries on different branches can therefore read the same physical main-KV and index-K blocks in the forward pass. In the backward pass, main attention sums branch contributions at shared main-KV positions and the auxiliary KL loss accumulates gradients onto shared index K, followed by the hierarchical reduction of Section 4.2. 
+
+## 6. Evaluation 
+
+6.1. End-to-End Training 
+
+We train MiniMax-M3.1, a mixture-of-experts model that uses MSA in every layer, with agent RL on AutomationBench (Shepard and Salimans, 2026), whose tasks are multi-turn interactions with business applications through REST APIs. Training uses a context length of 192K tokens, and the baseline disables prefix-tree sharing while keeping full-prefix merging and all other settings unchanged. We compare reward across two independent end-to-end training runs from the same initial model, and measure pure training time (excluding rollout generation) by replaying the same saved rollouts through both configurations so they process identical trajectories at every step. Figure 7 reports steps 1–90. Consistent with Section 3.2, the reward curves of the two end-to-end runs overlap throughout training (Figure 7a). On the replayed rollouts, Tree-MSA reduces the total training time from 11,366 s to 8,703 s, a 1 .31 × speedup, and the gap widens as training proceeds, reaching 1 .58 × over the last 10 steps and 1 .77 × on the last step (Figure 7b). As responses grow longer and trajectories take more turns, re-tokenization breaks full-prefix merging more often, and the fraction of training tokens removed by prefix sharing rises from 18% over the first 30 steps to 40% over the last 30, averaging 31.9%. In AutomationBench, branches come almost entirely from re-tokenization; across other agent workloads with long horizons, context management, or retries and rewrites, prefix sharing removes 25–83% of training tokens late in training (Appendix D). 
+
+6.2. Capacity-Aware Packing 
+
+We evaluate capacity-aware packing (Section 3.3) when grouping paths in call insertion order, deepest-first order, and heavy-first order (Appendix C.1). Table 1 compares prefix replication across capacity splits on trees whose branches come from two of the causes in Section 2.1, re-tokenization and 
+
+> 10 Tree-MSA: Eliminating Prefix Recomputation in Production-Scale Agent RL with MiniMax Sparse Attention
+
+0 30 60 90 0.3 0.5 0.7 0.9 0 30 60 90 50 100 150 200 250 Training step Training step Reward Seconds 
+
+> Sharing off Sharing on
+
+(a) Reward (b) Training time per step 
+
+Figure 7 | End-to-end training with and without prefix sharing. Blue denotes prefix sharing and orange full-prefix merging. context management. In re-tokenization trees, calls diverge near the end of a response and the abandoned version stops growing, so the main line is both the deepest path and the largest subtree. In context-management trees, pruning older observations branches earlier in the trajectory: an abandoned branch before the prune can be deeper than any single later path, whereas the continuing phase accumulates more calls and forms a larger subtree. Table 1 | Prefix replication across capacity splits under three grouping orders. Replicated tokens are averaged per split tree. Re-tokenization Context management Grouping order Replicated (K) Share Replicated (K) Share Insertion order 65 27.4% 104 31.3% Deepest-first 40 16.9% 47 14.2% Heavy-first 40 16.9% 14 4.3% Insertion order fills the first row with early branches and splits later branches that share a long prefix, replicating about 30% of the split-tree tokens on both inputs (Table 1). Deepest-first avoids splitting the main line on re-tokenization trees, where only short early branches are left behind, but on context-management trees it packs the long abandoned branch into the first row and splits the multi-branch continuing subtree across rows. Heavy-first packs the continuing subtree together first and leaves only the earlier branch for the next row, cutting replication on context-management trees from 47K tokens (14.2%) under deepest-first to 14K tokens (4.3%). 
+
+6.3. Context Parallelism Ablation 
+
+We ablate the work distribution and history exchange of Section 4 one at a time, replacing scan-balanced distribution with contiguous partitioning and hierarchical exchange with direct exchange. The ablation uses context parallelism of degree 16 and a context length of 192K tokens. The inputs are prefix trees from AutomationBench rollouts and causal sequences of the same length. All measurements are taken after warm-up, and times are those of the slowest GPU in the CP group, summed over a training step (Appendix C.2). 
+
+> 11 Tree-MSA: Eliminating Prefix Recomputation in Production-Scale Agent RL with MiniMax Sparse Attention
+
+Table 2 | Context parallelism ablation on (a) work distribution and (b) history exchange under scan-balanced distribution. Times are relative to the first row of each panel, and cross-node history is per CP group and microbatch. Prefix trees Causal sequences (a) Work distribution Max/mean Indexer time Max/mean Indexer time Contiguous 1.65 1.00 1.88 1.00 Scan-balanced 1.05 0.60 1.13 0.59 (b) History exchange History (K) Comm. time History (K) Comm. time Direct 661 1.00 1,311 1.00 Hierarchical 155 0.55 164 0.42 Scan-balanced distribution reduces the indexer time by about 40% on both inputs (Table 2a). Under contiguous partitioning, later chunks scan longer histories on causal sequences, so the load grows with the rank, whereas on prefix trees the load varies irregularly with path length (Figure 8). Scan-balanced distribution keeps the slowest GPU within 13% of the mean on both inputs. 0 4 8 12 15 00.5 11.5 20 4 8 12 15 CP rank CP rank Indexer time / mean 
+
+> 1.65 1.05 1.88 1.13 Contiguous Scan-balanced
+
+(a) Prefix trees (b) Causal sequences 
+
+Figure 8 | Indexer time of each GPU under contiguous and scan-balanced work distribution. Times are normalized to the mean of one CP group; blue denotes scan-balanced distribution and orange contiguous partitioning, and dashed lines mark their maxima. Balancing the scan places chunks from across the sequence on every node, so under direct exchange multiple GPUs within a node fetch overlapping history from remote nodes. Hierarchical exchange merges these requests by node, reducing the cross-node history by 88% on causal sequences and 77% on prefix trees (Table 2b, Figure 9). On causal sequences, a GPU holding later chunks needs a longer history, but the extra part lies on chunks of its own node. All GPUs of a node therefore need the same chunks from the other node, so the GPUs within each node send equal volumes (Figure 9b), and merging reduces the volume eightfold. On prefix trees, the GPUs of a node hold chunks on different branches and share only the common prefixes of their paths. The pure communication time falls by 58% on causal sequences and 45% on prefix trees, less than the volume reduction, because each segment is then distributed within the node over the intra-node interconnect. With communication overlap (Section 4.3), the remaining communication is almost entirely hidden behind computation. 
+
+> 12 Tree-MSA: Eliminating Prefix Recomputation in Production-Scale Agent RL with MiniMax Sparse Attention
+
+0 4 8 12 15 050 100 150 0 4 8 12 15    
+
+> Direct Hierarchical
+> Node 0 Node 1 Node 0 Node 1
+
+CP rank CP rank Cross-node history (K tokens) 
+
+> 98K 12K 98K 12K
+
+(a) Prefix trees (b) Causal sequences 
+
+Figure 9 | Cross-node history of each GPU under direct and hierarchical exchange. The prefix-tree panel shows one real microbatch; blue denotes hierarchical and orange direct exchange, and dashed lines mark their maxima. 
+
+6.4. Tree-Aware Indexer Performance 
+
+We compare the tree-aware indexer (Section 5) with the standard causal MSA2 indexer on real 512K-token packed rows at CP degree 64. The inputs come from trajectories covering three branching patterns: re-tokenization and two forms of context management, context compaction and image pruning. For each row, the baseline reconstructs the paths from the path masks, excludes paths that are prefixes of longer paths, and runs the standard indexer over the remaining expanded paths, whereas Tree-MSA computes each shared query once. Both use the same synthetic query and key values, and we measure the local indexer forward pass after warm-up, excluding communication and mask planning. Across all inputs, Tree-MSA speeds up the indexer forward pass by 3 .09 × (Figure 10). Re-tokenization branches repeatedly near the end of responses, so expanding the surviving paths replicates a long main-line prefix many times and yields the largest speedup (4 .41 ×), whereas context compaction and image pruning fork earlier into long continuing suffixes with a smaller shared fraction (2 .49 ×
+
+and 1 .71 ×). 0 1× 2× 3× 4× 5× Indexer forward speedup Overall Image pruning Context compaction Re-tokenization 
+
+> 3.09× 1.71× 2.49× 4.41×
+
+Figure 10 | MSA2 indexer forward speedup over expanded paths at CP degree 64, excluding com-munication and mask planning. The dashed orange line marks the 1 × expanded-path baseline, and 
+
+Overall aggregates all inputs. 
+
+> 13 Tree-MSA: Eliminating Prefix Recomputation in Production-Scale Agent RL with MiniMax Sparse Attention
+
+## 7. Conclusion 
+
+We have presented Tree-MSA, which extends prefix-tree training to long-context block-sparse attention by using block-aligned path masks as the common description of branch visibility across input packing, context parallelism, and the indexer kernel. Because shared prefixes are computed once while per-call losses and gradients remain mathematically equivalent to separate training, the savings come without changing the training objective: in agent RL of MiniMax-M3.1, the reward curve is unchanged while the training phase speeds up by 1 .31 ×.The benefit grows with the share of redundant tokens. Even on AutomationBench, where branches stem almost entirely from re-tokenization, the per-step speedup rises to 1 .77 × as longer trajectories break full-prefix merging more often. In large-scale agent RL post-training of MiniMax-M4 (MiniMax, 2026b) with MSA2 (Lai et al., 2026b) at 512K–1M context lengths, longer horizons and frequent branching across software engineering, cybersecurity, and computer-use agents remove a larger share of redundant tokens (Appendix D) and yield 1 .4×–2 .5× per-step training speedups. 
+
+## References 
+
+William Brandon, Aniruddha Nrusimha, Kevin Qian, et al. Striped Attention: Faster ring attention for causal transformers. arXiv preprint arXiv:2311.09431 , 2023. DeepSeek-AI. DeepSeek-V3.2: Pushing the frontier of open large language models. arXiv preprint arXiv:2512.02556 , 2025. Sam Ade Jacobs, Masahiro Tanaka, Chengming Zhang, et al. DeepSpeed Ulysses: System optimizations for enabling training of extreme long sequence transformer models. arXiv preprint arXiv:2309.14509 ,2023. Chenyu Jiang, Zhenkun Cai, Ye Tian, Zhen Jia, Yida Wang, and Chuan Wu. DCP: Addressing input dy-namism in long-context training via dynamic context parallelism. arXiv preprint arXiv:2510.10620 ,2025. Jordan Juravsky, Bradley Brown, Ryan Ehrlich, Daniel Y. Fu, Christopher Ré, and Azalia Mirhoseini. Hydragen: High-throughput LLM inference with shared prefixes. arXiv preprint arXiv:2402.05099 ,2024. Xunhao Lai, Weiqi Xu, Yufeng Yang, et al. MiniMax Sparse Attention. arXiv preprint arXiv:2606.13392 ,2026a. Xunhao Lai, Vito Zhang, Yufeng Yang, et al. MiniMax Sparse Attention 2: Hardware-efficient long-context modeling at frontier scale. arXiv preprint arXiv:2612.07395 , 2026b. Dacheng Li, Rulin Shao, Anze Xie, et al. DistFlashAttn: Distributed memory-efficient attention for long-context LLMs training. arXiv preprint arXiv:2310.03294 , 2023. Pengbo Li, Feiyuan Zhang, Guangming Sheng, et al. PrefixFlow: Training-time KV caching for schedule-level prefix reuse in LLM RL training. arXiv preprint arXiv:2606.01143 , 2026. Wenxuan Li, Chengruidong Zhang, Huiqiang Jiang, Yucheng Li, Yuqing Yang, and Lili Qiu. MTrain-ing: Distributed dynamic sparse attention for efficient ultra-long context training. arXiv preprint arXiv:2510.18830 , 2025. Hao Liu, Matei Zaharia, and Pieter Abbeel. Ring Attention with blockwise transformers for near-infinite context. In International Conference on Learning Representations , 2024. 
+
+> 14 Tree-MSA: Eliminating Prefix Recomputation in Production-Scale Agent RL with MiniMax Sparse Attention
+
+Zikang Liu, Tongtian Yue, Yepeng Tang, et al. Prefix Grouper: Efficient GRPO training through shared-prefix forward. arXiv preprint arXiv:2506.05433 , 2025. Boyuan Meng, Peihua Bao, Hong Liu, et al. HARTS: A prefix-sharing training system for agentic RL with hybrid-attention models. arXiv preprint arXiv:2608.28158 , 2026. MiniMax. Forge: Scalable agent RL framework and algorithm. Technical blog, 2026a. https: //huggingface.co/blog/MiniMax-AI/forge-scalable-agent-rl-framework-and-algorithm .MiniMax. MiniMax-M4: Scaling model intelligence under compute constraints. Technical report, 2026b. https://github.com/MiniMax-AI/MiniMax-M4 .Guangming Sheng, Chi Zhang, Zilingfeng Ye, et al. HybridFlow: A flexible and efficient RLHF framework. In Proceedings of the Twentieth European Conference on Computer Systems (EuroSys) ,2025. Daniel Shepard and Robin Salimans. AutomationBench. arXiv preprint arXiv:2604.18934 , 2026. Zewei Tao and Yunpeng Huang. MagiAttention: A distributed attention towards linear scalability for ultra-long context, heterogeneous mask training. Technical blog and software, 2025. https: //sandai-org.github.io/MagiAttention/blog/ .Jinghui Wang, Shaojie Wang, Yinghan Cui, et al. Tree Training: Accelerating agentic LLMs training via shared prefix reuse. arXiv preprint arXiv:2511.00413 , 2025a. Zheng Wang, Anna Cai, Xinfeng Xie, et al. WLB-LLM: Workload-balanced 4D parallelism for large language model training. arXiv preprint arXiv:2503.17924 , 2025b. Zihan Wang, Kangrui Wang, Qineng Wang, et al. RAGEN: Understanding self-evolution in LLM agents via multi-turn reinforcement learning. arXiv preprint arXiv:2504.20073 , 2025c. Jinwei Yao, Kaiqi Chen, Kexun Zhang, et al. DeFT: Decoding with flash tree-attention for efficient tree-structured LLM inference. In International Conference on Learning Representations , 2025. Mianjie Yu, Zizhao Mo, Huanyu Qu, et al. psRL: Efficient training for agentic AI via training-time prefix sharing. arXiv preprint arXiv:2608.25683 , 2026. Jingyang Yuan, Huazuo Gao, Damai Dai, et al. Native sparse attention: Hardware-aligned and natively trainable sparse attention. In Proceedings of the 63rd Annual Meeting of the Association for Computational Linguistics (ACL) , pages 23078–23097, 2025. Lianmin Zheng, Liangsheng Yin, Zhiqiang Xie, et al. SGLang: Efficient execution of structured language model programs. In Advances in Neural Information Processing Systems , volume 37, 2024. 
+
+> 15 Tree-MSA: Eliminating Prefix Recomputation in Production-Scale Agent RL with MiniMax Sparse Attention
+
+## A. Worked Example of Tree Flattening and Loss Recovery 
+
+Consider the four paths remaining after full-prefix merging: 
+
+𝑃 1 = ( 𝐴, 𝐵 ), 𝑃 2 = ( 𝐴, 𝐶, 𝐷 ), 𝑃 3 = ( 𝐴, 𝐶, 𝐸, 𝐹 ), 𝑃 4 = ( 𝐴, 𝐶, 𝐸, 𝐺, 𝐻 ),
+
+where each letter denotes a block of length 𝑏 and identical letters denote shareable blocks (Figures 3a and 6a). At every fork, the main-line child has the larger subtree, so the heavy-first DFS yields the layout ( 𝐴, 𝐶, 𝐸, 𝐺, 𝐻, 𝐹, 𝐷, 𝐵 ), which reduces storage from 14 𝑏 to 8 𝑏 . Table 3 lists the physical offset in the flattened tensor, the logical position on the path, and the visible intervals of each block. Table 3 | Layout and path masks of the example tree. Positions start from zero, intervals are half-open, and earlier queries within a block truncate the last interval at their own position. Block Physical start Logical start Visible K intervals of the last query 
+
+𝐴 0 0 [0, 𝑏 )
+
+𝐶 𝑏 𝑏 [0, 2𝑏 )
+
+𝐸 2𝑏 2𝑏 [0, 3𝑏 )
+
+𝐺 3𝑏 3𝑏 [0, 4𝑏 )
+
+𝐻 4𝑏 4𝑏 [0, 5𝑏 )
+
+𝐹 5𝑏 3𝑏 [0, 3𝑏 ) ∪ [ 5𝑏, 6𝑏 )
+
+𝐷 6𝑏 2𝑏 [0, 2𝑏 ) ∪ [ 6𝑏, 7𝑏 )
+
+𝐵 7𝑏 𝑏 [0, 𝑏 ) ∪ [ 7𝑏, 8𝑏 )
+
+For loss recovery, consider a call on 𝑃 3 with a prompt of length 3 𝑏 and a response of length 𝑏 . Its response is predicted at logical positions [3𝑏 − 1, 4𝑏 − 1), so 𝜙 maps them to the physical intervals 
+
+[3𝑏 − 1, 3𝑏 ) and [5𝑏, 6𝑏 − 1) in order. 
+
+## B. Implementation Details 
+
+B.1. Prefix Matching and Alignment 
+
+In multimodal inputs, distinct images share the same placeholder token id, so images are compared by identity, span, and feature positions rather than by placeholder tokens. The matched prefix is truncated to a multiple of the KV block size (128 tokens in MSA (Lai et al., 2026a); 16 tokens in MSA2 (Lai et al., 2026b)). A trailing partial block is padded; padding counts toward the row capacity 
+
+𝑀 but is neither a query nor visible history, and it does not advance position ids. 
+
+B.2. Capacity-Aware Grouping Algorithm 
+
+Algorithm 1 assumes that every original path fits within 𝑀 on its own. For a path 𝑃 with valid length 
+
+ℓ(𝑃 ), its aligned length is 𝑎 (𝑃 ) = 𝑏 ⌈ℓ(𝑃 )/ 𝑏 ⌉, and adding it to a group costs 𝑎 (𝑃 ) − 𝑝 (𝑃 ), where 𝑝 (𝑃 ) is the block-aligned prefix length shared with the preceding path in the group (0 for the first path). In the example of Figure 3, heavy-first grouping stores 9 𝑏 in total and replicates only 𝐴 , whereas insertion-order grouping stores 11 𝑏 and replicates 𝐴 , 𝐶 , and 𝐸 .
+
+> 16 Tree-MSA: Eliminating Prefix Recomputation in Production-Scale Agent RL with MiniMax Sparse Attention
+
+Algorithm 1 Partitioning a shared tree by additional storage 
+
+Require: Path set P after full-prefix merging, capacity 𝑀 , alignment granularity 𝑏  
+
+> 1:
+
+G ← [ ] , 𝐺 ← [ ] , 𝑢 ← 0 
+
+> 2:
+
+for each path 𝑃 and shared prefix length 𝑝 in heavy-first DFS order do   
+
+> 3: 𝑎
+
+← 𝑏 ⌈ℓ(𝑃 )/ 𝑏 ⌉ 
+
+> 4:
+
+if 𝐺 ≠ ∅ and 𝑢 + 𝑎 − 𝑝 > 𝑀 then  
+
+> 5:
+
+append 𝐺 to G; 𝐺 ← [ ] , 𝑢 ← 0, 𝑝 ← 0 
+
+> 6:
+
+end if  
+
+> 7:
+
+append (𝑃, 𝑝 ) to 𝐺 ; 𝑢 ← 𝑢 + 𝑎 − 𝑝  
+
+> 8:
+
+end for  
+
+> 9:
+
+append 𝐺 to G if it is non-empty  
+
+> 10:
+
+for each group 𝐺 ∈ G do  
+
+> 11:
+
+if the tree was split, rebuild the tree from the paths in 𝐺 and rerun the heavy-first DFS  
+
+> 12:
+
+write new suffixes according to prefix reuse and build the path-to-storage mapping  
+
+> 13:
+
+end for  
+
+> 14:
+
+return the shared input and path mapping of each group 
+
+## C. Experimental Configuration 
+
+C.1. Capacity-Aware Packing 
+
+Both inputs build block-aligned prefix trees as in Section 3.1 and use the same row capacity as the end-to-end runs. Re-tokenization inputs come from multi-turn trajectories where divergences arise near the end of responses, and context-management inputs come from trajectories where pruning older observations changes earlier history before a multi-turn working phase. Path grouping follows Algorithm 1 under three DFS traversal orders: insertion order visits children in the order of the first call reaching each branch, deepest-first visits the child with the longest path first, and heavy-first visits the child with the largest block count first, breaking ties by depth and then insertion order. Replicated averages the extra tokens added by splitting over all trees whose unsplit storage exceeds the row capacity, and Share divides the total replicated tokens across split trees by their unsplit storage. 
+
+C.2. Context Parallelism Ablation 
+
+The ablation replays a fixed input on a reduced-layer version of MiniMax-M3.1 with a zero learning rate, so every step processes the same input with the same weights. All GPUs of a CP group synchronize after the MoE layers and before every MSA call, so stragglers in expert parallelism are not counted as MSA time. The first and last microbatch of each step overlap with other phases of training and are excluded. Indexer max/mean is the indexer time of the slowest GPU divided by the mean over the CP group. Cross-node history counts the tokens that one CP group sends between nodes, averaged over the microbatches of a step. Pure communication time is the time of each transfer when it does not overlap with computation. 
+
+## D. Workload Redundancy Statistics 
+
+On saved rollouts of agent RL training, we order the trainable calls of each trajectory by turn, apply full-prefix merging, and insert the remaining sequences into a prefix tree. Each shared prefix is 
+
+> 17 Tree-MSA: Eliminating Prefix Recomputation in Production-Scale Agent RL with MiniMax Sparse Attention
+
+attributed to the cause of its first differing token under three categories. Re-tokenization covers alternative BPE splits, Unicode normalization, and chat or tool-call template serialization. Context management covers pruning or compacting older screenshots, tool outputs, reasoning, or earlier turns. Retries and rewrites cover turns rolled back after validation errors or step limits, request retries, and harness normalization of tool arguments. Table 4 reports a late training iteration of eight representative workloads. Table 4 | Training tokens removed by prefix sharing on representative agent RL workloads. Values are percentages of the full-prefix-merged training tokens, each divergence is attributed to its first differing token, and Turns is the median number of model calls per trajectory. Removed tokens (%) Workload Turns Total Re-tokenization Context mgmt. Retries & rewrites Enterprise workflows 21 52.9 52.2 – 0.7 Repository debugging 170 66.5 65.6 0.2 0.7 Terminal engineering 111 76.6 72.7 – 3.9 Scientific computing 103 83.4 68.5 – 14.9 Vulnerability auditing 76 64.6 34.9 1.2 28.5 Deep research 176 54.8 41.4 1.4 12.0 Log investigation 118 24.7 24.4 0.3 –Computer use 128 32.5 10.4 22.1 –Re-tokenization dominates in coding and terminal workloads, and its share grows with response length rather than turn count alone: log investigation has short responses and removes 24.4% through re-tokenization across 118 turns, whereas long-reasoning terminal and scientific tasks remove 68.5–72.7%. Retries and rewrites account for 12.0–28.5% in workloads whose harnesses roll back rejected turns or normalize tool arguments such as shell commands. In computer use, sliding-window screenshot pruning removes 22.1% of tokens.

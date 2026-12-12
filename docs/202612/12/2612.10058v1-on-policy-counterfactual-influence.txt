@@ -1,0 +1,3604 @@
+Title: On-Policy Counterfactual Influence
+
+URL Source: https://arxiv.org/pdf/2612.10058v1
+
+Published Time: Fri, 11 Dec 2026 17:24:30 GMT
+
+Number of Pages: 32
+
+Markdown Content:
+# On-Policy Counterfactual Influence 
+
+Rhys Gould ∗ Yaowen Ye ∗ Stuart Russell Jacob Steinhardt 
+
+University of California, Berkeley 
+
+{rhys_gould, elwin, russell, jsteinhardt}@berkeley.edu 
+
+## Abstract 
+
+On-policy training plays an important role in modern machine learning, especially in reinforcement learning (RL) for language models. However, quantifying how training data influences the policy’s behavior is difficult in on-policy settings: one must account for the cascading effect by which a training event affects its immediate policy update, which in turn affects future action samples, which further affects future policy updates, and so on. Attribution methods developed for off-policy and supervised learning (e.g. influence functions) do not account for such 
+
+policy-data interaction , and can therefore fail in on-policy settings. In this work, we formalize the problem of attributing behaviors to individual training events in the on-policy setting. We derive an influence measure that accounts for policy-data interaction while also being tractable to compute in practical training setups (e.g. LM finetuning) and for realistic optimizers (e.g. AdamW) at a cost that scales linearly in the total number of training events. Empirically, our influence measure accurately predicts the true effect of ablating specific events during RL, while traditional methods fail to do so. Further, we show that this influence accurately identifies helpful and harmful RL training events, allowing us to improve performance via influence-weighted retraining. Overall, we show that accounting for policy-data interaction is both necessary and tractable, allowing for principled training intervention in modern RL pipelines. 
+
+## 1 Introduction 
+
+On-policy training methods have become central to modern machine learning, most prominently in the setting of reinforcement learning (RL) where on-policy algorithms such as REINFORCE (Williams, 1992) and its modern extensions PPO (Schulman et al., 2017) and GRPO (Shao et al., 2024) are commonly used. These methods can produce highly capable and complex policies, from superhuman game players (Silver et al., 2017; Vinyals et al., 2019; OpenAI et al., 2019) to language-based reasoners (OpenAI, 2024; Guo et al., 2025), however, explaining their behaviors is challenging. One approach towards grounded explanation is to trace a policy’s behavior back to the training data 
+
+that produced it. Understanding this relationship between training data and policy behavior would then allow for reliably steering learned behavior by intervening on the training data itself. In the on-policy setting, attributing a policy’s behavior to training data is particularly hard due to 
+
+policy-data interaction : removing a data point alters the policy, causing different actions to be chosen by the policy in future rollouts, which in turn affects future policy updates, resulting in further changes to the policy, and so on. Existing methods for training data attribution in off-policy and supervised learning settings (Koh and Liang, 2017; Hara et al., 2019; Pruthi et al., 2020; Park et al., 2023) do not explicitly account for policy-data interaction, often assuming that the training data distribution is fixed under data point removal. Recent work has begun extending these methods to on-policy RL settings (Li et al., 2024; Hu et al., 2025), however these adaptations inherit the same assumption of a fixed data distribution, missing policy-data interaction.         
+
+> ∗Equal contribution. 40th Conference on Neural Information Processing Systems (NeurIPS 2026). arXiv:2612.10058v1 [cs.LG] 6 Dec 2026 1. On-policy training
+> The policy observes states and takes actions, receiving rewards for updating the policy.
+> sar
+> state action reward
+> πθ
+> (a) receive state
+> (b) sample from policy
+> (c) update policy
+> training events
+> 2. Attribute training events
+> Attribution scores each training event’s influ-ence towards the expected reward of the final policy. training step
+> -0.01 0.00 0.01 0.02
+> counterfactual influence
+> ↑
+> upweight positive events downweight negative events
+> ↓
+> 3. Run weighted retraining
+> Weighting events by influence scores during retraining pro-duces a new final policy.
+> Final policy performance
+> Weighted retraining improves the performance of the final policy, outperforming the baseline of randomly shuffled influence scores. original training run influence-based reweighting random reweighting
+> -2.5 -2.0 -1.5
+> expected reward
+> +0.39 reward
+
+Figure 1: A demonstration of how on-policy counterfactual influence can be used to attribute helpful and harmful training events during reinforcement learning, allowing us to improve performance under influence-weighted retraining (blue) compared to the original training run (orange). We compare with a random reweighting baseline that uses randomly shuffled influence scores (grey). In this environment (Section 5.1), the highest possible expected reward is 0. In this work, we present a framework for training data attribution that accounts for policy-data interaction in on-policy training. We define the counterfactual influence of a training event on a target metric as the change in the metric induced by removing that event’s gradient contribution, and derive a first-order approximation that decomposes the effect of an event’s removal through two indirect pathways: (a) changes to the future loss landscape (the focus of past attribution methods), and (b) changes to the future data distribution, describing policy-data interaction. Further, we show that the influences of all events in a given training run can be computed together at a cost linear in the total number of training events, including for typical deep learning optimizers (e.g., AdamW). Our contributions can be summarized as follows: 1. We define the counterfactual influence of an individual training event under on-policy training (Definition 1), and derive a tractable first-order approximation (Propositions 1 and 2) that captures policy-data interaction effects, neglected by past attribution methods. 2. We provide an O(KB ) algorithm (Algorithm 1) for computing the counterfactual influence across all training events in a run with K update steps and per-step batch size B.3. We empirically validate our framework in a linear MDP setup, showing that the counterfactual influence accurately predicts the true effect of removing specific training events, and allows for improving final performance via influence-weighted retraining. 4. We present results for RL finetuning of language models, showing that counterfactual influence identifies the training task most important for performance on a held-out task more often than baselines, and that influence-based reweighting improves GSM8K accuracy under partially corrupted rewards (from 60 .2% to 70 .4% , against at most 69 .2% for baselines). Our code is available at https://github.com/r-gould/on-policy-influence .
+
+## 2 Background 
+
+We consider training a policy via on-policy gradient descent, starting from initial parameters θ(0) ∈
+
+Rp and updating according to: 
+
+θ(k) := θ(k−1) − η Eτ ∼pθ(k−1) [∇θ L(θ(k−1) , τ )] (1) for update step k, with k = 1 , . . . , K and final parameter θ(K). Here η denotes the learning rate, 
+
+L(θ, τ ) is a twice-differentiable (with respect to θ) loss, and τ = ( s1, a 1, . . . , s H , a H ) ∼ pθ is a trajectory with length H sampled under the policy θ interacting with the environment, described by 
+
+pθ (τ ) = p(s1) QHt=1 πθ (at|s1: t, a 1: t−1) p(st+1 |s1: t, a 1: t) where st is the observed state and at is the action at environment step t. We will use the shorthand πθ (τ ) ≡ QHt=1 πθ (at|ht) and assume that the trajectory τ contains other information relevant to the loss L(θ, τ ), such as rewards (r1, . . . , r H ).We refer to the step-trajectory pair (k, τ ) as an event .2parameter 
+
+θ
+
+> reused
+> −τ
+> resampled
+
+θ(K)
+
+θ(K)                  
+
+> −(k,τ )
+> point of ablation
+> (remove τ’s gradient contribution from update step k)
+> original training run ablate τbut reuse original data (the off-policy counterfactual) ablate τbut sample new data (the on-policy counterfactual)
+> policy-data interaction gap
+> · · · k−2k−1kk+1 · · · K
+
+update step 
+
+Figure 2: Counterfactual training dynamics under the removal of τ ’s contribution at update step k. The off-policy counterfactual (red) approximates the true counterfactual by reusing data from the original training run after update step k, while the on-policy counterfactual (blue) samples new data, recovering the true counterfactual. Our analysis in Section 3 will be agnostic to the choice of loss L(θ, τ ); it could equally describe GRPO (Shao et al., 2024), PPO (Schulman et al., 2017), or non-RL methods such as on-policy distillation (Agarwal et al., 2024) and DAgger (Ross et al., 2011). We provide some typical choices for L in Appendix A, including KL and entropy regularization, and in Appendix D we extend our formalism to PPO-style multi-epoch training with clipped importance ratios, as well as to repeated prompts and prompt curricula. For simplicity, Eq. (1) has assumed gradient descent as our optimizer; our analysis will apply equally to more complicated optimizers, including AdamW, as we will demonstrate. For practical training, the expectation in Eq. (1) would typically be approximated as 
+
+Eτ ∼pθ(k−1) [∇θ L(θ(k−1) , τ )] ≈ 1
+
+> |B(k)|
+
+P  
+
+> τ∈B(k)
+
+∇θ L(θ(k−1) , τ ) for some batch of trajectories B(k)
+
+sampled under the policy θ(k−1) . We will return to this batch approximation by the end of Section 3, but otherwise we will work with Eq. (1) as it makes the on-policy sampling mechanism explicit. 
+
+## 3 Counterfactual Influence 
+
+In this section, we define the counterfactual influence of a training event (Section 3.1), derive a tractable approximation of this influence that captures policy-data interaction (Section 3.2), and show that this approximation recovers existing attribution methods as special cases (Section 3.3). 
+
+3.1 Defining the counterfactual influence 
+
+To attribute a policy’s behavior to individual training events, we consider a counterfactual: How would the final parameter θ(K) change if we removed the gradient contribution of trajectory τ at update step k and continued training from that point forward? 
+
+More formally, let θ(K)  
+
+> −(k,τ )
+
+be the final set of parameters obtained by updating the policy as normal (via Eq. (1)) until update step k − 1, then removing the gradient contribution for τ from update step 
+
+k – causing a shift θ(k) → θ′(k) in the policy – and finally continuing training as normal from that point (Figure 2). This yields the following definition of counterfactual influence :
+
+Definition 1. For some scalar metric f (θ) ∈ R of interest, the counterfactual influence of event 
+
+(k, τ ) on metric f (θ) at reference step K ≥ k is defined as: 
+
+I(K) 
+
+> f
+
+(k, τ ) := f (θ(K)) − f (θ(K) 
+
+> −(k,τ )
+
+).
+
+We take the function f : Rp → R to describe some target behavior we wish to attribute, with large values of f (θ) corresponding to the policy θ strongly exhibiting this target behavior (i.e., a positive influence I(K) 
+
+> f
+
+(k, τ ) > 0 corresponds to event (k, τ ) being helpful for learning f ). 
+
+Weighting gradients. It will be useful to consider a continuously parameterized version of the counterfactual parameter θ(K) 
+
+> −(k,τ )
+
+: instead of zeroing out the gradient contribution for τ , we consider 3multiplying its gradient by a scalar α ∈ [0 , 1] . Namely, setting α = 1 leaves the trajectory unchanged at θ(K), while setting α = 0 recovers θ(K) 
+
+> −(k,τ )
+
+. We let θ(K) 
+
+> −(k,τ )
+
+(α) denote this continuous variant. 
+
+3.2 Computing the counterfactual influence 
+
+Computing I(K) 
+
+> f
+
+(k, τ ) directly requires retraining from step k after removing τ ’s gradient contribu-tion, which is clearly prohibitive: each event requires its own training run. To avoid this cost, similarly to past attribution work (Section 4), we make a first-order approximation I(K) 
+
+> f
+
+(k, τ ) ≈ I(K) 
+
+> f
+
+(k, τ ):
+
+Definition 2. The first-order counterfactual influence of event (k, τ ) on metric f (θ) at reference step K ≥ k is defined as: 
+
+I(K) 
+
+> f
+
+(k, τ ) := 
+
+D
+
+∇θ f (θ(K)), ddα θ(K) 
+
+> −(k,τ )
+
+(α) α=1 
+
+E
+
+.
+
+This quantity estimates how much the metric f would change if we decreased τ ’s gradient weighting from its usual value α = 1 down to α = 0 (the full removal). 2 We next develop a method for tractably computing the first-order counterfactual influence I(K) 
+
+> f
+
+(k, τ ) for all events (k, τ ) in a given training run. For simplicity, we start with gradient descent (Eq. (1)) and later extend to AdamW. 
+
+Proposition 1. For on-policy learning with loss function L and gradient descent updates (Eq. (1) ), the first-order counterfactual influence can be written as: 
+
+I(K) 
+
+> f
+
+(k, τ ) = −ηp θ(k−1) (τ )
+
+D
+
+∇θ f (θ(K)), JK:k+1 ∇θ L(θ(k−1) , τ )
+
+E
+
+,
+
+defining JK:k+1 := JK JK−1 · · · Jk+1 , Jt := I − η(H(t) + Π(t))
+
+where H is the loss Hessian and Π is the covariance between the score function and policy gradient: 
+
+H(t) := Eτ ′∼pθ(t−1) [∇2 
+
+> θ
+
+L(θ(t−1) , τ ′)] ,
+
+Π(t) := Eτ ′∼pθ(t−1) [∇θ L(θ(t−1) , τ ′)∇θ log πθ(t−1) (τ ′)T ]
+
+The proof is given in Appendix C.1. To gain some intuition for this result, if we replace JK:k+1 with the identity matrix, we obtain the direct influence Df :
+
+Df (k, τ ) := −ηp θ(k−1) (τ )
+
+D
+
+∇θ L(θ(k−1) , τ ), ∇θ f (θ(K))
+
+E
+
+. (2) The direct influence Df is a measure of how much the immediate policy update ∇θ L increases the metric f . As a result, the direct influence neglects the non-immediate , indirect consequences of how the immediate policy update (a) changes the loss landscape for future updates, and (b) changes future sampled trajectories, which are then used in future policy updates ( policy-data interaction ). The matrices H(t) and Π(t) defined in Proposition 1 respectively capture these indirect effects (a) and (b). In particular, setting H(t) = 0 corresponds to evaluating the step-k loss gradients ∇θ L at the original run’s step-k parameter in the counterfactual run, while setting Π(t) = 0 corresponds to reusing the original run’s trajectories τ in the counterfactual run, as visualized in Figure 2. 
+
+Interpreting the role of Π. The indirect effects captured by H have been considered by past work (discussed in Section 4), whereas the policy-data interaction effects captured by Π are unique to on-policy training and have not been the focus of previous attribution work. To interpret these effects more explicitly, we will briefly isolate Π’s contribution by setting H(t) = 0 for all t.
+
+Corollary 1. For on-policy learning with loss function L and gradient descent updates (Eq. (1) ), when H(t) = 0 for all t, the first-order counterfactual influence reduces to a recursive relation: 
+
+I(K) 
+
+> f
+
+(k, τ ) = Df (k, τ ) + 
+
+> K
+
+X
+
+> k′=k+1
+
+Eτ ′∼pθ(k′−1) [s(k, τ ; k′, τ ′) I(K) 
+
+> f
+
+(k′, τ ′)] (3) 
+
+where Df is the direct influence (Eq. (2) ) and s is defined by: 
+
+s(k, τ ; k′, τ ′) := −ηp θ(k−1) (τ )
+
+D
+
+∇θ L(θ(k−1) , τ ), ∇θ log πθ(k′−1) (τ ′)
+
+E
+
+quantifying how much the immediate policy update ∇θ L for (k, τ ) makes future trajectory τ ′ more likely under policy θ(k′−1) .
+
+> 2We discuss the validity of this approximation further in Appendix H.
+
+4Eq. (3) tells us that an event’s influence is the sum of (i) its own immediate effect on the metric f , and (ii) the influences of all future events whose likelihood it amplified or suppressed, weighted by the amplification measure s. This second point tells us that Π implements a form of credit assignment ,with earlier events taking credit (or blame) for later events they helped cause or suppress. To illustrate the importance of Π’s credit assignment role, consider a training setup where a strategy (e.g., a specific reasoning style, or a way to exploit the reward function) is discovered at some event (k∗, τ ∗), and then subsequently exploited for the rest of training. Since the exploitation events 
+
+(k, τ ) make use of the strategy discovered by (k∗, τ ∗), the amplification score s(k∗, τ ∗; k, τ ) will be positive, causing the discovery event to take credit for these later exploitations. With many exploitation events, the discovery event accumulates credit for all of them, giving I(K) 
+
+> f
+
+(k∗, τ ∗) asystematically larger value than any individual exploitation’s influence I(K) 
+
+> f
+
+(k, τ ). An attribution method that includes Π’s effect therefore tends to attribute the strategy to its moment of discovery, while one that ignores this effect tends to attribute it to instances of later exploitation. We provide an empirical demonstration of this phenomenon in Appendix E. 
+
+Extending beyond gradient descent. We will now return to the general case of H̸ = 0 . In practice, training pipelines make use of adaptive optimizers (RMSprop, Adam, AdamW) rather than vanilla gradient descent (GD) as we have been considering so far. To account for this, we have the following: 
+
+Proposition 2. For on-policy learning with loss function L and updates given by a typical deep learning optimizer (GD, RMSprop, Adam, AdamW), the first-order counterfactual influence is: 
+
+I(K) 
+
+> f
+
+(k, τ ) = pθ(k−1) (τ )
+
+D
+
+c(K) 
+
+> k
+
+(f ), ∇θ L(θ(k−1) , τ )
+
+E
+
+where c(K) 
+
+> k
+
+(f ) ∈ Rp is defined recursively by: 
+
+c(K) 
+
+> k
+
+(f ) = −S(K) 
+
+> k
+
+∇θ f (θ(K)) −
+
+> K
+
+X
+
+> k′=k+1
+
+S(k′−1)  
+
+> k
+
+(H(k′) + Π(k′))T c(K) 
+
+> k′
+
+(f ) (4) 
+
+for a diagonal matrix S(t) 
+
+> k
+
+determined by the optimizer ( S(t) 
+
+> k
+
+= η I in the case of gradient descent), and where the matrices H(t) and Π(t) are as defined in Proposition 1. 
+
+The proof is given in Appendix B. Intuitively, S(t) 
+
+> k
+
+captures how a gradient perturbation at step 
+
+k propagates through an optimizer’s internal operations (e.g., momentum, weight decay, adaptive scaling) to affect the parameters at step t. This effect is separate from the loss landscape effects H(t)
+
+and trajectory effects Π(t) we have already discussed, and only becomes relevant when we consider optimizers beyond vanilla gradient descent. The general form for S(t) 
+
+> k
+
+can be found in Appendix B. Past work has not characterized S(t) 
+
+> k
+
+beyond gradient descent, as we discuss further in Section 4. 
+
+Practical approximations. Before converting Proposition 2 into a tractable algorithm for computing influences I(K) 
+
+> f
+
+(k, τ ), we will first make some practical approximations. For a collection of batches 
+
+B(1) , . . . , B (K), we will approximate I(K) 
+
+> f
+
+(k, τ ) ≈ ˆI(K) 
+
+> f
+
+(k, τ ), defining the batch-approximated 
+
+influence ˆI(K) 
+
+> f
+
+(k, τ ) := 1 
+
+> |B(k)|
+
+⟨ˆc(K) 
+
+> k
+
+(f ), ∇θ L(θ(k−1) , τ )⟩ for each k = 1 , . . . , K and τ ∈ B(k).Here, ˆc(K) 
+
+> k
+
+(f ) is defined analogously to c(K) 
+
+> k
+
+(f ) (Eq. (4)) but replacing all instances of H(k′), Π(k′)
+
+with their Monte-Carlo approximations ˆH(k′), ˆΠ(k′) based on trajectories sampled from B(k′).
+
+Algorithm for computing ˆI(K) 
+
+> f
+
+(k, τ ). Since AdamW (Loshchilov and Hutter, 2019) is the most widely used optimizer in modern machine learning, we will focus on computing ˆI(K) 
+
+> f
+
+(k, τ ) in the AdamW case. Recall that AdamW maintains first-order and second-order moments m(k) and v(k) of past gradients (with decay parameters β1, β 2), and applies decoupled weight decay λ at each update step k with learning rate η(k). Proposition 2 lets us establish a tractable algorithm for computing the full set of influences ( ˆI(K) 
+
+> f
+
+(k, τ ) : k ∈ [K], τ ∈ B(k)) in the AdamW case, requiring O(KB )
+
+Hessian-vector products. We present this algorithm in Algorithm 1 (see Appendix B for its derivation, and Appendix G for its measured cost). 5Algorithm 1: Computing first-order counterfactual influences ˆI(K) 
+
+> f
+
+(k, τ ) for AdamW. 
+
+Input: Batches (B(k))Kk=1 ; metric f (θ); loss L(θ, τ ); optimizer state 
+
+( ˆ m(k), ˆv(k), ˆg(k), η (k))Kk=1 ; parameters (θ(k))Kk=0 ; AdamW hyperparameters λ, β 1, β 2, ϵ .
+
+Output: ( ˆI(K) 
+
+> f
+
+(k, τ ) : k ∈ [K], τ ∈ B(k))
+
+x, y, z, c ← 0
+
+for k = K, K − 1, . . . , 1 do if k = K then 
+
+z ← η(K) ∇θ f (θ(K))
+
+else 
+
+z ← η(k)(1 − η(k+1) λ)
+
+η(k+1) z + η(k)  ˆH(k+1) + ˆΠ(k+1) T c // Hessian-vector product 
+
+x ← β1 x + 1 − β1
+
+1 − βk
+
+> 1
+
+1
+
+p
+
+ˆv(k) + ϵ
+
+⊙ z, y ← β2 y + 1 − β2
+
+1 − βk
+
+> 2
+
+ˆm(k) ⊙ 1[ˆ v(k)̸ = 0] (
+
+p
+
+ˆv(k) + ϵ)2
+
+p
+
+ˆv(k) ⊙ zc ← − x + ˆ g(k) ⊙ y
+
+ˆI(K) 
+
+> f
+
+(k, τ ) ← | B(k)|−1 c, ∇θ L(θ(k−1) , τ ) for each τ ∈ B(k)
+
+3.3 Methods and baselines 
+
+To position our framework relative to past work, we will use the notation IX (k, τ ) to denote method X’s attribution measure writing IONPOL (k, τ ) := ˆI(K) 
+
+> f
+
+(k, τ ) for our method (as computed by Algorithm 1). We can see that a number of past methods emerge as special cases of our framework: 3
+
+Direct effect. If we set ˆH(t) = ˆΠ(t) = 0 for all t, we recover the direct effect Eq. (2): 
+
+IDIRECT (k, τ ) := ˆI(K) 
+
+> f
+
+(k, τ )| ˆH= ˆΠ=0 = − ηB
+
+D
+
+∇θ L(θ(k−1) , τ ), ∇θ f (θ(K))
+
+E
+
+(5) 
+
+TracIn. Considering the direct effect at a final checkpoint of K = k − 1 for event (k, τ ) recovers TracIn (Pruthi et al., 2020): 
+
+ITRAC IN (k, τ ) := ˆI(k−1)  
+
+> f
+
+(k, τ )| ˆH= ˆΠ=0 = − ηB
+
+D
+
+∇θ L(θ(k−1) , τ ), ∇θ f (θ(k−1) )
+
+E
+
+(6) where we note that f is being evaluated at θ(k−1) rather than at the final training parameter θ(K).
+
+Off-policy counterfactual. Setting only ˆΠ(t) = 0 , we recover unrolling-based attribution methods for off-policy and supervised learning: 
+
+IOFF POL (k, τ ) := ˆI(K) 
+
+> f
+
+(k, τ )| ˆΠ=0 
+
+matching the measure considered by SGD-Influence (Hara et al., 2019) and data value embedding (Wang et al., 2024), and approximated by SOURCE (Bae et al., 2024). These methods were derived for gradient descent; through Algorithm 1, IOFF POL extends off-policy unrolling to AdamW, so in our AdamW experiments it is itself a new method, differing from IONPOL only in omitting ˆΠ.
+
+Influence functions. Influence functions (Koh and Liang, 2017) predict the leave-one-out effect by: 
+
+IIF (k, τ ) := − ηB
+
+D
+
+∇θ f (θ(K)), ˜H(θ(K))−1∇θ L(θ(K), τ )
+
+E
+
+defining ˜H(θ) := ∇2 
+
+> θ
+
+L(θ) + λ I where L(θ) := 1
+
+> KB
+
+PKk=1 
+
+P  
+
+> τ∈B(k)
+
+L(θ, τ ), for a damping coefficient λ.4 This corresponds to replacing JK:k+1 with ˜H(θ(K))−1 in Proposition 1. 
+
+> 3We briefly assume our optimizer to be vanilla gradient descent (Eq. (1)) to match the settings of past work.
+> 4We discuss the experimental details for this baseline further in Appendix F.
+
+6−0.01 0.00 0.01 0.02 
+
+predicted influence Ii               
+
+> −0.03
+> −0.02
+> −0.01 0.00 0.01
+> ablative effect  ∆ fi
+> r= + 0.98, ρ= + 0.97
+> r= + 0.74, ρ= + 0.83
+> r= + 0.71, ρ= + 0.80
+> r= + 0.80, ρ= + 0.83
+> r= + 0.73, ρ= + 0.76
+
+Predicted vs true ablative effect  
+
+> IDIRECT
+> ITRAC IN
+> IIF
+> IONPOL (ours)
+> IOFF POL
+> 0.00.51.0
+> magnitude precision@ k
+
+Top-k identification accuracy       
+
+> IDIRECT
+> ITRAC IN
+> IIF
+> IONPOL (ours)
+> IOFF POL
+> 50 100 150 200 250 300
+
+top-k by |Ii|
+
+> 0.51.0
+> sign precision@ k
+
+Figure 3: Predictive accuracy across attribution methods in the linear MDP. Left: Scatter of empirical per-state ablation impact ∆fi vs. per-state influence Ii 
+
+> X
+
+for each method X. Right (top): 
+
+Fraction of each method’s top-k (ranked by |Ii 
+
+> X
+
+|) overlap with the top-k states ranked by |∆fi|. Right (bottom): Within each method’s top-k (ranked by |Ii 
+
+> X
+
+|), the fraction of Ii 
+
+> X
+
+with signs that correctly match the sign of −∆fi. Across all attribution methods, IONPOL agrees with −∆f most strongly. 
+
+## 4 Related Work 
+
+Training data attribution. There exists a substantive literature on training data attribution for supervised learning, most notably influence functions (Koh and Liang, 2017) and their scalable approximations (Park et al., 2023; Grosse et al., 2023; Kwon et al., 2024). However, influence functions ignore the details of the training trajectory, assuming that training converges to a unique optimal solution, which often does not hold in practice (Basu et al., 2021; Schioppa et al., 2023). 
+
+Unrolling-based attribution. Unrolling-based methods perform attribution through the training trajectory, rather than relying only on the final converged model as influence functions do. TracIn (Pruthi et al., 2020) approximates the influence of a data point x by summing the per-step gradient inner products ⟨∇ θ L(θk, x ), ∇θ f (θk)⟩ across all occurrences k of the data point over training, capturing immediate contributions of the data point but ignoring how the data point influences the future parameter trajectory. SGD-Influence (Hara et al., 2019), data value embedding (Wang et al., 2024), and SOURCE (Bae et al., 2024) all extend TracIn by tracking how each data point’s gradient propagates through the training trajectory, accounting for indirect changes to the loss landscape captured by H. Most related to our framework is Wang et al. (2024), which derives an O(KB )
+
+algorithm that accounts for the propagation effect of H in the gradient descent case. We extend this work in two directions: (i) we account for policy-data interaction by including the contribution of Π,and (ii) we derive an O(KB ) algorithm for typical adaptive optimizers used in practice, including AdamW, addressing the SGD restriction noted by Wang et al. (2024). 
+
+Attribution for reinforcement learning. More recently, attribution methods designed for supervised learning have been applied to RL setups. Hu et al. (2025) extends TracIn to an online RL PPO training setup, while Li et al. (2024) uses influence functions to attribute language model behavior to RLHF data. However, these methods inherit the above issues that TracIn and influence functions possess. 
+
+## 5 Experiments 
+
+In this section, we show that the on-policy counterfactual influence outperforms the baselines introduced in Section 3.3 for (a) predicting the true effects of removing specific training events, and (b) improving training via influence-based reweighting in a linear MDP setup (Section 5.1). Further, we test both (a) and (b) in LM finetuning (Section 5.2), where the on-policy counterfactual influence identifies the most influential training tasks more often than the baselines and gives the highest accuracy under influence-based reweighting. 
+
+5.1 Linear MDP experiments 
+
+We consider a linear MDP as our initial experimental setting. Here, “linear” refers to the reward, which is a linear function of the state; the policy itself is a non-linear recurrent network. This environment is simple enough to run hundreds of training seeds for quantifying ground-truth ablative effects, while also mirroring the structural properties of RL finetuning for LMs. 7Setup. Each trajectory begins with a state s ∈ Rd (analogous to a training prompt), drawn IID from a standard Gaussian and received by the policy as input. The policy then generates a sequence of H ac-tions a1, . . . , a H (analogous to chain-of-thought tokens), giving a full trajectory τ = ( s, a 1, . . . , a H ),before receiving a single outcome reward r(τ ) := PHt=1 s · wt,a t , where wt,a is a fixed scoring vector for each step-action pair. The policy πθ (at|s, a <t ) is a single-layer recurrent network with 
+
+tanh activations and hidden size 256 : the hidden state is initialized as the tanh of a linear projection of s, the previous action enters at each step through a learned 8-dimensional embedding (with a learned start embedding at t = 1 ), and a linear readout of the hidden state gives softmax logits over the actions. We use d = 4 , H = 3 , and 8 actions per step, giving a policy with 70 ,984 (≈ 71 k) parameters. All network parameters are trained to maximize r(τ ) over a fixed pool Dtrain of 320 states via GRPO, using AdamW (without weight decay) for K = 100 steps, with a peak learning rate of 
+
+η = 3 ×10 −3 cosine-decayed to 0.1% of its peak and gradient-norm clipping at 1.0. Each step uses 16 states from Dtrain with 16 rollouts per state, and advantages are centred on each rollout group’s mean reward. We will consider attributing the correctness of the policy, measured by the log-probability of taking optimal actions over a held-out evaluation pool of states Deval (disjoint from Dtrain ). Concretely, 
+
+f (θ) = Es∼D eval [PHt=1 log πθ (a∗ 
+
+> t
+
+(s)|s, a ∗
+
+> <t
+
+(s))] where a∗ 
+
+> t
+
+(s) := arg max a s · wt,a .The effect on f of ablating a single training state is small relative to its variation across training seeds, so we estimate it with a paired design over 1,024 training seeds. For each seed, we train the original run and compute each method’s per-event influences on it; then, for every training state si ∈ D train ,we retrain from the same seed, with the same rollout random numbers, after zeroing the GRPO advantages of si’s events. For each method X, we define the per-state influence Ii 
+
+> X
+
+by summing the per-event influences IX (k, τ ) over exactly these ablated events, i.e. all events (k, τ ) whose state was 
+
+si. We compare Ii 
+
+> X
+
+with ∆fi, the resulting change in f , both averaged over the 1,024 seeds, using all 320 training states. 
+
+Predictive validation. We first test whether the on-policy counterfactual influence IONPOL (as computed by Algorithm 1) more accurately predicts ablative impacts compared to the baselines from Section 3.3. In Figure 3, we plot a scatter of ∆fi against Ii 
+
+> X
+
+for each method X (left), the fraction of each method’s top-k states (ranked by |Ii 
+
+> X
+
+|) that overlaps with the top-k states ranked by |∆fi| (top right), and the fraction of each method’s top-k states whose sign of Ii 
+
+> X
+
+matches sign (−∆fi) (bottom right). We find that IONPOL shows the strongest agreement in all three cases, with a Spearman rank correlation ρ = 0 .97 and a Pearson correlation r = 0 .98 . Notably, IONPOL recovers 19 of the 20 states with the largest ablation effects ( k = 20 in the top-right panel), against at most 11 for any baseline; only IONPOL and IIF rank the single most influential state first ( k = 1 ). 
+
+Intervention. We further test whether we can use on-policy counterfactual influences to improve the final performance of the policy by intervening on training. For each of the 1,024 seeds s, we take the per-state influences Ii,s  
+
+> X
+
+computed on that seed’s original run and retrain the same seed, with the same rollout random numbers, applying one of two interventions: (a) Continuous reweighting. Scale the GRPO advantage of each event involving state si by 1 + αI i,s  
+
+> X
+
+/|Is 
+
+> X
+
+|, where |Is 
+
+> X
+
+| = 1320 
+
+P320  
+
+> j=1
+
+|Ij,s  
+
+> X
+
+| is the seed’s mean absolute influence under method X (so that α is on a common scale across methods). 
+
+(b) Bottom-K ablation. Zero the GRPO advantages of the events of the K states with the most negative Ii,s  
+
+> X
+
+.Figure 4 shows the results, plotting the intervention effect ∆f (averaged over the 1,024 seeds and expressed as a percentage of the original runs’ mean |f |) against the intervention strength α (left) and the ablation budget K (right). For both interventions, IONPOL gives the largest improvement at every α and every K. Under continuous reweighting, it peaks at +18 .0% (at α = 0 .5), against at most +14 .1% for any baseline. Under bottom-K ablation, IONPOL peaks at +10 .0% (at K = 128 ), against at most +8 .8% for the baselines. 
+
+5.2 Language model experiments 
+
+We now demonstrate that the first-order counterfactual influence can be applied to LM finetuning. In an RL setting adapted from recent work on verifiable-reward environments (Zeng et al., 2025), where an LM is finetuned on a mixture of algorithmic tasks under GRPO, we find that counterfactual influence correctly identifies the most influential training task for a held-out target task (e.g. training on addition helps subtraction the most), and does so more often than baselines. We then use 80.0 0.2 0.4 0.6 0.8 1.0 1.2
+
+intervention strength α
+
+> 0% 5% 10% 15%
+> intervention effect  ∆ f
+
+Continuous reweighting (1 + α 
+
+> 〈| Ii|〉
+
+Ii)    
+
+> IONPOL (ours)
+> IOFF POL
+> IDIRECT
+> ITRAC INIIF
+> 10 010 110 2
+
+ablation budget K
+
+> 0% 5% 10%
+> intervention effect  ∆ f
+
+Binary ablation (bottom-K) 
+
+> IONPOL (ours)
+> IOFF POL
+> IDIRECT
+> ITRAC IN
+> IIF
+
+Figure 4: Effects of training intervention in the linear MDP. Left: Performance change ∆f
+
+(as a percentage of the original runs’ mean |f |, averaged over 1,024 seeds) under intervention vs. intervention strength α for each method X. Right: ∆f vs. K used for ablating each method’s bottom-K set. IONPOL achieves the strongest performance improvement under both intervention methods compared to baselines. Table 1: Per-source influence on each held-out target task t, aggregated over five training seeds. 
+
+IONPOL correctly identifies the most-influential source in 20 /20 cases, against 15 /20 for the off-policy influence IOFF POL and 16 /20 for the direct effect IDIRECT . Only t = addition and subtraction 
+
+have meaningfully large ablative impacts ( |∆ft(i⋆)| = 0 .40 and 0.43 respectively), and we group both under “arithmetic”. Spearman: mean ± standard error over the 5 seeds (average row: over all 20 pairs).                                                           
+
+> argmax correct mean Spearman ρ
+> held-out ti⋆|∆ft(i⋆)|IONPOL IOFF POL IDIRECT IONPOL IOFF POL IDIRECT
+> addition subtraction 0.40 5/52/53/5+0.64 ±0.16 +0 .24 ±0.13 +0 .28 ±0.19
+> subtraction addition 0.43 5/54/54/5+0.42 ±0.11 +0 .40 ±0.16 +0 .38 ±0.16
+> find_min find_max 0.07 5/55/55/5+0.66 ±0.12 +0 .42 ±0.12 +0 .50 ±0.17
+> find_max find_min 0.05 5/54/54/5+0 .36 ±0.04 +0 .74 ±0.07 +0.84 ±0.06
+> arithmetic average — 0.42 10 /10 6/10 7/10 +0.53 ±0.10 +0 .32 ±0.10 +0 .33 ±0.12
+> average / total —0.24 20 /20 15 /20 16 /20 +0.52 ±0.06 +0 .45 ±0.07 +0 .50 ±0.09
+
+the influences to reweight GRPO finetuning on GSM8K with partially corrupted rewards, where the on-policy influence gives the highest accuracy (Table 2). 
+
+Setup. We use a task pool P of six verifiable algorithmic tasks adapted from (Zeng et al., 2025): 
+
+addition , subtraction , multiplication , sorting , find_max , and find_min . We consider holding out four target tasks ( t ∈ {addition , subtraction , find_min , find_max }) across five training seeds, giving 20 pairs of ( t, seed). For each ( t, seed), we then train a policy πθ with GRPO on the remaining 5-task training pool P−t after removing task t from P. We train for one epoch of 
+
+K = 100 update steps over 3,200 problem prompts ( 640 per task), using Qwen3-0.6B (with thinking disabled) with LoRA (rank 8, α = 16 , applied to q,k,v,o_proj) and AdamW (no weight decay) with a learning rate of η = 10 −5, a linear warm-up over the first 10% of steps followed by cosine decay to 0.1% of the peak rate, and no gradient clipping. Each training step uses 32 problem prompts drawn from the tasks in P−t, generating 8 GRPO rollouts for each prompt, with advantages centred on each rollout group’s mean reward (without dividing by the group’s reward standard deviation). The seed controls the order of the training prompts, the LoRA initialization, and rollout sampling. We will consider attributing the accuracy of the final policy on each of the held-out target tasks t,corresponding to the metric ft(θ) = Acc t(θ).5
+
+Evaluation. To evaluate the accuracy of a given attribution method, we will compare attribution scores with empirical measurements of ablative effects ∆ft(i), denoting how much the final performance on target task t (as measured by ft) changes when we remove the source task i ∈ P −t from the original training run on P−t. We remove a source task by zeroing the GRPO advantages of all rollouts whose prompt came from task i, from the first update onward; these prompts stay in their batches, so the remaining events and the number of update steps are unchanged. Each ( t, seed)’s original run and its five ablated runs are trained on the same GPUs with deterministic, batch-invariant generation, so that ∆ft(i) reflects only the removal of task i (we verify that the first-step rollouts      
+
+> 5We estimate ft(θ)and its gradient ∇θft(θ(K))via Monte Carlo estimation, as discussed in Appendix I.
+
+9Table 2: GSM8K accuracy after influence-based reweighting with intervention strength α. The α = 0 
+
+row is the corrupted run without intervention, and the clean run is trained without corrupted rewards. Accuracy columns report the mean ± standard deviation over 4 seeds; both ∆ columns report the mean ± standard error of the seed-paired differences in accuracy.                                                                                                                 
+
+> αIONPOL IOFF POL IDIRECT ∆(O NPOL −OFF POL )∆(O NPOL −DIRECT )
+> 0.0(corrupted) 0.602 ±0.004 ——clean run 0.644 ±0.002 ——
+> 0.50.638 ±0.004 0.649 ±0.016 0.644 ±0.008 −0.011 ±0.006 −0.007 ±0.005 1.00.668 ±0.005 0.660 ±0.009 0.671 ±0.007 +0 .008 ±0.005 −0.002 ±0.004 1.50.681 ±0.005 0.680 ±0.009 0.677 ±0.012 +0 .001 ±0.005 +0 .004 ±0.007 2.00.694 ±0.009 0.692 ±0.007 0.687 ±0.003 +0 .001 ±0.002 +0 .007 ±0.004 2.50.704 ±0.009 0.692 ±0.011 0.689 ±0.008 +0.011 ±0.003 +0.015 ±0.001 3.00.681 ±0.005 0.687 ±0.008 0.683 ±0.007 −0.006 ±0.002 −0.002 ±0.005
+
+of every ablated run match the original run’s exactly). We estimate ft on 1,000 held-out problems from task t, with 32 sampled responses each. The task most helpful towards t’s performance is then denoted as i⋆ 
+
+> t
+
+:= arg max i(−∆ft(i)) . For each attribution method X, we then construct a per-source score It 
+
+> X
+
+(i) by summing the per-event influences It 
+
+> X
+
+(k, τ ) (computed under metric ft) over all events 
+
+(k, τ ) in the original training run whose problem prompt came from task i. We then compare the rankings over i predicted by It 
+
+> X
+
+(i) against the empirical measurements −∆ft(i). Namely, for each method x, we report argmax correctness 1[arg max i It 
+
+> X
+
+(i) = i⋆ 
+
+> t
+
+] and Spearman correlation between 
+
+It 
+
+> X
+
+and −∆ft.
+
+Results. As shown in Table 1, over the 20 pairs (t, seed ), IONPOL identifies the most helpful source task i⋆ in 20 /20 cases, compared to 15 /20 for IOFF POL and 16 /20 for IDIRECT (exact McNemar tests against IONPOL : p ≈ 0.06 and p ≈ 0.13 ; one-sided: p ≈ 0.03 and p ≈ 0.06 ). Since IOFF POL 
+
+differs from IONPOL only in omitting Π, the five additional correct cases come from modeling the policy-data interaction. Most of the baselines’ errors (4 of 5 for IOFF POL and 3 of 4 for IDIRECT )occur on the arithmetic targets ( addition and subtraction ), where removing i⋆ has a large effect (|∆ft(i⋆ 
+
+> t
+
+)| ≈ 0.41 ) and the question of identifying the most-influential source therefore has a clear empirical answer. In contrast, the methods’ rankings of all five source tasks do not differ significantly. Averaged over all 20 pairs, the mean Spearman correlation with −∆ft is +0 .52 for IONPOL , +0 .45 for 
+
+IOFF POL and +0 .50 for IDIRECT (paired tests against IONPOL : t(19) = 0 .67 , p ≈ 0.51 and t(19) = 0 .17 ,
+
+p ≈ 0.87 ; one-sided: p ≈ 0.26 and p ≈ 0.43 ). The corresponding values are +0 .53 , +0 .32 and +0 .33 
+
+on the arithmetic targets ( t(9) = 1 .53 , p ≈ 0.16 and t(9) = 1 .38 , p ≈ 0.20 ; one-sided: p ≈ 0.08 and 
+
+p ≈ 0.10 ), and on these arithmetic targets, removing any source task other than i⋆ changes ft by only 
+
+0.007 on average (and by at most 0.03 ), so the Spearman correlation there mostly depends on the order of four near-zero effects, which we should not expect any attribution method to predict reliably. Overall, the counterfactual influence lets us identify the most influential training tasks via a single backward pass over the original training run, making per-task attribution feasible at scales where exhaustive ablative retraining is prohibitive. 
+
+Reweighting on GSM8K. We also apply the continuous reweighting intervention of Section 5.1 to LM finetuning, on GSM8K math problems (Cobbe et al., 2021) with partially corrupted rewards. We finetune Qwen3-0.6B with LoRA (rank 8) using GRPO, for one epoch of K = 200 update steps over 3,200 training problems (16 problems per step, with 8 rollouts each), using SGD with a cosine learning-rate schedule starting at 0.1. For a random 30% of the training problems, we invert the binary correctness reward, so that incorrect answers are rewarded instead of correct ones. For each seed and each method X, we attribute the final policy’s GSM8K accuracy and sum the influences of each training problem i’s events to obtain Ii 
+
+> X
+
+. We then retrain with the same seed and the same corrupted rewards, scaling the GRPO advantages of problem i’s events over those steps by 1 + αI i 
+
+> X
+
+/|IX |, where 
+
+|IX | is the mean of |Ii 
+
+> X
+
+| over all training problems. Table 2 compares the accuracies of the retrained policies over 4 seeds, measured on a held-out set of 1,000 GSM8K problems (with 32 sampled responses each), with those of the corrupted run without any intervention ( α = 0 ) and of a run without corruption. All three methods improve on the corrupted run ( 60 .2% ) at every α, and from 
+
+α = 1 .0 onward they also exceed the run without corruption ( 64 .4% ). IONPOL reaches the highest accuracy, 70 .4% at α = 2 .5, compared with best accuracies of 69 .2% for IOFF POL (at α = 2 .0 and 2.5)and 68 .9% for IDIRECT (at α = 2 .5); at α = 2 .5, its seed-paired gains are 1.1 ± 0.3 percentage points 10 over IOFF POL and 1.5 ± 0.1 over IDIRECT . The advantage depends on α, however: IONPOL matches or exceeds IOFF POL for α from 1.0 to 2.5 and IDIRECT for α from 1.5 to 2.5, but both baselines are ahead at α = 0 .5 and α = 3 .0 (by up to 1.1 points), and for α from 1.0 to 2.0 every difference is under two standard errors. We expect the benefit of modeling the policy-data interaction to grow in settings where the policy shapes its own data more strongly, such as multi-turn interaction and longer training. 
+
+## 6 Discussion 
+
+In this work, we have presented a framework for training data attribution that accounts for policy-data interaction, demonstrating that accounting for such effects is both tractable in realistic training setups and necessary for reliable data attribution and effective training-data interventions. 
+
+Limitations. Our framework approximates the true counterfactual influence using a first-order approximation, which may be inaccurate in training setups where the final parameter can change significantly under the removal of a single event (e.g. when using very high learning rates, as we examine in Appendix H); we give practical checks of this approximation in Appendix G.2. Training dynamics are often highly variable across seeds in practice, meaning that attribution may not always surface insights that are transferable across different training runs. Aggregating attribution scores across meaningful groups of events (as done for our experiments in Section 5) can partially remedy this variance problem. 
+
+Future directions. Extending the framework to account for higher-order contributions (as explored in Appendix H) is a promising direction for cases where the first-order approximation breaks down. While our experiments have focused on the on-policy RL setting, we note that our framework applies to other training setups where the data distribution depends on the trained model, including on-policy distillation (Agarwal et al., 2024) and DAgger (Ross et al., 2011), which future work could explore. 
+
+## References 
+
+Agarwal, R., Vieillard, N., Zhou, Y., Stanczyk, P., Ramos, S., Geist, M., and Bachem, O. (2024). On-policy distillation of language models: Learning from self-generated mistakes. 3, 11 Bae, J., Lin, W., Lorraine, J., and Grosse, R. (2024). Training data attribution via approximate unrolled differentiation. 6, 7 Baker, B., Huizinga, J., Gao, L., Dou, Z., Guan, M. Y., Madry, A., Zaremba, W., Pachocki, J., and Farhi, D. (2025). Monitoring reasoning models for misbehavior and the risks of promoting obfuscation. 32 Basu, S., Pope, P., and Feizi, S. (2021). Influence functions in deep learning are fragile. 7 Cobbe, K., Kosaraju, V., Bavarian, M., Chen, M., Jun, H., Kaiser, L., Plappert, M., Tworek, J., Hilton, J., Nakano, R., Hesse, C., and Schulman, J. (2021). Training verifiers to solve math word problems. 
+
+arXiv preprint arXiv:2110.14168 . 10 Grosse, R., Bae, J., Anil, C., Elhage, N., Tamkin, A., Tajdini, A., Steiner, B., Li, D., Durmus, E., Perez, E., Hubinger, E., Lukoši¯ ut˙ e, K., Nguyen, K., Joseph, N., McCandlish, S., Kaplan, J., and Bowman, S. R. (2023). Studying large language model generalization with influence functions. 7 Guo, D., Yang, D., Zhang, H., Song, J., Wang, P., Zhu, Q., and Xu, e. a. (2025). Deepseek-r1 incentivizes reasoning in llms through reinforcement learning. Nature , 645(8081):633–638. 1 Hara, S., Nitanda, A., and Maehara, T. (2019). Data cleansing for models trained with sgd. 1, 6, 7 Hu, Y., Wu, F., Ye, H., Forsyth, D., Zou, J., Jiang, N., Ma, J. W., and Zhao, H. (2025). A snapshot of influence: A local data attribution framework for online reinforcement learning. 1, 7 Koh, P. W. and Liang, P. (2017). Understanding black-box predictions via influence functions. 1, 6, 7 Kwon, Y., Wu, E., Wu, K., and Zou, J. (2024). Datainf: Efficiently estimating data influence in lora-tuned llms and diffusion models. 7 11 Li, A. J., Krishna, S., and Lakkaraju, H. (2024). More rlhf, more trust? on the impact of preference alignment on trustworthiness. 1, 7 Loshchilov, I. and Hutter, F. (2019). Decoupled weight decay regularization. 5 MacDiarmid, M., Wright, B., Uesato, J., Benton, J., Kutasov, J., Price, S., Bouscal, N., Bowman, S., Bricken, T., Cloud, A., Denison, C., Gasteiger, J., Greenblatt, R., Leike, J., Lindsey, J., Mikulik, V., Perez, E., Rodrigues, A., Thomas, D., Webson, A., Ziegler, D., and Hubinger, E. (2025). Natural emergent misalignment from reward hacking in production RL. 32 Martens, J. (2010). Deep learning via hessian-free optimization. In Proceedings of the 27th International Conference on International Conference on Machine Learning , ICML’10, page 735–742, Madison, WI, USA. Omnipress. 25 Needham, J., Edkins, G., Pimpale, G., Bartsch, H., and Hobbhahn, M. (2025). Large language models often know when they are being evaluated. 32 OpenAI, :, Berner, C., Brockman, G., Chan, B., Cheung, V., D˛ ebiak, P., Dennison, C., Farhi, D., Fischer, Q., Hashme, S., Hesse, C., Józefowicz, R., Gray, S., Olsson, C., Pachocki, J., Petrov, M., d. O. Pinto, H. P., Raiman, J., Salimans, T., Schlatter, J., Schneider, J., Sidor, S., Sutskever, I., Tang, J., Wolski, F., and Zhang, S. (2019). Dota 2 with large scale deep reinforcement learning. 1 OpenAI (2024). OpenAI o1 system card. 1, 31 Pan, A., Bhatia, K., and Steinhardt, J. (2022). The effects of reward misspecification: Mapping and mitigating misaligned models. In International Conference on Learning Representations (ICLR) .32 Park, S. M., Georgiev, K., Ilyas, A., Leclerc, G., and Madry, A. (2023). Trak: Attributing model behavior at scale. 1, 7 Pruthi, G., Liu, F., Sundararajan, M., and Kale, S. (2020). Estimating training data influence by tracing gradient descent. 1, 6, 7 Ross, S., Gordon, G. J., and Bagnell, J. A. (2011). A reduction of imitation learning and structured prediction to no-regret online learning. 3, 11 Schioppa, A., Filippova, K., Titov, I., and Zablotskaia, P. (2023). Theoretical and practical perspectives on what influence functions do. 7 Schoen, B., Nitishinskaya, E., Balesni, M., Højmark, A., Hofstätter, F., Scheurer, J., Meinke, A., Wolfe, J., et al. (2025). Stress testing deliberative alignment for anti-scheming training. 32 Schulman, J., Wolski, F., Dhariwal, P., Radford, A., and Klimov, O. (2017). Proximal policy optimization algorithms. 1, 3, 23 Shao, Z., Wang, P., Zhu, Q., Xu, R., Song, J., Bi, X., Zhang, H., Zhang, M., Li, Y. K., Wu, Y., and Guo, D. (2024). Deepseekmath: Pushing the limits of mathematical reasoning in open language models. 1, 3, 14 Silver, D., Hubert, T., Schrittwieser, J., Antonoglou, I., Lai, M., Guez, A., Lanctot, M., Sifre, L., Kumaran, D., Graepel, T., Lillicrap, T., Simonyan, K., and Hassabis, D. (2017). Mastering chess and shogi by self-play with a general reinforcement learning algorithm. 1, 31 Vinyals, O., Babuschkin, I., Czarnecki, W. M., Mathieu, M., Dudzik, A. J., Chung, J., Choi, D., Powell, R., Ewalds, T., Georgiev, P., Oh, J., Horgan, D., Kroiss, M., Danihelka, I., Huang, A., Sifre, L., Cai, T., Agapiou, J. P., Jaderberg, M., Vezhnevets, A. S., Leblond, R., Pohlen, T., Dalibard, V., Budden, D., Sulsky, Y., Molloy, J., Paine, T. L., Gulcehre, C., Wang, Z., Pfaff, T., Wu, Y., Ring, R., Yogatama, D., Wünsch, D., McKinney, K., Smith, O., Schaul, T., Lillicrap, T. P., Kavukcuoglu, K., Hassabis, D., Apps, C., and Silver, D. (2019). Grandmaster level in starcraft ii using multi-agent reinforcement learning. Nature , 575:350 – 354. 1 Wang, J. T., Song, D., Zou, J., Mittal, P., and Jia, R. (2024). Capturing the temporal dependence of training data influence. 6, 7 12 Williams, R. J. (1992). Simple statistical gradient-following algorithms for connectionist reinforce-ment learning. Mach. Learn. , 8(3–4):229–256. 1, 14 Zeng, Z., Ivison, H., Wang, Y., Yuan, L., Li, S. S., Ye, Z., Li, S., He, J., Zhou, R., Chen, T., et al. (2025). Rlve: Scaling up reinforcement learning for language models with adaptive verifiable environments. arXiv preprint arXiv:2511.07317 . 8, 9 13 A Typical choices of loss L
+
+For reference, we briefly outline some common choices of loss functions L(θ, τ ) in on-policy RL setups. 
+
+REINFORCE. For a trajectory τ = ( s1, a 1, . . . , s H , a H ), REINFORCE (Williams, 1992) considers the vanilla policy gradient loss: 
+
+L(θ, τ ) = −A(τ )
+
+> H
+
+X
+
+> t=1
+
+log πθ (at|s1: t, a 1: t−1)
+
+where A(τ ) = r(τ ) − b is the trajectory advantage for a return r(τ ) and a baseline b (e.g. a running mean of returns, or a learned function) used for variance reduction. 
+
+GRPO. GRPO (Shao et al., 2024) is typically applied in training setups where the trajectories consist of a single state followed by a sequence of actions τ = ( s1, a 1, . . . , a H ). For each state s1 observed during training, GRPO generates M action rollouts a(1) 1: H , . . . , a (M )1: H ∼ πθ (·| s1) (with a(i)1: H part of trajectory τ (i)) and considers the loss: 
+
+L(θ, τ (i)) = − A(τ (i))
+
+H
+
+> H
+
+X
+
+> t=1
+
+log πθ (a(i) 
+
+> t
+
+|s1, a (i)1: t−1)
+
+with advantages given by: 
+
+A(τ (i)) = r(τ (i)) − mean j (r(τ (j))) std j (r(τ (j))) 
+
+This is a strictly on-policy form of GRPO, omitting importance-sampling ratios. We use GRPO across all of our empirical training setups in Section 5, but without dividing the advantages by their standard deviation, i.e. with A(τ (i)) = r(τ (i)) − mean j (r(τ (j))) . In our LM finetuning setup (Section 5.2), where response lengths vary, we also replace the factor of 1/H with 1/ ¯H, where ¯H is the mean response length over the micro-batch of 4 responses that τ (i) belongs to. Equivalently, the loss is averaged over all response tokens within each micro-batch, and then averaged across micro-batches. When computing influences, we treat ¯H as fixed, as we do for the advantages. 
+
+KL and entropy regularization. An entropy regularization term or a KL penalty anchored to a fixed reference policy πref is directly compatible with our formalism, since it only depends on the policy being trained and not on older policies acting as samplers. For example, inserting GRPO’s KL penalty using the usual k3 estimator corresponds to modifying the loss as: 
+
+L(θ, τ ) 7 → L(θ, τ ) + λKL 
+
+H
+
+> H
+
+X
+
+> t=1
+
+ πref (at|ht)
+
+πθ (at|ht) − log πref (at|ht)
+
+πθ (at|ht) − 1
+
+
+
+for a coefficient λKL > 0. Further, in the sampler-aware extension of Appendix D.1, where the loss 
+
+L(θpol , θsamp , τ ) may also depend on the policy θsamp used to sample τ , we can support a PPO-style trust-region penalty on DKL (πθsamp ∥πθpol ) via: 
+
+L(θpol , θsamp , τ ) 7 → L(θpol , θsamp , τ ) + λKL (log πθsamp (τ ) − log πθpol (τ )) 
+
+The usual per-token entropy bonus can be supported too, via: 
+
+L(θ, τ ) 7 → L(θ, τ ) − λH
+
+H
+
+> H
+
+X
+
+> t=1
+
+H(πθ (·| ht)) 
+
+for a coefficient λH > 0.
+
+## B Details behind Proposition 2 and Algorithm 1 
+
+In this section we will focus on deriving the expression for S(t) 
+
+> k
+
+(as referenced in Proposition 2) for the general AdamW case, from which the analogous results for GD, RMSprop, and Adam will directly follow as simplifications. 14 AdamW. In the general case of AdamW with weight decay λ, momentum parameters (β1, β 2), and a dynamic learning rate k 7 → η(k), we will weight the update rule by α : [ K] × T → [0 , 1] as follows: 
+
+θ(k)(α) = (1 − η(k)λ) θ(k−1) (α) − η(k) ˆm(k)(α)
+
+q
+
+ˆv(k)(α) + ϵ
+
+where the division on the right-hand side is taken element-wise, and ϵ is included in practice for numerical stability (typically ϵ = 10 −8), and define: 
+
+ˆm(k)(α) := 1 − β1
+
+1 − βk
+
+> 1
+> k
+
+X
+
+> t=1
+
+βk−t 
+
+> 1
+
+Epθ(t−1) (α)(τ )
+
+h
+
+α(t, τ ) ∇θ L(θ(t−1) (α), τ )
+
+i
+
+,
+
+ˆv(k)(α) := 1 − β2
+
+1 − βk
+
+> 2
+> k
+
+X
+
+> t=1
+
+βk−t 
+
+> 2
+
+Epθ(t−1) (α)(τ )
+
+h
+
+α(t, τ ) ∇θ L(θ(t−1) (α), τ )
+
+i⊙2
+
+where x⊙2 denotes element-wise squaring. 
+
+Proposition 3. In the general AdamW case as described above, Proposition 2 holds with: 
+
+S(t) 
+
+> k
+
+=
+
+> t
+
+X
+
+> r=k
+
+cr→tDr,k 
+
+where cr→t := η(r)(1 − η(r+1) λ) · · · (1 − η(t)λ) (with ct→t = η(t)) and we define the diagonal 
+
+Rp×p matrix: 
+
+Dr,k := diag 1 − β1
+
+1 − βr
+
+> 1
+
+βr−k
+
+> 1
+
+1
+
+p
+
+ˆv(r) + ϵ
+
+− 1 − β2
+
+1 − βr
+
+> 2
+
+βr−k 
+
+> 2
+
+g(k) ⊙ ˆm(r)
+
+(
+
+p
+
+ˆv(r) + ϵ)2
+
+p
+
+ˆv(r)
+
+!
+
+defining the expected gradient for update step t:
+
+g(t) := Epθ(t−1) (τ ′)[∇θ L(θ(t−1) , τ ′)] 
+
+Proof. See Appendix C.4. Viewing Proposition 2 naively, it appears that it would require O(B2K2) computations to compute the influence scores across a training run with K steps and a batch size of B. However, we can reduce it to O(BK ), as derived in Appendix C.5. Note that H(t) is always symmetric, but Π(t) is generally not, hence the transposes in Proposition 2 and Algorithm 1. However, Π(t) is symmetric for policy gradient losses of the form L(θ, τ ) = 
+
+−A(τ ) log πθ (τ ) with fixed advantages A(τ ) (including the GRPO loss in Appendix A), in which case the transposes have no effect. 
+
+Adam. Adam can be recovered from the AdamW case by setting λ = 0 and modifying the loss function L(θ, τ ) 7 → L(θ, τ ) + ˜λ|| θ|| 22 for a coupled weight decay ˜λ.
+
+RMSprop. RMSprop is equivalent to Adam except it does not apply momentum, which corresponds to setting β1 = 0 .
+
+## C Derivations 
+
+For our derivations, we will introduce a slightly different, more convenient (but mathematically equivalent) notation to the main text. We will introduce a per-event weighting function α : [ K]×T → 
+
+[0 , 1] , mapping events (k, τ ) to scalars α(k, τ ) ∈ [0 , 1] , where T denotes the total set of possible trajectories. We will use α to weight the gradient contributions in Eq. (1) like so: 
+
+θ(k)(α) := θ(k−1) (α) − ηEpθ(k−1) (α)(τ )[α(k, τ ) ∇θ L(θ(k−1) (α), τ )] (7) 15 denoting changes from Eq. (1) in red. In a normal training run, α(k, τ ) = 1 for all k, τ . Removing 
+
+(k, τ )’s gradient contribution corresponds to setting α = α−(k,τ ), defining: 
+
+α−(k,τ )(k′, τ ′) := 
+
+0, (k′, τ ′) = ( k, τ )1, otherwise Using this notation, the first-order counterfactual influence can be defined as: 
+
+I(K) 
+
+> f
+
+(k, τ ) = 
+
+D
+
+∇θ f (θ(K)), ∇α(k,τ )θ(K)(α)|α=1
+
+E
+
+(8) where ∇α(k,τ ) = ∂/∂α (k, τ ) corresponds to the partial derivative with respect to the scalar weight 
+
+α(k, τ ), holding all other entries of α fixed. 
+
+C.1 Derivation of Proposition 1 
+
+Proof. We will use the notation defined at the beginning of Appendix C. By applying the derivative 
+
+∇α(k,τ ) to Eq. (7) and using chain rule + product rule, and then evaluating at α = 1, we have that: 
+
+∇α(k,τ )θ(K)(α)|α=1 = JK ∇α(k,τ )θ(K−1) (α)|α=1 − η1[ K = k]pθ(k−1) (τ )∇θ L(θ(k−1) , τ ) (9) where we have defined: 
+
+Jt := I − ηEτ ′∼pθ(t−1) [∇θ L(θ(t−1) , τ ′)∇θ log πθ(t−1) (τ ′)T + ∇2 
+
+> θ
+
+L(θ(t−1) , τ ′)] 
+
+Since this is a recursive relation in the superscript K, we can keep substituting the expression into itself as follows: 
+
+∇α(k,τ )θ(K)(α)|α=1 = JK ∇α(k,τ )θ(K−1) (α)|α=1 − η1[ K = k]pθ(k−1) (τ )∇θ L(θ(k−1) , τ )= JK JK−1∇α(k,τ )θ(K−2) (α)|α=1
+
+− η1[ K − 1 = k]pθ(k−1) (τ )JK ∇θ L(θ(k−1) , τ )
+
+− η1[ K = k]pθ(k−1) (τ )∇θ L(θ(k−1) , τ )= · · · 
+
+= JK JK−1 · · · Jk ∇α(k,τ )θ(k−1) (α)|α=1
+
+| {z }
+
+> =0
+
+− η1[ k = k]pθ(k−1) (τ )JK · · · Jk+1 ∇θ L(θ(k−1) , τ )
+
+− · · · − η1[ K − 1 = k]pθ(k−1) (τ )JK ∇θ L(θ(k−1) , τ )
+
+− η1[ K = k]pθ(k−1) (τ )∇θ L(θ(k−1) , τ )= −ηp θ(k−1) (τ )JK · · · Jk+1 ∇θ L(θ(k−1) , τ )
+
+which, when inserted into Eq. (8), gives us Proposition 1 as required. 
+
+C.2 Derivation of Proposition 4 
+
+Proof. Using the notation of Appendix C, we weight each event’s contribution in every reuse epoch as: 
+
+θ(k,i )(α) = θ(k,i −1) (α) − ηEτ ∼pθ(k−1) (α) [α(k, τ )∇θpol L(θ(k,i −1) (α), θ(k−1) (α), τ )] 
+
+such that α(k, τ ) = 0 removes τ ’s contribution from all S reuse epochs of step k. First see that: 16 ∇α(k,τ )θ(K,i )(α)|α=1 = ( I − ηEpθ(K−1) (τ ′)[∇2 
+
+> θpol
+
+L(θ(K,i −1) , θ(K−1) , τ ′)]) ∇α(k,τ )θ(K,i −1) (α)|α=1
+
+− ηEpθ(K−1) (τ ′)[∇θpol L(θ(K,i −1) , θ(K−1) , τ ′)∇θ log πθ(K−1) (τ ′)T
+
++ ∇θsamp ∇θpol L(θ(K,i −1) , θ(K−1) , τ ′)] ∇α(k,τ )θ(K−1) (α)|α=1
+
+− ηp θ(K−1) (τ )1[ k = K] ∇θpol L(θ(K,i −1) , θ(K−1) , τ )= Jpol  
+
+> K,i
+
+∇α(k,τ )θ(K,i −1) (α)|α=1 + Jsamp  
+
+> K,i
+
+∇α(k,τ )θ(K−1) (α)|α=1
+
+− ηp θ(K−1) (τ )1[ k = K] ∇θpol L(θ(K,i −1) , θ(K−1) , τ )= · · · 
+
+= ( Jpol  
+
+> K,i :1
+
++ Jpol 
+
+> K,i :2
+
+Jsamp  
+
+> K, 1
+
++ · · · + Jpol 
+
+> K,i
+
+Jsamp  
+
+> K,i −1
+
++ Jsamp  
+
+> K,i
+
+) ∇α(k,τ )θ(K−1) (α)|α=1
+
+− ηp θ(K−1) (τ )1[ k = K] ( ∇θpol L(θ(K,i −1) , θ(K−1) , τ )+ Jpol 
+
+> K,i
+
+∇θpol L(θ(K,i −2) , θ(K−1) , τ ) + · · · + Jpol 
+
+> K,i :2
+
+∇θpol L(θ(K, 0) , θ(K−1) , τ )) 
+
+where Jpol  
+
+> k,i
+
+and Jsamp  
+
+> k,i
+
+are as defined in Proposition 4. Setting i = S, this lets us write: 
+
+∇α(k,τ )θ(K)(α)|α=1 = ¯JK ∇α(k,τ )θ(K−1) (α)|α=1 − ηp θ(K−1) (τ )1[ k = K] ¯ gK (τ )
+
+with ¯Jk and ¯gk(τ ) as defined in Proposition 4. By expanding this expression recursively (as in Appendix C.1), we arrive at: 
+
+∇α(k,τ )θ(K)(α)|α=1 = −ηp θ(k−1) (τ ) ¯JK:k+1 ¯gk(τ )
+
+which, when inserted into Eq. (8), gives Proposition 4 as required. 
+
+C.3 Derivation of Corollary 1 
+
+Proof. We will build off from Proposition 1, first aiming to expand out JK:k+1 ∇θ L(θ(k−1) , τ ).Since H = 0 , we have that: 
+
+JK:k+1 = ( I − ηΠ(K))( I − ηΠ(K−1) ) · · · (I − ηΠ(k+1) )= JK:k+2 − ηJK:k+2 Π(k+1) 
+
+= JK:k+3 − η(JK:k+3 Π(k+2) + JK:k+2 Π(k+1) )= · · · 
+
+= I − η
+
+> K
+
+X
+
+> t=k+1
+
+JK:t+1 Π(t)
+
+with JK:K+1 = I, and recalling that Π(t) = Eτ ′∼pθ(t−1) [∇θ L(θ(t−1) , τ ′)∇θ log πθ(t−1) (τ ′)T ].This tells us that: 
+
+JK:k+1 ∇θ L(θ(k−1) , τ ) = ∇θ L(θ(k−1) , τ ) − η
+
+> K
+
+X
+
+> t=k+1
+
+JK:t+1 Π(t)∇θ L(θ(k−1) , τ )= ∇θ L(θ(k−1) , τ )
+
+− η
+
+> K
+
+X
+
+> t=k+1
+
+Eτ ′∼pθ(t−1) [⟨∇ θ L(θ(k−1) , τ ), ∇θ log πθ(t−1) (τ ′)⟩JK:t+1 ∇θ L(θ(t−1) , τ ′)] 
+
+Taking the inner product of both sides with −ηp θ(k−1) (τ )∇θ f (θ(K)) and using Eq. (8) gives us: 
+
+I(K) 
+
+> f
+
+(k, τ ) = Df (k, τ ) + 
+
+> K
+
+X
+
+> t=k+1
+
+Eτ ′∼pθ(t−1) [s(k, τ ; t, τ ′) I(K) 
+
+> f
+
+(t, τ ′)] 
+
+where we have defined s as in the statement of Corollary 1. 17 Comments. We note that the recursion in Eq. (3) can be expanded out as: 
+
+I(K) 
+
+> f
+
+(k, τ ) = Df (k, τ ) + 
+
+> K
+
+X
+
+> k′=k+1
+
+Epθ(k′−1) (τ ′)[c(k, τ ; k′, τ ′) Df (k′, τ ′)] (10) where c(k, τ ; k′, τ ′) is defined recursively by: 
+
+c(k, τ ; k′, τ ′) := s(k, τ ; k′, τ ′)
+
+| {z }  
+
+> direct amplification of τ′
+
++
+
+> k′−1
+
+X
+
+> k′′ =k+1
+
+Epθ(k′′ −1) (τ ′′ )[s(k, τ ; k′′ , τ ′′ ) c(k′′ , τ ′′ ; k′, τ ′)
+
+| {z }  
+
+> indirect amplifications of τ′
+
+] (11) with s as defined in Corollary 1. We can therefore view s and c as two different notions of credit ,with c implicitly accounting for all downstream counterfactual effects which s itself does not capture. 
+
+C.4 Derivation of Proposition 3 
+
+Proof. Recall that 
+
+I(K) 
+
+> f
+
+(k, τ ) = ∇θ f (θ(K)) · ∇ α(k,τ )θ(K)(α)|α=1
+
+We have that: 
+
+∇α(k,τ )θ(K)(α)|α=1 = (1 − η(K)λ)∇α(k,τ )θ(K−1) (α)|α=1
+
+− η(K)
+
+p
+
+ˆv(K) + ϵ
+
+⊙ ∇ α(k,τ ) ˆm(K)(α)|α=1
+
++ η(K) ˆm(K)
+
+2
+
+p
+
+ˆv(K)(
+
+p
+
+ˆv(K) + ϵ)2
+
+⊙ ∇ α(k,τ ) ˆv(K)(α)|α=1
+
+and one can compute: 
+
+∇α(k,τ ) ˆm(K)(α)|α=1 = 1 − β1
+
+1 − βK
+
+> 1
+
+βK−k 
+
+> 1
+
+pθ(k−1) (τ ) ∇θ L(θ(k−1) , τ )+ 1 − β1
+
+1 − βK
+
+> 1
+> K
+
+X
+
+> t=k+1
+
+βK−t 
+
+> 1
+
+(H(t) + Π(t))∇α(k,τ )θ(t−1) (α)|α=1
+
+∇α(k,τ ) ˆv(K)(α)|α=1 = 2 1 − β2
+
+1 − βK
+
+> 2
+
+βK−k 
+
+> 2
+
+pθ(k−1) (τ ) g(k) ⊙ ∇ θ L(θ(k−1) , τ )+ 2 1 − β2
+
+1 − βK
+
+> 2
+> K
+
+X
+
+> t=k+1
+
+βK−t 
+
+> 2
+
+g(t) ⊙
+
+h
+
+(H(t) + Π(t))∇α(k,τ )θ(t−1) (α)|α=1
+
+i
+
+for K ≥ k (and both = 0 when K < k ). This lets us write 
+
+∇α(k,τ )θ(K)(α)|α=1 = (1 − η(K)λ)∇α(k,τ )θ(K−1) (α)|α=1
+
+− η(K)pθ(k−1) (τ ) DK,k ∇θ L(θ(k−1) , τ )
+
+− η(K)
+
+> K
+
+X
+
+> t=k+1
+
+DK,t (H(t) + Π(t))∇α(k,τ )θ(t−1) (α)|α=1 
+
+=
+
+> K
+
+X
+
+> t=k+1
+
+MK,t ∇α(k,τ )θ(t−1) (α)|α=1 − η(K)pθ(k−1) (τ ) DK,k ∇θ L(θ(k−1) , τ )
+
+where Dr,t is as defined in the statement of Proposition 3, and we have defined: 
+
+MK,t := 
+
+−η(K)DK,t (H(t) + Π(t)), t < K 
+
+(1 − η(K)λ) I − η(K)DK,K (H(K) + Π(K)), t = K
+
+18 To simplify the above, we will define: 
+
+r(t) 
+
+> k,τ
+
+:= ∇α(k,τ )θ(t)(α)|α=1, v(t) 
+
+> k,τ
+
+:= η(t)pθ(k−1) (τ ) Dt,k ∇θ L(θ(k−1) , τ )
+
+(both equal 0 when t < k ) such that we can write: 
+
+r(K) 
+
+> k,τ
+
+=
+
+> K
+
+X
+
+> t=k+1
+
+MK,t r(t−1)  
+
+> k,τ
+
+− v(K) 
+
+> k,τ
+
+(12) Our goal will be to write r(K) 
+
+> k,τ
+
+in terms of (r(K)  
+
+> k′,τ ′
+
+)k′,τ ′ , i.e. in terms of r’s at a fixed superscript K.By explicitly expanding out Eq. (12) in descending order t = K, K − 1, . . . , one can find that: 
+
+r(K) 
+
+> k,τ
+
+= −
+
+> K
+
+X
+
+> r=k
+
+Ar v(r)
+
+> k,τ
+
+≡ − pθ(k−1) (τ )
+
+" KX
+
+> r=k
+
+η(r)Ar Dr,k 
+
+#
+
+∇θ L(θ(k−1) , τ )
+
+where 
+
+Ar := (1 − η(r+1) λ) Ar+1 −
+
+" KX
+
+> t=r+1
+
+η(t)AtDt,r +1 
+
+#
+
+(H(r+1) + Π(r+1) )
+
+for r < K , and AK = I. Then, if we define 
+
+C(K) 
+
+> k
+
+:= −
+
+> K
+
+X
+
+> r=k
+
+η(r)Ar Dr,k =⇒ r(K) 
+
+> k,τ
+
+= pθ(k−1) (τ )C(K) 
+
+> k
+
+∇θ L(θ(k−1) , τ )
+
+one can show, using the definition of Ar , that C(K) 
+
+> k
+
+satisfies: 
+
+C(K) 
+
+> k
+
+= −S(K) 
+
+> k
+
+−
+
+> K
+
+X
+
+> r=k+1
+
+C(K) 
+
+> r
+
+(H(r) + Π(r))S(r−1) 
+
+> k
+
+where we have defined: 
+
+S(t) 
+
+> k
+
+:= 
+
+> t
+
+X
+
+> r=k
+
+cr→tDr,k 
+
+For any arbitrary pair of vectors x, y, note that: 
+
+xT C(K) 
+
+> k
+
+y = −yT S(K) 
+
+> k
+
+x −
+
+> K
+
+X
+
+> r=k+1
+
+yT S(r−1)  
+
+> k
+
+(H(r) + Π(r))T C(K) Tr x
+
+where we have used the fact that xT Xy ≡ (xT Xy)T ≡ yT XT x. Since the above equation holds for arbitrary y, if we define q(K) 
+
+> r
+
+(x) := C(K) Tr x, we can write: 
+
+q(K) 
+
+> k
+
+(x) = −S(K) 
+
+> k
+
+x −
+
+> K
+
+X
+
+> r=k+1
+
+S(r−1)  
+
+> k
+
+(H(r) + Π(r))T q(K) 
+
+> r
+
+(x)
+
+This lets us write the first-order counterfactual influence as: 
+
+I(K) 
+
+> f
+
+(k, τ ) = r(K) Tk,τ ∇θ f (θ(K))= pθ(k−1) (τ )∇θ L(θ(k−1) , τ )T C(K) Tk ∇θ f (θ(K))= pθ(k−1) (τ )∇θ L(θ(k−1) , τ )T q(K) 
+
+> k
+
+(∇θ f (θ(K))) =: pθ(k−1) (τ ) c(K) 
+
+> k
+
+(f ) · ∇ θ L(θ(k−1) , τ )
+
+where we have defined: 
+
+c(K) 
+
+> k
+
+(f ) := q(K) 
+
+> k
+
+(∇θ f (θ(K))) 
+
+which gives us Proposition 2 as required. 19 C.5 Derivation of Algorithm 1 
+
+Proof. We can write: 
+
+S(t) 
+
+> k
+
+= P(t) 
+
+> k
+
+− diag (g(k))Q(t)
+
+> k
+
+where we’ve defined the diagonal matrices: 
+
+P(t) 
+
+> k
+
+:= 
+
+> t
+
+X
+
+> r=k
+
+cr→t
+
+1 − β1
+
+1 − βr
+
+> 1
+
+βr−k 
+
+> 1
+
+diag 1
+
+p
+
+ˆv(r) + ϵ
+
+!
+
+,
+
+Q(t) 
+
+> k
+
+:= 
+
+> t
+
+X
+
+> r=k
+
+cr→t
+
+1 − β2
+
+1 − βr
+
+> 2
+
+βr−k 
+
+> 2
+
+diag ˆm(r)
+
+(
+
+p
+
+ˆv(r) + ϵ)2
+
+p
+
+ˆv(r)
+
+!
+
+By expanding out the definition of c(K) 
+
+> k
+
+(f ) (Eq. (4)) in terms of these new matrices and making use of the recursive relations 
+
+P(t) 
+
+> k
+
+= β1P(t) 
+
+> k+1
+
++ ck→K
+
+1 − β1
+
+1 − βk
+
+> 1
+
+diag 1
+
+p
+
+ˆv(k) + ϵ
+
+!
+
+,
+
+Q(t) 
+
+> k
+
+= β2Q(t) 
+
+> k+1
+
++ ck→K
+
+1 − β2
+
+1 − βk
+
+> 2
+
+diag ˆm(k)
+
+(
+
+p
+
+ˆv(k) + ϵ)2
+
+p
+
+ˆv(k)
+
+!
+
+we can write: 
+
+c(K) 
+
+> k
+
+(f ) = −x(K) 
+
+> k
+
+(f ) + g(k) ⊙ y(K) 
+
+> k
+
+(f )
+
+where x(K) 
+
+> k
+
+(f ) and y(K) 
+
+> k
+
+(f ) are defined by the recursive relations: 
+
+x(K) 
+
+> k
+
+(f ) := β1x(K)
+
+> k+1
+
+(f ) + 1 − β1
+
+1 − βk
+
+> 1
+
+1
+
+p
+
+ˆv(k) + ϵ
+
+⊙ z(K) 
+
+> k
+
+(f ),
+
+y(K) 
+
+> k
+
+(f ) := β2y(K)
+
+> k+1
+
+(f ) + 1 − β2
+
+1 − βk
+
+> 2
+
+ˆm(k)
+
+(
+
+p
+
+ˆv(k) + ϵ)2
+
+p
+
+ˆv(k) ⊙ z(K) 
+
+> k
+
+(f )
+
+where: 
+
+z(K) 
+
+> k
+
+(f ) := η(k)(1 − η(k+1) λ)
+
+η(k+1) z(K)
+
+> k+1
+
+(f ) + η(k)(H(k+1) + Π(k+1) )T c(K)
+
+> k+1
+
+(f )
+
+for k < K , and z(K) 
+
+> K
+
+(f ) := η(K)∇θ f (θ(K)). This directly motivates Algorithm 1. 
+
+C.6 Derivation of Proposition 5 
+
+Proof. First note that, by Eq. (7), we can write: 
+
+∇α(k,τ )θ(K)(α) = −η(k)pθ(k−1) (α)(τ ) J(K:k+1)  
+
+> α
+
+∇θ L(θ(k−1) (α), τ )
+
+where we’ve defined 
+
+J(K:k+1)  
+
+> α
+
+:= J(K) 
+
+> α
+
+J(K−1)  
+
+> α
+
+· · · J(k+1)  
+
+> α
+
+, J(t) 
+
+> α
+
+:= I − η(H(t) 
+
+> α
+
++ Π(t) 
+
+> α
+
+),
+
+H(t) 
+
+> α
+
+:= Epθ(t−1) (α)(τ ′)[α(t, τ ′)∇2 
+
+> θ
+
+L(θ(t−1) (α), τ ′)] ,
+
+Π(t) 
+
+> α
+
+:= Epθ(t−1) (α)(τ ′)[α(t, τ ′)∇θ L(θ(t−1) (α), τ ′)∇θ log πθ(t−1) (α)(τ ′)T ]
+
+analogous to Proposition 1 but we have left the weightings α unevaluated. We now wish to compute: 
+
+∇2 
+
+> α(k,τ )
+
+θ(K)(α) = −η(∇θ pθ(k−1) (α)(τ ) · ∇ α(k,τ )θ(k−1) (α)
+
+| {z } 
+
+> ≡0
+
+) J(K:k+1)  
+
+> α
+
+∇θ L(θ(k−1) (α), τ )
+
+− η p θ(k−1) (α)(τ )[ ∇α(k,τ ) J(K:k+1)  
+
+> α
+
+] ∇θ L(θ(k−1) (α), τ )
+
+− η p θ(k−1) (α)(τ ) J(K:k+1)  
+
+> α
+
+∇2 
+
+> θ
+
+L(θ(k−1) (α), τ ) ∇α(k,τ )θ(k−1) (α)
+
+| {z } 
+
+> ≡0
+
+= −η p θ(k−1) (α)(τ )[ ∇α(k,τ ) J(K:k+1)  
+
+> α
+
+] ∇θ L(θ(k−1) (α), τ )
+
+20 where we’ve used the fact that ∇α(k,τ )θ(t)(α) = 0 when t < k . From here, we can find that: 
+
+∇α(k,τ )J(K:k+1)  
+
+> α
+
+=
+
+> K
+
+X
+
+> t=k+1
+
+J(K:t+1) 
+
+> α
+
+h
+
+∇α(k,τ )J(t)
+
+> α
+
+i
+
+J(t−1: k+1) 
+
+> α
+
+where, defining r(l) 
+
+> k,τ
+
+as in the statement of Proposition 5 (and writing Jt ≡ J(t)
+
+> α=1
+
+), we can write: 
+
+∇α(k,τ )Jt = −ηp θ(k−1) (τ )Epθ(t−1) (τ ′)[(r(t−1)  
+
+> k,τ
+
+· ∇ θ log πθ(t−1) (τ ′))[ ∇2 
+
+> θ
+
+L(θ(t−1) , τ ′)+ ∇θ L(θ(t−1) , τ ′)∇θ log πθ(t−1) (τ ′)T ]+ ( r(t−1)  
+
+> k,τ
+
+· ∇ θ )∇2 
+
+> θ
+
+L(θ(t−1) , τ ′)+ ∇2 
+
+> θ
+
+L(θ(t−1) , τ ′)r(t−1)  
+
+> k,τ
+
+∇θ log πθ(t−1) (τ ′)T
+
++ ∇θ L(θ(t−1) , τ ′)r(t−1) Tk,τ ∇2 
+
+> θ
+
+log πθ(t−1) (τ ′)] 
+
+Plugging this expression into ∇2 
+
+> α(k,τ )
+
+θ(K)(α) and then taking the dot product with − 12 ∇θ f (θ(K))
+
+then gives the required result. 
+
+C.7 Derivation of Proposition 6 
+
+Proof. We use the notation of Appendix B and Appendix C.4. For a fixed event (k, τ ), we will write 
+
+˙x := ∇α(k,τ )x(α)|α=1 and ¨x := ∇2 
+
+> α(k,τ )
+
+x(α)|α=1 for any quantity x(α), and p := pθ(k−1) (τ ).Since ˙θ(t) is proportional to p, we also write ˙θ(t) = p h(t) 
+
+> k,τ
+
+, where h(t) 
+
+> k,τ
+
+= 0 for t < k . We will show below that this h(t) 
+
+> k,τ
+
+satisfies the recursion in Proposition 6. Consider the weighted expected gradients 
+
+g(t)(α) := Epθ(t−1) (α)(τ ′)[α(t, τ ′)∇θ L(θ(t−1) (α), τ ′)] 
+
+The weight α(k, τ ) affects g(k)(α) only linearly (as θ(k−1) (α) does not depend on it), and affects 
+
+g(t)(α) for t > k only through θ(t−1) (α). Differentiating once gives ˙g(t) = p δ(t) 
+
+> k,τ
+
+, with δ(t) 
+
+> k,τ
+
+as defined in Proposition 6 (and δ(t) 
+
+> k,τ
+
+= 0 for t < k ). Differentiating twice gives ¨g(t) = 0 for t ≤ k,and 
+
+¨g(t) = ( H(t) + Π(t)) ¨θ(t−1) + p2 a(t)
+
+> k,τ
+
+for t > k , where p2 a(t) 
+
+> k,τ
+
+is the second directional derivative of θ 7 → Epθ (τ ′)[∇θ L(θ, τ ′)] at θ(t−1) 
+
+along ˙θ(t−1) = p h(t−1)  
+
+> k,τ
+
+. Its four terms come from differentiating pθ (τ ′) and ∇θ L(θ, τ ′) twice, as in Appendix C.6. Below we will drop the subscripts k, τ for brevity. Each AdamW step takes the form 
+
+θ(t) = (1 − η(t)λ) θ(t−1) − η(t)ρ( ˆ m(t), ˆv(t)), ρ(m, v ) := m
+
+√v + ϵ
+
+with ρ applied element-wise. Its derivatives are: 
+
+∂mρ = 1
+
+√v + ϵ , ∂v ρ = − m
+
+2√v(√v + ϵ)2 , ∂2
+
+> m
+
+ρ = 0 ,∂m∂v ρ = − 12√v(√v + ϵ)2 , ∂2 
+
+> v
+
+ρ = m (3 √v + ϵ)4v3/2(√v + ϵ)3
+
+Unrolling the recursions in Proposition 6 gives μ(t) = Ptr=k βt−r 
+
+> 1
+
+δ(r), ν(t) = Ptr=k βt−r 
+
+> 2
+
+g(r) ⊙
+
+δ(r), and ξ(t) = Ptr=k βt−r 
+
+> 2
+
+(δ(r))⊙2. As ˆm(t) is linear and ˆv(t) is quadratic in the gradients, for 21 t ≥ k we have: 
+
+˙ˆm(t) = p 1 − β1
+
+1 − βt
+
+> 1
+
+μ(t), ¨ˆm(t) = 1 − β1
+
+1 − βt
+
+> 1
+> t
+
+X
+
+> r=k+1
+
+βt−r 
+
+> 1
+
+¨g(r),
+
+˙ˆv(t) = 2 p 1 − β2
+
+1 − βt
+
+> 2
+
+ν(t), ¨ˆv(t) = 2 1 − β2
+
+1 − βt
+
+> 2
+> t
+
+X
+
+> r=k+1
+
+βt−r 
+
+> 2
+
+g(r) ⊙ ¨g(r) + p2 ξ(t)
+
+!
+
+Differentiating the update once, and using the coefficients in Eq. (15), gives 
+
+˙θ(t) = (1 − η(t)λ) ˙θ(t−1) − η(t)p
+
+
+
+ϕ(t)1 ⊙ μ(t) − ϕ(t)2 ⊙ ν(t)
+
+which, after dividing by p, is the recursion for h(t). Differentiating the update twice gives 
+
+¨θ(t) = (1 − η(t)λ) ¨θ(t−1) − η(t)h
+
+∂mρ ⊙ ¨ˆm(t) + ∂v ρ ⊙ ¨ˆv(t)
+
++ 2 ∂m∂v ρ ⊙ ˙ˆm(t) ⊙ ˙ˆv(t) + ∂2 
+
+> v
+
+ρ ⊙ ( ˙ˆv(t))⊙2i
+
+with the derivatives of ρ evaluated at ( ˆ m(t), ˆv(t)). The terms involving ¨g(r) combine into 
+
+Ptr=k+1 Dt,r ¨g(r), exactly as in the first-order case. By Eq. (15), the remaining terms sum to 
+
+p2κ(t): the ξ(t) term of ¨ˆv(t) contributes −p2ϕ(t)2 ⊙ ξ(t), and the two terms on the second line contribute −p2ψ(t)1 ⊙ μ(t) ⊙ ν(t) and p2ψ(t)2 ⊙ (ν(t))⊙2 respectively. Substituting in our expression for ¨g(r), for t ≥ k we can write: 
+
+¨θ(t) =
+
+> t
+
+X
+
+> r=k+1
+
+Mt,r ¨θ(r−1) − b(t) 
+
+> k,τ
+
+, b(t) 
+
+> k,τ
+
+:= η(t)p2 κ(t) 
+
+> k,τ
+
++
+
+> t
+
+X
+
+> r=k+1
+
+Dt,r a(r)
+
+> k,τ
+
+!
+
+(13) with Mt,r as defined in Appendix C.4, and where ¨θ(t) = 0 for t < k . This is Eq. (12) with v(t)
+
+> k,τ
+
+replaced by b(t) 
+
+> k,τ
+
+. Its solution in terms of the matrices At did not use the form of v(t) 
+
+> k,τ
+
+, and so in the same way: 
+
+¨θ(K) = −
+
+> K
+
+X
+
+> t=k
+
+At b(t)
+
+> k,τ
+
+Define ut := ATt ∇θ f (θ(K)). Then by the definition of C(K) 
+
+> r
+
+, we have 
+
+c(K) 
+
+> r
+
+(f ) = C(K) Tr ∇θ f (θ(K)) = −
+
+> K
+
+X
+
+> t=r
+
+η(t)Dt,r ut
+
+and the definition of At gives uK = ∇θ f (θ(K)) and, for t < K ,
+
+ut = (1 − η(t+1) λ) ut+1 + ( H(t+1) + Π(t+1) )T c(K) 
+
+> t+1
+
+(f )
+
+Multiplying by η(t) recovers the recursion for z(K) 
+
+> t
+
+(f ) in Proposition 6, so that z(K) 
+
+> t
+
+(f ) = η(t)ut.Finally, using ∇2 
+
+> θ
+
+f (θ(K)) ≈ 0 and swapping the order of summation: 
+
+I(K)  
+
+> f;2
+
+(k, τ ) ≈ − 12 ∇θ f (θ(K)) · ¨θ(K) = 12
+
+> K
+
+X
+
+> t=k
+
+ut · b(t)
+
+> k,τ
+
+= p2
+
+2
+
+" KX
+
+> t=k
+
+η(t)ut · κ(t) 
+
+> k,τ
+
++
+
+> K
+
+X
+
+> r=k+1
+> K
+
+X
+
+> t=r
+
+η(t)Dt,r ut
+
+!
+
+· a(r)
+
+> k,τ
+
+#
+
+= p2
+
+2
+
+" KX
+
+> t=k
+
+z(K) 
+
+> t
+
+(f ) · κ(t) 
+
+> k,τ
+
+−
+
+> K
+
+X
+
+> r=k+1
+
+c(K) 
+
+> r
+
+(f ) · a(r)
+
+> k,τ
+
+#
+
+as required. 22 D Extensions of the formalism 
+
+D.1 Multi-epoch training with clipped importance sampling 
+
+The assumption that training is strictly on-policy (Eq. (1)) is often violated in practical training setups. However, it is possible to account for these violations by a relatively simple extension of our formalism. We modify Eq. (1) to reuse the previous step’s policy for sampling rollouts over S
+
+consecutive epochs: 
+
+θ(k,i ) = θ(k,i −1) − η Eτ ∼pθ(k−1) [∇θpol L(θ(k,i −1) , θ(k−1) , τ )] 
+
+over k = 1 , . . . , K and i = 1 , . . . , S , where θ(k, 0) ≡ θ(k−1) and θ(k) ≡ θ(k,S ). Here the loss 
+
+L(θpol , θsamp , τ ) has been extended to accept both a training policy θpol (the policy currently being trained) and a sampler θsamp (the policy being used to sample rollouts). This allows L to include PPO-style clipping and importance ratios, which are absent from Eq. (1) (where θpol ≡ θsamp and 
+
+∇θsamp L ≡ 0). For example, we can now consider a loss faithful to PPO’s clipped importance sampling (Schulman et al., 2017): 
+
+L(θpol , θsamp , τ ) = −
+
+> H
+
+X
+
+> t=1
+
+min  rt(θpol , θsamp )At(τ ), clip (rt(θpol , θsamp ), 1 − ϵclip , 1 + ϵclip )At(τ ),rt(θpol , θsamp ) := πθpol (at|ht)
+
+πθsamp (at|ht)
+
+where ht = ( s1: t, a 1: t−1). Proposition 1 transfers exactly to this generalized setup: 
+
+Proposition 4. In the S-epoch reuse setup above, the first-order counterfactual influence of removing rollout τ from all S reuse epochs of step k can be written as: 
+
+I(K) 
+
+> f
+
+(k, τ ) = −η p θ(k−1) (τ )
+
+D
+
+∇θ f (θ(K)), ¯JK:k+1 ¯gk(τ )
+
+E
+
+using the notation ¯JK:k+1 := ¯JK ¯JK−1 · · · ¯Jk+1 (with ¯JK:K+1 = I), where we have defined: 
+
+¯Jt := Jpol  
+
+> t,S :1
+
++
+
+> S
+
+X
+
+> s=1
+
+Jpol 
+
+> t,S :s+1
+
+Jsamp  
+
+> t,s
+
+, ¯gt(τ ) := 
+
+> S−1
+
+X
+
+> s=0
+
+Jpol  
+
+> t,S :s+2
+
+∇θpol L(θ(t,s ), θ(t−1) , τ )
+
+with Jpol  
+
+> t,j :i
+
+:= Jpol  
+
+> t,j
+
+Jpol  
+
+> t,j −1
+
+· · · Jpol  
+
+> t,i
+
+(and Jpol  
+
+> t,S :S+1
+
+= I), for matrices: 
+
+Jpol  
+
+> t,i
+
+:= I − η H(t,i ), Jsamp  
+
+> t,i
+
+:= −η (Π(t,i ) + R(t,i ))
+
+Here H(t,i ) and Π(t,i ) match their structure in Proposition 1, but now include the loss’s dependence on the sampler: 
+
+H(t,i ) := Eτ ′∼pθ(t−1) [∇2 
+
+> θpol
+
+L(θ(t,i −1) , θ(t−1) , τ ′)] ,
+
+Π(t,i ) := Eτ ′∼pθ(t−1) [∇θpol L(θ(t,i −1) , θ(t−1) , τ ′)∇θ log πθ(t−1) (τ ′)T ],
+
+while R(t,i ) is a new contribution, capturing any dependence of the loss on the sampler (e.g. importance ratios): 
+
+R(t,i ) := Eτ ′∼pθ(t−1) [∇θsamp ∇θpol L(θ(t,i −1) , θ(t−1) , τ ′)] 
+
+Proof. See Appendix C.2. This generalizes Proposition 1, reducing to it exactly when S = 1 and L is independent of θsamp .Namely, in the case of S = 1 we have: 
+
+¯Jt = I − η(H(t, 1) + Π(t, 1) + R(t, 1) ), ¯gt(τ ) = ∇θpol L(θ(t−1) , θ(t−1) , τ )
+
+analogous to the structure of Jt in Proposition 1. In the S = 1 case we are free to assume that L
+
+does not depend on a sampler θsamp without loss of generality, which means R(t, 1) ≡ 0, giving us 
+
+¯Jt = Jt and recovering Proposition 1 exactly. 23 0 10 20 30 40 50              
+
+> training step k
+> −0.20.00.20.4
+> IONPOL
+> kdisc =18 exploit hits discovery 010 20 30 40 50
+> training step k
+> −20 020 40 60
+> IOFF POL
+> kdisc =18 exploit hits discovery
+
+Figure 5: On-policy influence ( Π̸ = 0 ) identifies the discovery event while off-policy influence (Π = 0 ) does not. For a randomly selected training run that discovers the jackpot action sequence (out of 179 such seeds), we plot the on-policy counterfactual influence IONPOL (k, τ ) (left) and the off-policy counterfactual influence IOFF POL (k, τ ) (right) for every training event (k, τ ) in the first 50 training steps. The star marks the discovery event at kdisc = 18 , and colored dots are exploitation events (subsequent rollouts that repeat the jackpot action sequence). Grey dots are non-jackpot events. 
+
+IONPOL assigns the largest magnitude to the discovery event, while IOFF POL underweights the discovery event relative to later exploitation events. 
+
+D.2 Repeated prompts and prompt curricula 
+
+Our formalism places no restriction on the prompt (initial-state) distribution p(s1), which allows us to account for repeated prompts and prompt curricula exactly , without any approximation. Namely, factoring pθ (τ ) = p(s1) pθ (τ |s1), we note that the score ∇θ log pθ (τ ) does not depend on p(s1)
+
+since log p(s1) is independent of θ, so none of our results or derivations depend on the choice of 
+
+p(s1) or require differentiating through it. This means we are free to make p(s1) explicitly dependent on the training step being considered, i.e. p(k)(s1) can be used in Eq. (1) at step k in place of p(s1).If we wish for p(k)(s1) to match the prompts seen during training at step k, we can take it to be the empirical distribution over the batch B(k):
+
+p(k)(s1) = 1
+
+|B(k)|
+
+X 
+
+> τ∈B(k)
+
+1[ s1 = sτ 
+
+> 1
+
+]
+
+where sτ 
+
+> 1
+
+denotes the initial state (prompt) of trajectory τ . This makes the counterfactual influence faithful to the prompts seen during the actual training run. Our attribution experiments implicitly use this fact, since we Monte Carlo-estimate all expectations using the training run’s own prompts and responses. The same argument applies to the multi-epoch setup of Appendix D.1: the initial-state distribution p(k,i )(s1) may depend on both the step k and the reuse epoch i, which in particular lets us fix the prompts to be shared across all epochs i.
+
+## E Identifying discovery events in the linear MDP 
+
+Setup. We extend the linear MDP setup of Section 5.1 to include a fixed jackpot action sequence 
+
+a⋆ = ( a⋆
+
+> 1
+
+, . . . , a ⋆H ) that yields a reward of rjackpot = 1000 whenever the policy outputs a⋆ (under any state s). Other aspects of the environment are left unchanged. We train via GRPO with AdamW at a learning rate of 0.01 for K = 200 steps. We choose our metric f (θ) to measure exploitation of the jackpot actions, quantified by the probability of the jackpot action sequence over a held-out pool of states: 
+
+f (θ) := Es∼D eval [πθ (a⋆|s)] , πθ (a⋆|s) = 
+
+> H
+
+Y
+
+> t=1
+
+πθ (a⋆t |s, a ⋆<t )
+
+Namely, f takes values in [0 , 1] . We say that the policy strongly exploits the jackpot if f (θ(K)) ≥ 0.5
+
+by the end of training (i.e., the jackpot action sequence is taken with probability ≥ 50% on average over Deval ). 24 Training and attribution statistics. Across 1000 training seeds, 17 .9% of seeds discover the jackpot action sequence (i.e. attempt a⋆ at least once during training), at step 20 on average. Among these discovery seeds, 98 .4% go on to strongly exploit the jackpot action sequence (with “strong exploitation” as defined above). This extremely high correlation between discovery and strong exploitation (roughly, strong exploitation happens if and only if discovery happens) tells us that significant increases in f are almost purely attributable to a single training event – the discovery event itself – in each discovery seed. In particular, this gives us a clear ground-truth evaluation for an attribution method: does it correctly identify the discovery event as the cause of increases to f ?We will denote the on-policy counterfactual influence by IONPOL (computed by Algorithm 1 with 
+
+ˆΠ̸ = 0 ), and the off-policy counterfactual influence by IOFF POL (computed by Algorithm 1 with 
+
+ˆΠ = 0 ). When running attribution on runs that exhibit strong exploitation, we find that IONPOL assigns the largest influence to the discovery event in 67 .8% of runs, while IOFF POL only does so for 31 .7%
+
+of runs. Figure 5 shows the on-policy (left) and off-policy (right) attribution scores for a randomly selected training seed where discovery (and subsequent strong exploitation) occurs, demonstrating this misattribution phenomena. We note that |IOFF POL | takes very large values in Figure 5, which we hypothesize to be due to the absence of the Π(t) term from JK:k+1 (Proposition 1): without Π(t) to provide damping, Hessian contributions H(t) can compound across the product JK:k+1 and cause 
+
+|IOFF POL | to explode. 
+
+## F Additional experiment details 
+
+In our LM finetuning setups (Section 5.2), we run on-policy attribution (Algorithm 1) on Qwen3-0.6B (with LoRA) using 2 A100-80GB GPUs in the GSM8K setup and 2 B200 GPUs in the algorithmic-task setup; we report the measured costs in Appendix G. Our implementation of all meth-ods (for verl GRPO runs, with SGD or AdamW) is available at https://github.com/r-gould/ on-policy-influence . The linear MDP experiments (Section 5.1) run on CPUs only. 
+
+Optimizer state. In our algorithmic-task setup, we do not save AdamW’s state during training. In-stead, we reconstruct the quantities ˆm(k), ˆv(k), ˆg(k) needed by Algorithm 1 from the batch gradients, which we recompute in 32-bit precision at the saved parameters θ(k−1) .
+
+Influence function baseline. We note that the mathematical derivation of influence functions does not cleanly transfer to the on-policy setting, making it ambiguous how ˜H should be defined. Here we have defined it analogously to its usual expression in the off-policy case. For our experiments, we swept over λ values to find the minimum value that still gives us positive-definite ˜H. In the linear MDP setup, we found this to be λ = 0 .05 . We approximate the inverse Hessian-vector product using conjugate gradients (Martens, 2010). 
+
+## G Computational cost and first-order diagnostics 
+
+In this appendix, we report the measured cost of computing influences (Appendix G.1) and give practical checks of the first-order approximation (Appendix G.2). Unless stated otherwise, all measurements use the GSM8K setup of Section 5.2: Qwen3-0.6B with LoRA (rank 8), trained with GRPO for K = 200 steps of B = 128 rollouts (16 problems with 8 rollouts each) using SGD with learning rate 0.1, with responses capped at T = 1 ,024 tokens (about 930 tokens on average). 
+
+G.1 Computational cost Implementation. In the GSM8K setup, our implementation of Algorithm 1 has two phases: 1. Gradient caching. One forward and backward pass per training event, i.e. KB passes in total. We keep the resulting per-event gradients in host memory (in 16-bit precision), so that they need not be recomputed in the next phase. 2. Backward sweep. For k = K, K − 1, . . . , 1, one double-backward pass (a Hessian-vector product) for each event at step k with non-zero advantage, i.e. aB passes at step k, where a
+
+is the fraction of events with non-zero advantage. GRPO groups whose rollouts all receive 25 the same reward have zero advantage, and so drop out of ˆH(k) and ˆΠ(k); across our training runs, a ranges from 0.33 to 0.60 . We run the double-backward passes one event at a time, since fused attention kernels do not support double backward. Table 3 reports the runtime of each phase, the peak host and GPU memory, and the storage needed for the training run’s checkpoints and rollouts, for different model sizes, LoRA ranks, numbers of steps K and rollouts per step B.Table 3: Measured cost of computing IONPOL in the GSM8K setup on 2 A100-80GB GPUs, for different model sizes, LoRA ranks r, numbers of steps K and rollouts per step B. Peak GPU memory is per device (the maximum over the two GPUs). The last row computes IOFF POL for the configuration of the first row, from the same training run.                                                                            
+
+> Configuration Runtime (min) caching / sweep Peak host memory Peak GPU memory Storage (checkpoints + rollouts) 0.6B, r= 8 ,K= 200 ,B= 128 96 /110 121 GB 25.6 GiB 1.8 GB + 66 MB 0.6B, r= 32 ,K= 200 ,B= 128 95 /96 490 GB 29.1 GiB 7.2 GB + 66 MB 0.6B, r= 8 ,K= 50 ,B= 128 24 /28 31 GB 25.6 GiB 0.45 GB + 17 MB 0.6B, r= 8 ,K= 50 ,B= 64 11 /14 17 GB 24.6 GiB 0.45 GB + 8 MB 1.7B, r= 8 ,K= 50 ,B= 128 40 /27 43 GB 34.8 GiB 0.62 GB + 13 MB 0.6B, r= 8 ,K= 200 ,B= 128 (IOFF POL )96 /110 121 GB 25.6 GiB (same run)
+
+For the first configuration, the training run itself took about 180 min on the same GPUs (using verl, including rollout generation), while attribution took about 206 min. Computing the influences of all training events therefore costs roughly as much as the training run they explain. This also holds at 1.7B scale, where training took about 63 min and attribution about 67 min. Computing IONPOL 
+
+costs the same as computing IOFF POL (last row), since the ˆΠ terms only reuse the cached per-event gradients, without any additional forward or backward passes. 
+
+Cost laws. Let P denote the number of model parameters and p the number of trained (LoRA) parameters, i.e. the dimension of θ. The costs of our implementation then scale as follows: • Runtime: O(KBT (P + p)) , with a total of about (cgrad + a c hvp )KB seconds, where we measure cgrad = 0 .22 s per event for gradient caching and chvp = 0 .44 s per event for the backward sweep (0.6B model, sequences of about 930 tokens, 2 A100 GPUs). Both constants scale in proportion to T P , and inversely with the number of GPUs. • Peak GPU memory: O(P + T + Bp ), for the model weights, one sequence’s double-backward graph, and the adapter gradients of the current step’s batch. Keeping the whole batch of adapter gradients on the GPU is an implementation convenience, and this could be reduced to O(P + T + p).• Peak host memory: about 2KBp bytes for the per-event gradient cache (16-bit), plus about 
+
+4( K + 1) p + 4 Kp bytes for the LoRA checkpoints and the per-step gradients (32-bit, consumed in reverse order). When host memory is a bottleneck, one can instead recompute the per-event gradients during the backward sweep, trading memory for compute. • Storage: 4( K + 1) p bytes for the LoRA checkpoints (32-bit), and O(KBT ) for the rollout tokens. 
+
+Algorithmic tasks. In the algorithmic-task setup of Section 5.2 (AdamW, 2 B200 GPUs), we use a variant that does not cache per-event gradients: it recomputes each event’s gradient within the backward sweep, in the same pass as its Hessian-vector product, and it reconstructs AdamW’s moments from batch gradients recomputed at the saved parameters (Appendix F). For the setting of Table 1, the backward sweep for IONPOL took a median of 27 min over 18 training runs, plus about 5
+
+min to recompute the K = 100 batch gradients, compared with a median of 78 min for the training run itself. Per run, the sweep took 0.29 –0.37 × as long as training. 
+
+Second-order influences. Computing the second-order influence ˆI(K)  
+
+> f;2
+
+(k, τ ) of a single event with Algorithm 2 (Appendix H) costs O(KBT (P + p)) , similarly to the backward sweep, and grows with the number of later steps K − k: in the GSM8K setup, it costs about 1.0× as much as the backward sweep for an event in the middle of training, and about 1.9× for an early event. We therefore only 26 compute second-order influences as a sampled diagnostic, for a small subset of events (Appendix G.2). For example, computing them for the 40 events of Table 4 took about 20 h on 8 H200 GPUs, with a peak GPU memory of 52 .5 GiB per device and a peak host memory of 124 GB. The batch averages in both the first- and second-order computations could also be subsampled to B′ < B events per step, reducing the cost by a factor of about B′/B at the price of higher variance, although we have not benchmarked this. 
+
+G.2 First-order diagnostics 
+
+We suggest two practical checks of the first-order approximation of Section 3: • Second-order ratios. Sample a random set of events E across the training run (e.g. 5 events every 25 steps), and use Algorithm 2 to compute their first- and second-order influences, checking that R(k, τ ) = | ˆI(K)  
+
+> f;2
+
+(k, τ )|/| ˆI(K)  
+
+> f;1
+
+(k, τ )| ≪ 1 (Appendix H). Where this check fails at some step k, and especially where R(k, τ ) ≫ 1, the influences at that step should not be trusted. • Exact ablation. Retrain while ablating a subset of the training prompts, and check that the resulting change in f (θ(K)) agrees with the sum of the ablated events’ influences in the original run. Our experiments already perform this check at two scales: in the linear MDP (Figure 3, with a Spearman correlation of ρ = 0 .97 over all 320 per-state ablations, each averaged over 1,024 seeds), and in the algorithmic-task setup (Table 1), where the importance of each source task is measured by retraining with that task ablated. Table 4: Second-order ratios R(k, τ ) = | ˆI(K)  
+
+> f;2
+
+(k, τ )|/| ˆI(K)  
+
+> f;1
+
+(k, τ )| in the GSM8K setup, for 5 ran-domly sampled events at each of 8 training steps k of one training run.                                                                                                                               
+
+> step kmean std median min max 56.6×10 −21.3×10 −11.0×10 −25.0×10 −32.9×10 −1
+> 25 2.8×10 −25.5×10 −21.4×10 −39.8×10 −41.3×10 −1
+> 50 2.8×10 −32.4×10 −31.7×10 −34.2×10 −45.9×10 −3
+> 75 4.6×10 −35.0×10 −32.2×10 −37.9×10 −41.2×10 −2
+> 100 2.2×10 −33.0×10 −34.1×10 −42.2×10 −47.1×10 −3
+> 125 5.8×10 −48.2×10 −43.3×10 −51.8×10 −51.8×10 −3
+> 150 1.1×10 −51.0×10 −55.5×10 −62.1×10 −62.6×10 −5
+> 175 7.2×10 −66.9×10 −67.0×10 −61.9×10 −71.8×10 −5
+
+To show that the second-order check is feasible in practice, we run it in the GSM8K setup (which uses SGD, so Algorithm 2 applies directly), sampling 5 events at random from each of the training steps 
+
+k = 5 , 25 , 50 , 75 , 100 , 125 , 150 , 175 of one training run (Table 4). Every event from step 50 onward has R(k, τ ) ≤ 1.2 × 10 −2, and the ratios decay to around 10 −5 later in training, so the first-order approximation is well supported there. Early steps are heavy-tailed, with one event at k = 5 reaching 
+
+R(k, τ ) = 0 .29 . This suggests a simple remedy for first-order violations: since the ratios tend to be largest early in training, one can disregard the influences of events at early steps (e.g. k < 25 ). We note that this check can only falsify the first-order approximation: R(k, τ ) ≫ 1 shows that the approximation fails, whereas R(k, τ ) ≪ 1 does not guarantee that it holds, since higher-order terms (e.g. the third-order influence) could still be large. 
+
+Monte Carlo noise in ∇θ f . To quantify the sensitivity of our influences to the Monte Carlo estimate of ∇θ f (θ(K)) (Appendix I), we compute 4 independent estimates of this gradient in the GSM8K setup, each from a disjoint set of 1,000 GSM8K problems not seen during training, and recompute all influences under each estimate. The gradient estimates have a pairwise cosine similarity of 
+
+0.834 ± 0.008 (mean ± standard deviation over the 6 pairs), while the resulting influences agree closely, with a Pearson correlation of 0.963 ± 0.009 and a Spearman correlation of 0.909 ± 0.013 .The sets of the top 1% and top 5% most influential events by magnitude ( 256 and 1,280 events) overlap by 82 ± 3% and 85 ± 2% respectively. The Monte Carlo noise in the metric gradient therefore has a limited effect on the influences. 27 H Validity of first-order approximation 
+
+We will use the α notation outlined in Appendix C. For convenience we will define f (K)(α) := 
+
+f (θ(K)(α)) . Then we can write the counterfactual influence (Definition 1) as: 
+
+I(K) 
+
+> f
+
+(k, τ ) = f (K)(1) − f (K)(α−(k,τ ))
+
+Then, assuming some smoothness assumptions on the mapping α 7 → θ(K)(α), we may expand: 
+
+I(K) 
+
+> f
+
+(k, τ ) = 
+
+> ∞
+
+X
+
+> n=1
+
+I(K)  
+
+> f;n
+
+(k, τ )
+
+where we have defined the nth-order counterfactual influence as: 
+
+I(K)  
+
+> f;n
+
+(k, τ ) := (−1) n+1 
+
+n! ∇nα(k,τ )f (K)(α)|α=1 
+
+Proposition 1 gives us a closed-form expression for I(K)  
+
+> f;1
+
+(k, τ ) in the case of gradient descent. To justify the first-order approximation I(K) 
+
+> f
+
+(k, τ ) ≈ I(K)  
+
+> f;1
+
+(k, τ ) we make in the main text, we want to argue that 
+
+|I(K)  
+
+> f;n
+
+(k, τ )| ≪ | I(K)  
+
+> f;1
+
+(k, τ )| ∀ n > 1 (14) for most training events (k, τ ) in typical training runs. 
+
+Gradient descent with n = 2 : In the following, we will focus on Eq. (14) in the case of n = 2 
+
+under gradient descent. Namely, we will aim to derive a tractable algorithm for computing: 
+
+I(K)  
+
+> f;2
+
+(k, τ ) = − 12 ∇θ f (θ(K)) · ∇ 2 
+
+> α(k,τ )
+
+θ(K)(α)|α=1
+
+− 12 ∇α(k,τ )θ(K)(α)|α=1 · (∇2 
+
+> θ
+
+f (θ(K)) ∇α(k,τ )θ(K)(α)|α=1)
+
+such that we can test whether Eq. (14) holds in the case of n = 2 . We have the following main result: 
+
+Proposition 5. For on-policy learning with loss function L and gradient descent updates (Eq. (1) ), assuming that ∇2 
+
+> θ
+
+f (θ(K)) ≈ 0, the second-order counterfactual influence can be approximated as: 
+
+I(K)  
+
+> f;2
+
+(k, τ ) ≈ − η2
+
+2 pθ(k−1) (τ )2
+
+> K
+
+X
+
+> t=k+1
+
+Epθ(t−1) (τ ′)[2( r(t−1)  
+
+> k,τ
+
+· ∇ θ log πθ(t−1) (τ ′)) c(K) 
+
+> t
+
+(f )T ∇2 
+
+> θ
+
+L(θ(t−1) , τ ′)r(t−1) 
+
+> k,τ
+
++ ( r(t−1)  
+
+> k,τ
+
+· ∇ θ ) c(K) 
+
+> t
+
+(f )T ∇2 
+
+> θ
+
+L(θ(t−1) , τ ′)r(t−1) 
+
+> k,τ
+
++ ( c(K) 
+
+> t
+
+(f ) · ∇ θ L(θ(t−1) , τ ′)) r(t−1) Tk,τ ∇2 
+
+> θ
+
+log πθ(t−1) (τ ′)r(t−1) 
+
+> k,τ
+
++ ( r(t−1)  
+
+> k,τ
+
+· ∇ θ log πθ(t−1) (τ ′)) 2(c(K) 
+
+> t
+
+(f ) · ∇ θ L(θ(t−1) , τ ′)) ]
+
+where c(K) 
+
+> t
+
+(f ) is as defined in Proposition 2, and we have defined: 
+
+r(l) 
+
+> k,τ
+
+:= Jl:k+1 ∇θ L(θ(k−1) , τ )
+
+We leave the derivation of this result to Appendix C.6. We can convert this into an algorithm for computing second-order influences, presented in Algorithm 2. In this algorithm, sg (·) denotes the stop-gradient operation (as in PyTorch). We note that we still compute first-order influences (as in Algorithm 1) in this algorithm. The first-order computation is O(KB ) (in HVP units) as normal, while the subsequent second-order computation is O(( |E| + 1) KB ).
+
+Experiments. We use Algorithm 2 to compute second-order influences across an SGD train-ing run in the linear MDP setup (Section 5.1), finding that the behavior of the ratio R(k, τ ) = 
+
+28 Algorithm 2: Computes the set of batch-approximated first-order & second-order counterfactual influences for GD. 
+
+Input: Batches B = ( B(1) , . . . , B (K)); set of events E; metric f (θ); per-trajectory loss 
+
+L(θ, τ ); parameter trajectory (θ(k))Kk=0 ; learning rates (η(k))Kk=1 ; cached gradients 
+
+(∇θ L(θ(k−1) , τ ) : τ ∈ B(k), k ∈ [K]) , (∇θ log πθ(k−1) (τ ) : τ ∈ B(k), k ∈ [K]) .
+
+Output: ( ˆI(K)  
+
+> f;1
+
+(k, τ ) : τ ∈ B(k), k ∈ [K]) ∪ ( ˆI(K)  
+
+> f;2
+
+(k, τ ) : ( k, τ ) ∈ E)
+
+for k = K, K − 1, . . . , 1 do if k = K then 
+
+z ← η(K)∇θ f (θ(K))
+
+else 
+
+z ← η(k)
+
+η(k+1) z + η(k)
+
+ ˆH(k+1) + ˆΠ(k+1) 
+
+T
+
+c[k + 1] // HVP 
+
+c[k] ← − z
+
+for τ ∈ B(k) do 
+
+ˆI(K)  
+
+> f;1
+
+(k, τ ) ← | B(k)|−1 c[k] · ∇ θ L(θ(k−1) , τ ) // gradient taken from cache 
+
+for t = 1 , 2, . . . , K do for (k, τ ) ∈ E with t − 1 ≥ k do if t − 1 = k then 
+
+r[k, τ ] ← sg (∇θ L(θ(k−1) , τ )) // gradient taken from cache 
+
+continue 
+
+r[k, τ ] ← sg (r[k, τ ] − η(t−1) ( ˆH(t−1) + ˆΠ(t−1) )r[k, τ ]) // HVP 
+
+for τ ′ ∈ B(t) do 
+
+u ← ∇ θ (log πθ(t−1) (τ ′); create_graph=True )
+
+v ← ∇ θ (∇θ (L(θ(t−1) , τ ′); create_graph=True ) · c[t]; create_graph=True ) // HVP 
+
+for (k, τ ) ∈ E with t − 1 ≥ k do 
+
+s ← r[k, τ ] · v
+
+f ← r[k, τ ] · u
+
+h ← c[t] · sg (∇θ L(θ(t−1) , τ ′)) // gradient taken from cache 
+
+q ← sg (f )2 h + 2 sg (f ) sg (s) + r[k, τ ] · ∇ θ (s + hf ; retain_graph=True) 
+
+σ[k, τ ] ← σ[k, τ ] + |B(t)|−1q
+
+Free graph for τ ′
+
+for (k, τ ) ∈ E do 
+
+ˆI(K)  
+
+> f;2
+
+(k, τ ) ← − 12 η(k)2 |B(k)|−2 σ[k, τ ]
+
+| ˆI(K)  
+
+> f;2
+
+(k, τ )|/| ˆI(K)  
+
+> f;1
+
+(k, τ )| is strongly dependent on the learning rate used during training. In Figure 6 we find that lr=0.01 has relatively well-behaved ratios R(k, τ ) that reach at most ∼ 10 −3, whereas lr=0.1 shows that R(k, τ ) can reach as high as 0.3 for some events. This tells us that the first-order ap-proximation fails when the learning rate is too high, and would require us to account for second-order (and potentially higher order) influences if we wish to perform reliable attribution. 
+
+Why can’t we just compute the second-order influences and include their contribution? Algorithm 2 has a cost of O(|E|KB ) (in HVP units), which means that computing the second-order influence for all training events has quadratic cost. This makes it intractable to compute in more realistic training setups (e.g., LM finetuning) outside of this linear MDP example. It remains practical as a sampled diagnostic for a small subset of events, as we demonstrate in our GSM8K setup in Appendix G.2. 
+
+AdamW with n = 2 : We can extend Proposition 5 and Algorithm 2 to AdamW, using the update rule and notation of Appendix B. Unlike in gradient descent, AdamW’s update is non-linear in the gradients it accumulates, which introduces an additional source of curvature. To describe this, we 29 0 20 40 60 80 
+
+training step k
+
+> 10 −6
+> 10 −5
+> 10 −4
+> 10 −3
+> 10 −2
+> 10 −1
+> 10 0
+> | ˆIf ;2 (k, τ)| / | ˆIf ;1 (k, τ)|
+
+lr=0.01       
+
+> per-step mean per-step max
+> |I2|/|I1|=1020 40 60 80
+
+training step k
+
+lr=0.1 Figure 6: Plot of the ratio | ˆIf ;2 (k, τ )|/| ˆIf ;1 (k, τ )| for each training event (k, τ ) in a training run with 
+
+K = 100 steps. We see that the lower learning rate setup (left) has lower valued ratios, telling us that the first-order approximation is valid in that case, whereas for larger learning rates (right), the validity of the first-order approximation becomes weaker. define the following vectors for each step t (with all operations taken element-wise): 
+
+ϕ(t)1 := 1 − β1
+
+1 − βt
+
+> 1
+
+1
+
+p
+
+ˆv(t) + ϵ, ψ(t)1 := 2 1 − β1
+
+1 − βt
+
+> 1
+
+1 − β2
+
+1 − βt
+
+> 2
+
+1(
+
+p
+
+ˆv(t) + ϵ)2
+
+p
+
+ˆv(t) ,
+
+ϕ(t)2 := 1 − β2
+
+1 − βt
+
+> 2
+
+ˆm(t)
+
+(
+
+p
+
+ˆv(t) + ϵ)2
+
+p
+
+ˆv(t) , ψ(t)2 := 
+
+ 1 − β2
+
+1 − βt
+
+> 2
+
+2 (3 
+
+p
+
+ˆv(t) + ϵ) ⊙ ˆm(t)
+
+(
+
+p
+
+ˆv(t) + ϵ)3(ˆ v(t))3/2
+
+(15) In terms of these, the matrix Dt,r in Proposition 3 is Dt,r = diag (βt−r 
+
+> 1
+
+ϕ(t)1 − βt−r 
+
+> 2
+
+g(r) ⊙ ϕ(t)2 ).
+
+Proposition 6. For on-policy learning with loss function L and AdamW updates (as described in Appendix B), assuming that ∇2 
+
+> θ
+
+f (θ(K)) ≈ 0, the second-order counterfactual influence can be approximated as: 
+
+I(K)  
+
+> f;2
+
+(k, τ ) ≈ 12 pθ(k−1) (τ )2
+
+" KX
+
+> t=k
+
+z(K) 
+
+> t
+
+(f ) · κ(t) 
+
+> k,τ
+
+−
+
+> K
+
+X
+
+> t=k+1
+
+c(K) 
+
+> t
+
+(f ) · a(t)
+
+> k,τ
+
+#
+
+Here c(K) 
+
+> t
+
+(f ) = − PKr=t Dr,t z(K) 
+
+> r
+
+(f ), where z(K) 
+
+> K
+
+(f ) = η(K)∇θ f (θ(K)) and, for t < K ,
+
+z(K) 
+
+> t
+
+(f ) = η(t)(1 − η(t+1) λ)
+
+η(t+1) z(K) 
+
+> t+1
+
+(f ) + η(t)(H(t+1) + Π(t+1) )T c(K) 
+
+> t+1
+
+(f )
+
+The remaining quantities are defined by the following recursions, starting from h(k−1)  
+
+> k,τ
+
+= μ(k−1)  
+
+> k,τ
+
+=
+
+ν(k−1)  
+
+> k,τ
+
+= ξ(k−1)  
+
+> k,τ
+
+= 0. For t = k, . . . , K :
+
+δ(t) 
+
+> k,τ
+
+:= 
+
+(
+
+∇θ L(θ(k−1) , τ ), t = k
+
+(H(t) + Π(t)) h(t−1)  
+
+> k,τ
+
+, t > k 
+
+μ(t) 
+
+> k,τ
+
+:= β1μ(t−1)  
+
+> k,τ
+
++ δ(t) 
+
+> k,τ
+
+, ν(t) 
+
+> k,τ
+
+:= β2ν(t−1)  
+
+> k,τ
+
++ g(t) ⊙ δ(t) 
+
+> k,τ
+
+, ξ(t) 
+
+> k,τ
+
+:= β2ξ(t−1)  
+
+> k,τ
+
++ ( δ(t) 
+
+> k,τ
+
+)⊙2
+
+h(t) 
+
+> k,τ
+
+:= (1 − η(t)λ) h(t−1)  
+
+> k,τ
+
+− η(t) 
+
+ϕ(t)1 ⊙ μ(t) 
+
+> k,τ
+
+− ϕ(t)2 ⊙ ν(t)
+
+> k,τ
+
+
+
+κ(t) 
+
+> k,τ
+
+:= ψ(t)2 ⊙ (ν(t) 
+
+> k,τ
+
+)⊙2 − ψ(t)1 ⊙ μ(t) 
+
+> k,τ
+
+⊙ ν(t) 
+
+> k,τ
+
+− ϕ(t)2 ⊙ ξ(t)
+
+> k,τ
+
+and for t = k + 1 , . . . , K , writing h ≡ h(t−1)  
+
+> k,τ
+
+and θ ≡ θ(t−1) :
+
+a(t) 
+
+> k,τ
+
+:= Epθ (τ ′)
+
+2( h · ∇ θ log πθ (τ ′)) ∇2 
+
+> θ
+
+L(θ, τ ′) h + ( h · ∇ θ ) ∇2 
+
+> θ
+
+L(θ, τ ′) h
+
++ ( hT ∇2 
+
+> θ
+
+log πθ (τ ′) h) ∇θ L(θ, τ ′) + ( h · ∇ θ log πθ (τ ′)) 2 ∇θ L(θ, τ ′)
+
+30 We leave the derivation to Appendix C.7. Here, pθ(k−1) (τ ) h(t) 
+
+> k,τ
+
+is the first-order effect 
+
+∇α(k,τ )θ(t)(α)|α=1 of the event on the parameters at step t. The second sum is the analog of Proposition 5, describing the curvature of each later step’s expected gradient. The first sum is specific to AdamW, describing the curvature of the AdamW update as a function of its gradients. It includes 
+
+t = k, since the event’s own update step is already non-linear in its gradient. For gradient descent, 
+
+Dt,r = 1[ t = r] I and κ(t) 
+
+> k,τ
+
+= 0, with h(t) 
+
+> k,τ
+
+= −η r(t) 
+
+> k,τ
+
+, and we recover Proposition 5. The vectors c(K) 
+
+> t
+
+(f ) and z(K) 
+
+> t
+
+(f ) are those of Proposition 2 and Appendix C.5. Algorithm 3 computes the batch approximation of Proposition 6, which replaces pθ(k−1) (τ ) with 
+
+|B(k)|−1, and all expectations with averages over batches (such that g(t) becomes the batch gradient 
+
+ˆg(t)). Its first loop is Algorithm 1, additionally storing c[t] and z[t]. Its second loop follows Algorithm 2, with the AdamW recursions for h in place of those for r, and the additional κ
+
+contribution. As in Algorithm 1, any term that divides by an entry of ˆv(t) equal to zero is set to zero. The cost matches the gradient descent case, at O(KB ) (in HVP units) for the first-order computation and O(( |E| + 1) KB ) for the second-order computation. Beyond the algorithm’s inputs, it stores 2K
+
+vectors of size p for c and z, along with four such vectors per event in E (h, μ, ν, ξ), where p here denotes the number of parameters. 
+
+## I Evaluation metric for the LM finetuning setup 
+
+In our LM finetuning experiments (Section 5.2), we consider a binary reward function r(p, a) ∈ { 0, 1}
+
+that outputs 1 if a matches the correct answer for problem prompt p, and 0 otherwise. For a target task t, its evaluation metric ft then takes the form: 
+
+ft(θ) = Acc t(θ) = Ep∼t, a∼pθ (·| p)[r(p, a)] 
+
+where p ∼ t denotes sampling a problem prompt from task t. By the above definition of r(p, a), we can interpret ft(θ) as the accuracy of policy θ on task t. In practice, we estimate this metric at the final policy using a finite set of N prompts p 1, . . . , pN , and then sampling M rollouts (a(1)  
+
+> i
+
+, . . . , a(M ) 
+
+> i
+
+)
+
+for each prompt i where a(j) 
+
+> i
+
+∼ πθ(K) (·| pi) are sampled under the final policy. 
+
+\
+
+ft(θ(K)) = 1
+
+N M 
+
+> N
+
+X
+
+> i=1
+> M
+
+X
+
+> j=1
+
+r(pi, a(j) 
+
+> i
+
+)
+
+To run attribution (Algorithm 1), we require access to the metric’s gradient ∇θ f (θ(K)). In our experiments (Section 5.2), we consider the following unbiased estimator for ∇θ f (θ(K)):
+
+\
+
+∇θ f (θ(K)) = 1
+
+N M 
+
+> N
+
+X
+
+> i=1
+> M
+
+X
+
+> j=1
+
+A(j) 
+
+> i
+
+∇θ log πθ (a(j) 
+
+> i
+
+|pi)
+
+where A(j) 
+
+> i
+
+is the leave-one-out advantage: 
+
+A(j) 
+
+> i
+
+:= r(pi, a(j) 
+
+> i
+
+) − 1
+
+M − 1
+
+X 
+
+> k̸=j
+
+r(pi, a(k) 
+
+> i
+
+)
+
+We emphasize that A(j) 
+
+> i
+
+is slightly different from the usual advantage since we do not divide by the standard-deviation over the rollout group’s rewards, and we do not include the jth rollouts own reward in the baseline (leave-one-out), which both ensure that the estimator is unbiased. In our experiments (Section 5.2), we take N = 1000 and M = 32 .
+
+## J Broader impacts 
+
+On-policy RL is a highly effective technique for producing powerful agents (Silver et al., 2017; OpenAI, 2024), and as these training methods scale, it becomes increasingly important to better understand how such training methods impact downstream model behavior. Several prominent 31 Algorithm 3: Computes the set of batch-approximated first-order & second-order counterfactual influences for AdamW. 
+
+Input: Batches B = ( B(1) , . . . , B (K)); set of events E; metric f (θ); per-trajectory loss 
+
+L(θ, τ ); parameter trajectory (θ(k))Kk=0 ; optimizer state ( ˆ m(k), ˆv(k), ˆg(k), η (k))Kk=1 ;AdamW hyperparameters λ, β 1, β 2, ϵ (with ϕ1, ϕ2, ψ1, ψ2 given by Eq. (15)); cached gradients (∇θ L(θ(k−1) , τ ) : τ ∈ B(k), k ∈ [K]) .
+
+Output: ( ˆI(K)  
+
+> f;1
+
+(k, τ ) : τ ∈ B(k), k ∈ [K]) ∪ ( ˆI(K)  
+
+> f;2
+
+(k, τ ) : ( k, τ ) ∈ E)
+
+x, y ← 0
+
+for t = K, K − 1, . . . , 1 do if t = K then 
+
+z[K] ← η(K)∇θ f (θ(K))
+
+else 
+
+z[t] ← η(t)(1 − η(t+1) λ)
+
+η(t+1) z[t + 1] + η(t)
+
+ ˆH(t+1) + ˆΠ(t+1) 
+
+T
+
+c[t + 1] // HVP 
+
+x ← β1x + ϕ(t)1 ⊙ z[t], y ← β2y + ϕ(t)2 ⊙ z[t]
+
+c[t] ← − x + ˆ g(t) ⊙ y
+
+for τ ∈ B(t) do 
+
+ˆI(K)  
+
+> f;1
+
+(t, τ ) ← | B(t)|−1 c[t] · ∇ θ L(θ(t−1) , τ ) // gradient taken from cache 
+
+h[k, τ ], μ[k, τ ], ν[k, τ ], ξ[k, τ ] ← 0 and σ[k, τ ] ← 0 for each (k, τ ) ∈ E
+
+for t = 1 , 2, . . . , K do for τ ′ ∈ B(t) do 
+
+u ← ∇ θ (log πθ(t−1) (τ ′); create_graph=True )
+
+v ← ∇ θ (∇θ (L(θ(t−1) , τ ′); create_graph=True ) · c[t]; create_graph=True ) // HVP 
+
+ℓ ← c[t] · sg (∇θ L(θ(t−1) , τ ′)) // gradient taken from cache 
+
+for (k, τ ) ∈ E with k < t do 
+
+s ← h[k, τ ] · v, ω ← h[k, τ ] · u
+
+q ← sg (ω)2 ℓ + 2 sg (ω) sg (s) + h[k, τ ] · ∇ θ (s + ℓω ; retain_graph=True )
+
+σ[k, τ ] ← σ[k, τ ] − | B(t)|−1q
+
+Free graph for τ ′
+
+for (k, τ ) ∈ E with k ≤ t do if t = k then 
+
+δ ← sg (∇θ L(θ(k−1) , τ )) // gradient taken from cache 
+
+else 
+
+δ ← sg (( ˆH(t) + ˆΠ(t)) h[k, τ ]) // HVP 
+
+μ[k, τ ] ← β1μ[k, τ ] + δ, ν[k, τ ] ← β2ν[k, τ ] + ˆ g(t) ⊙ δ, ξ[k, τ ] ← β2ξ[k, τ ] + δ⊙2
+
+σ[k, τ ] ← σ[k, τ ] + z[t] ·  ψ(t)2 ⊙ ν[k, τ ]⊙2 − ψ(t)1 ⊙ μ[k, τ ] ⊙ ν[k, τ ] − ϕ(t)2 ⊙ ξ[k, τ ]
+
+h[k, τ ] ← (1 − η(t)λ) h[k, τ ] − η(t) ϕ(t)1 ⊙ μ[k, τ ] − ϕ(t)2 ⊙ ν[k, τ ]
+
+for (k, τ ) ∈ E do 
+
+ˆI(K)  
+
+> f;2
+
+(k, τ ) ← 12 |B(k)|−2 σ[k, τ ]
+
+problems in today’s systems emerge during RL itself, including evaluation awareness (Needham et al., 2025; Schoen et al., 2025) and reward hacking (Pan et al., 2022; Baker et al., 2025) (which can generalize to broad misalignment (MacDiarmid et al., 2025)). Attribution that accounts for policy-data interaction helps one trace such behaviors back to their originating rollouts. More broadly, by extending data attribution to on-policy RL as we have done in this work, we hope that the auditability and interpretability of RL agents becomes more feasible. In general, interpretability techniques are dual use and could be used for harmful purposes (e.g., for improving the propensity of undesirable behaviors), which the research community should remain aware of. 32

@@ -1,0 +1,1004 @@
+Title: Distillation Without Completion: Decoupling On-Policy Distillation from Full Vocabularies and Full Rollouts
+
+URL Source: https://arxiv.org/pdf/2612.07748v1
+
+Published Time: Mon, 07 Dec 2026 03:20:18 GMT
+
+Number of Pages: 24
+
+Markdown Content:
+# Distillation Without Completion: Decoupling On-Policy Distillation from Full Vocabularies and Full Rollouts 
+
+Yuyang Zhang *,† Yuxin Li *
+
+University of Science and Technology of China 
+
+> *
+
+Equal contribution. †Corresponding author. {yuyzhang027,yuxinli118}@gmail.com 
+
+> A B S T R AC T
+
+On-policy distillation (OPD) trains a student language model on its own rollouts with teacher su-pervision, mitigating train–inference mismatch. Standard OPD evaluates full-vocabulary KL at every token and, inheriting the episode loop of reinforcement learning, waits for every rollout to finish before updating. Yet neither constraint is inherent to OPD: a small set of sampled candidates suffices for teacher supervision, and causal teacher feedback depends only on the current prefix, allowing updates without waiting for completion. We introduce Distillation Without Completion (DWC) ,which decouples OPD updates from both full vocabularies and full rollouts to improve token training efficiency without degrading quality. On the vocabulary side, DWC computes restricted forward KL over a student-sampled candidate subset, eliminating dense output projections for both teacher and student. On the rollout side, DWC submits fixed-length windows early, trims long tails via stochastic boundary stopping, and reuses recomputed prefixes for cheap extra supervision. Across multi-update windows, lagged synchronization with sync-boundary termination avoids cross-version KV-cache rebuilds. On a single H100, DWC raises supervised token throughput by 29.1% over Full OPD (3,634 vs. 2,814 obs/GPU-s), completes math reasoning distillation 1.61 × faster (3.32 vs. 5.36 h), and lifts six-benchmark macro-average accuracy from 53.41% to 55.02%. 
+
+§ https://github.com/dwe-lab/DWC Rollout axis: Continuous Windowed Batching Vocabulary axis: Sparse KWay                  
+
+> actor fixed at θ0(∆=4updates)
+> u=4(→θ4)u=1(→θ1)u=2(→θ2)u=3(→θ3)
+> slot 1 slot 2 slot 3
+
+x1 x1 x4 x4
+
+x2 x5 x5 x5
+
+x3 x3 x3 x6                          
+
+> sync θ4
+> t
+> fresh Fureread Rurandom stop ( ρ)EOS sync stop (no stale KV
+> At each t∈ B u=Fu∪ R u:
+> Full OPD all |V | ≈ 152 k rows
+> DWC K=16 sampled 9,496 ×fewer)
+> DKL (qCt∥pCt)⇒consistent target qt
+
+Faster & Denser Training         
+
+> Full OPD ( 1.0 ×)DWC
+> 00.5 1.0
+> Relative to Full OPD Wall-clock 1.61 ×faster Actor decode −54%
+> Fresh tokens −48%
+> Throughput 29%
+
+Higher Math Accuracy 
+
+> 35 40 45 50 55 60 6-bench macro %
+> Final checkpoint 16/8 eval)
+> 51.75% STOPD 53.41% Full OPD
+> 55.02% DWC 1.61 vs. Full / 3.27 vs. STOPD
+
+Supervised Throughput 1 ×H100      
+
+> 2.5k 2.8k 3.1k 3.4k 3.7k 012345
+> Training time H100 h)
+> obs/GPU-s
+> DWC 3,634 29% STOPD 2,974
+> Full OPD 2,814
+
+Figure 1 | DWC execution trace and single-H100 results. Top left: Three rollout slots advance prompts x1–x6
+
+by one S-token window per update while the actor stays at θ0 (∆=4) and the learner updates θ1 → θ4. In u=4(shaded), active prompts supply fresh windows Fu (dark blue) and reread prefixes Ru (light blue, arrows); gray segments retired via EOS ( ◦) or random stops ( •), and the red sync θ4 wall ends remaining rollouts before syncing weights. Top right: At supervised token t ∈ B u (white slice in x5), DWC evaluates KL on K=16 sampled candidates Ct instead of |V | ≈ 152k rows, keeping target qt consistent. Bottom: Qwen3-4B-Instruct-2507 →
+
+Qwen3-1.7B on 12,800 DAPO-Math prompts (1 ×H100): efficiency relative to Full OPD (left), six-benchmark math average ( ±1 eval-round SE, center), and cumulative supervised throughput over wall-clock time (right). 
+
+1arXiv:2612.07748v1 [cs.LG] 4 Dec 2026 Distillation Without Completion: Decoupling On-Policy Distillation from Full Vocabularies and Full Rollouts 
+
+1 Introduction 
+
+On-policy distillation (OPD) (Agarwal et al., 2024; Gu et al., 2024; Lu & Thinking Machines Lab, 2025; He et al., 2026) has become an effective approach for transferring capabilities from a stronger teacher to a student language model. By supervising the student on its own rollouts, OPD mitigates the distribution mismatch between training and inference. However, unlike offline distillation, OPD must generate fresh rollouts and score them with the teacher at every update, which becomes computationally expensive for modern language models (Yang et al., 2025; DeepSeek-AI et al., 2025) with long responses and large vocabularies. To see where this cost arises, consider an OPD update over a batch Bu of token positions from student rollouts: 
+
+gu = 1
+
+|B u| ∑
+
+> t∈B u
+
+∇θ ∑
+
+> v∈V
+
+pt(v) log pt(v)
+
+qt(v)   
+
+> rollout axis Buvocabulary axis ℓt
+
+(1) where pt and qt are the student and teacher next-token distributions over the vocabulary V. Each update involves three roles: an actor decodes student rollouts, a frozen teacher scores the visited prefixes, and a learner updates the student parameters θ. Along the vocabulary axis ℓt, standard OPD evaluates all |V | logits for both teacher and learner and differentiates the full student output head at every position. Along the rollout axis Bu, it waits for the actor to decode every rollout to completion before updating θ. Every update therefore pays both the per-token cost of full-vocabulary projection and the completion latency of the longest rollout. In our single-H100 math distillation run, only 36% of Full OPD’s 5.36 h budget is spent updating the student. Most of the rest goes to producing its training signal, with 46% on actor decoding and 17% on teacher scoring (Figure 2). Are these costs inherent to on-policy distillation? 0 2 4 6 h        
+
+> Full OPD
+> DWC
+> 5.36 h
+> Wall-clock breakdown ↓
+> 36% 46% 17%
+> 3.32 h (1.61×)
+> Learner Actor Teacher
+> 0123 h
+> Learner Actor Teacher
+> 1.33 h (−31%) 1.14 h (−54%) 0.80 h (−10%)
+> faded: Full OPD · solid: DWC
+> Per-stage runtime ↓
+
+Figure 2 | Single-H100 runtime breakdown. Over 12,800 DAPO-Math prompts, Full OPD spends only 36% of its 5.36 h budget in the learner; actor decoding (46%) and teacher scoring (17%) take most of the rest (top). Decoupling both axes in DWC compresses ev-ery stage—learner ( −31%), actor ( −54%), and teacher (−10%, bottom)—cutting total runtime by 1.61 × to 3.32 h. 
+
+Neither cost is required by on-policy distillation itself. Full teacher supervision is costly to com-pute online, yet a few top-k or sampled tokens per position already suffice for effective distillation (Li et al., 2026; Huang & Wei, 2026; Yang et al., 2026a; Anshumann et al., 2025; Lu & Thinking Machines Lab, 2025). Nor does each update need to wait for complete rollouts. Standard OPD inherits its training loop from reinforcement learning (RL) (Lu & Thinking Machines Lab, 2025), treating teacher feedback like a reward that is collected only once each response finishes. Unlike a reward, however, the teacher target qt = πT(· | st) depends only on the current prefix, so every prefix can be learned from as soon as it is generated. Based on these insights, we introduce Distillation Without Completion (DWC) (Figure 1), which de-couples OPD updates from both full vocabularies and full rollouts through three coupled mecha-nisms (Figure 3). On the vocabulary axis, K-way supervision (Section 3.1) matches the teacher’s conditional distribution via restricted forward KL over K student-sampled candidates per position, eliminating dense |V | -way projections in both teacher scoring and student training while remain-ing consistent with the full-vocabulary teacher distribution qt (Proposition 1). On the rollout axis, 
+
+windowed rollouts (Section 3.2) submit fixed S-token windows without waiting for completion and trim long tails by stochastic boundary stopping, while pre-sampled prefix reuse turns the resulting 
+
+> 2Distillation Without Completion: Decoupling On-Policy Distillation from Full Vocabularies and Full Rollouts
+
+prefix recomputation into additional K-way supervision. Because a windowed trajectory spans multiple updates, lagged synchronization (Section 3.3) holds actor weights fixed across ∆ updates and terminates remaining active rollouts at weight adoption, cutting synchronization overhead and eliminating cross-version KV-cache rebuilds. Together, these mechanisms raise supervised token throughput on a single H100 by 29.1% (3,634 vs. 2,814 obs/GPU-s) while cutting learner, actor, and teacher time by 31%, 54%, and 10% (Figure 2). Our main contributions are as follows: • Unified efficient OPD framework: We introduce DWC, which decouples OPD updates from both full vocabularies and full rollouts by pairing K-way restricted forward KL with windowed rollouts, stochastic stopping, pre-sampled prefix reuse, and lagged synchronization with sync-boundary termination. • Empirical validation: Distilling Qwen3-4B-Instruct-2507 into Qwen3-1.7B (Yang et al., 2025) over 12,800 DAPO-Math prompts (Yu et al., 2025) on a single H100, DWC delivers +29.1% higher supervised token throughput (3,634 vs. 2,814 obs/GPU-s, counting fresh and reused token supervisions) and 1.61 × end-to-end speedup (3.32 vs. 5.36 h) alongside +1.61 points higher six-benchmark accuracy (55.02% vs. 53.41%). A five-stage cumulative ablation and exact volume– throughput factorization quantify each component’s contribution along both axes and show that every intermediate ablation variant outperforms Full OPD (54.49%–55.65%). 
+
+2 Preliminaries 
+
+On-policy distillation. OPD (Agarwal et al., 2024) trains a student policy πθ to match a fixed teacher 
+
+πT on responses generated by the student. Given a prompt x ∼ D , the student autoregressively samples a response y = ( y1, . . . , yLy ) ∼ πθ (· | x) of length Ly. At position t, the causal prefix is st = ( x, y<t). The student and teacher assign next-token probabilities pt(v) = πθ (v | st) and 
+
+qt(v) = πT(v | st) over a shared vocabulary V.Standard OPD minimizes a per-position divergence ℓt—commonly reverse KL (Gu et al., 2024; Li et al., 2026; Huang & Wei, 2026)—averaged over a batch Bu of token positions from student rollouts at update u:
+
+Lu(θ) = 1
+
+|B u| ∑
+
+> t∈B u
+
+ℓt(θ), ℓt(θ) = DKL (pt ∥ qt) = ∑
+
+> v∈V
+
+pt(v) log pt(v)
+
+qt(v) . (2) Gradients are computed with respect to θ while the sampled responses are held fixed, yielding the update gu = ∇θ Lu(θ) in Equation (1). 
+
+Output-head computation. At prefix st, the student and teacher produce final hidden states hS 
+
+> t
+
+∈ RdS
+
+and hT 
+
+> t
+
+∈ RdT . Their output heads WS ∈ R|V |× dS and WT ∈ R|V |× dT map these states to student logits zt = WShS 
+
+> t
+
+and teacher logits τt = WThT 
+
+> t
+
+, giving pt = softmax (zt) and qt = softmax (τt).Evaluating ℓt requires computing and normalizing all |V | logits for both models. In addition, the student backward pass computes dense output-head products: 
+
+∇hS 
+
+> t
+
+ℓt = ( WS)⊤∇zt ℓt, ∇WS ℓt =  ∇zt ℓt
+
+(hS 
+
+> t
+
+)⊤. (3) For a batch of N positions, the teacher output head requires O(N|V | dT) forward arithmetic, and the student output head requires O(N|V | dS) arithmetic across the forward and backward passes. 
+
+Rollout batching, KV caches, and causal prefixes. Each OPD update involves three roles: an actor 
+
+that decodes responses from the student weights, a frozen teacher that scores each visited prefix, and a learner that differentiates Lu(θ) to update the student parameters θ. During autoregressive decoding, the actor caches past attention keys and values (the KV cache ) to avoid re-encoding earlier 
+
+> 3Distillation Without Completion: Decoupling On-Policy Distillation from Full Vocabularies and Full Rollouts
+
+tokens. If actor weights are updated while a rollout is still unfinished, those cached keys and values become stale and must be recomputed via a cross-version KV rebuild . Standard OPD avoids mid-rollout weight switches by decoding every response to end-of-sequence (EOS) or a length cap before placing all of its positions into Bu. Every update therefore waits for the longest response in the batch and pays growing autoregressive attention cost along long tails. The teacher supervision itself is causal: 
+
+qt(·) = πT(· | x, y<t) depends only on the current prefix st, not on future tokens y≥t or on whether the response has finished. Standard OPD thus combines dense |V | -way output-head arithmetic at every supervised position with full-rollout completion latency at every update. 
+
+3 Distillation Without Completion (DWC) 
+
+DWC decouples on-policy distillation from both full vocabularies and full rollouts through three coupled components (Figure 3a–c). At each position, K-way supervision (Section 3.1) restricts teacher and learner output heads to K student-sampled candidates. Along each trajectory, windowed rollouts 
+
+(Section 3.2) submit fixed-length windows instead of full responses, using stochastic stopping to trim long tails and prefix reuse to supervise reread prefixes. Across each update cycle, lagged synchronization (Section 3.3) holds actor weights fixed across ∆ updates and ends unfinished responses at weight adoption to preserve KV caches. §3.1 K-way supervision §3.2 Windowed rollouts §3.3 Lagged synchronization                                                      
+
+> (a) At one position (b) Along one rollout (c) Across the actor
+> V|V | rows pick
+> K
+> ytv1v2v3v4
+> student pCt
+> teacher qCt
+> ℓt=DKL
+> (qCt∥pCt
+> )
+> rollout
+> w1w2w3w4
+> Stokens •stop w.p. ρ
+> update 1 C(0)
+> update 2 C(1)C(0)
+> update 3 C(2)C(1)C(0)
+> update 4 C(3)C(2)C(1)C(0)
+> ×4×3×2×1supervised new window reread prefix
+> Actor Teacher Learner
+> publish θevery ∆=4updates weights θ0weights θ4
+> 048updates
+> slot 1 slot 2 slot 3
+> •random stop ( ρ)sync stop
+> Score Krows, not |V | ; same target qt.Rereads become extra supervision. Warm KV caches, single-policy rollouts.
+
+Figure 3 | Overview of DWC. (a) At each position (Section 3.1), both models project only the generated token yt
+
+and K − 1 student-sampled candidates ( K = 5 illustrated), matching the teacher distribution restricted to Ct. (b) Along one rollout (Section 3.2), a trajectory is decoded in S-token windows with boundary stopping probability 
+
+ρ. Each update trains the new window with primary set C(0) and supervises reread prefix positions with their next spare pre-sampled set C(m). (c) Across a weight-update cycle (Section 3.3), holding actor weights fixed across ∆ batches ( ∆ = 4 illustrated) preserves rollout KV caches. At weight adoption, sync-boundary termination ends remaining active rollouts instead of rebuilding stale KV caches. 
+
+3.1 K-Way Supervision 
+
+Student-sampled candidate sets. To eliminate dense |V | -way output projections during teacher scoring and learner training, DWC replaces full-vocabulary KL with conditional matching over a 
+
+K-token candidate set Ct. Because the actor already computes its next-token distribution pactor 
+
+t at each generated position t to sample yt, DWC forms Ct from yt together with K − 1 distinct alternatives drawn without replacement from pactor 
+
+t , favoring high-probability tokens while giving every token pair in V positive co-occurrence probability. 
+
+Restricted forward KL. Rather than matching the full next-token distribution at every position, DWC matches the teacher’s relative preferences among a few candidates. On Ct, the learner minimizes the 
+
+> 4Distillation Without Completion: Decoupling On-Policy Distillation from Full Vocabularies and Full Rollouts
+
+forward KL between the teacher and student distributions renormalized to Ct:
+
+ℓt = DKL 
+
+ qCt ∥ pCt
+
+, pC (v) = pt(v)
+
+∑v′ ∈C pt(v′) = exp (zt,v)
+
+∑v′ ∈C exp (zt,v′ ) (v ∈ C), (4) with qC defined identically from τt. This objective never leaves the candidate set. Because both distributions are normalized over Ct alone, ℓt and its gradient depend only on the K indexed logits of each model, so neither teacher scoring nor learner training touches the rest of the vocabulary. Matching on subsets still recovers the full target. Since the actor assigns positive probability to every token, the candidate sets connect all of V, and the expected loss ECt [DKL (qCt ∥ pCt )] vanishes if and only if pt = qt (Proposition 1). Our use of the forward direction departs from prior OPD methods, which commonly use the reverse KL (Gu et al., 2024; Lu & Thinking Machines Lab, 2025; Li et al., 2026; Huang & Wei, 2026) because full-vocabulary forward KL forces the student to cover all of the teacher’s probability mass, including regions it cannot model (Gu et al., 2024). Drawing candidates from the student confines this pressure to tokens the student itself proposes. Within these sets, forward KL is also convex in the candidate logits, with the bounded gradient ∇zCt ℓt = pCt − qCt
+
+(Proposition 2), and the student’s output-head backward pass reduces to the K indexed rows: 
+
+∇hS 
+
+> t
+
+ℓt = ( WS 
+
+> Ct
+
+)⊤(pCt − qCt ), ∇WS
+
+> Ct
+
+ℓt = ( pCt − qCt )( hS 
+
+> t
+
+)⊤, (5) where zCt and WS 
+
+> Ct
+
+denote the student logits and output-head rows restricted to Ct.
+
+Complexity. K-way supervision reduces output-head cost by a factor of |V | /K for both models. Across N supervised positions, teacher and learner output-head arithmetic drops from O(N|V | dT)
+
+and O(N|V | dS) to O(NKd T) and O(NKd S), which amounts to 9,496 × fewer projected rows for Qwen3 (|V | = 151,936) at K = 16. 
+
+> 3.2 Windowed Rollouts
+
+DWC submits rollouts in fixed-length windows rather than as complete responses. Because the teacher target qt depends only on the current prefix (Section 2), a trajectory can contribute supervision before it finishes. Submitting after every token would incur excessive actor–learner handoff and prefix recomputation, while waiting for complete rollouts stalls every update on the longest response. Fixed-length windows strike a balance between the two. The actor decodes R trajectories concurrently, one per slot , and divides each trajectory into consecutive S-token windows . Completed windows are sealed into a fresh-token batch Fu of Nfresh tokens for update u. At each window boundary, a trajectory either stops and frees its slot for a new prompt (Section 3.2.1), or continues into a later batch, where the teacher and learner recompute its prefix and DWC reuses it for extra supervision (Section 3.2.2). 
+
+> 3.2.1 Stochastic Boundary Stopping
+
+Windowing lets a trajectory submit supervision before it finishes, but this comes at the extra cost of resuming every trajectory that continues across updates. The actor re-encodes its prefix whenever new weights invalidate its KV cache, and the teacher and learner recompute the prefix on every later window, so the cost of continuing grows with trajectory length. DWC therefore stops each active trajectory at a completed window boundary with probability ρ, before EOS or the length cap, and admits a new prompt into the freed slot. For a trajectory whose natural completion spans J windows, the realized window count W satisfies Pr (W ≤ j | J) = 
+
+(
+
+1 − (1 − ρ)j, 1 ≤ j < J,1, j = J, (6) while stopping is active, giving survival probability Pr (W ≥ j | J) = ( 1 − ρ)j−1 and expected window count E[W | J] =  1 − (1 − ρ)J /ρ.
+
+> 5Distillation Without Completion: Decoupling On-Policy Distillation from Full Vocabularies and Full Rollouts
+
+Stopping mostly removes long tails, which are costly and of limited value. Because attention cost grows with prefix length, the modeled causal attention area of a trajectory scales as W(W + 1)/2, so stopping reduces it faster than the token count (Proposition 3). Meanwhile, OPD supervision is most informative on early prefixes and weakens along long tails (Xie et al., 2026; Liu et al., 2026). Random stopping nonetheless keeps the tail reachable. Each window j ≤ J survives with positive probability 
+
+(1 − ρ)j−1, so late prefixes still receive supervision while the per-prefix target qt is unchanged. 
+
+> 3.2.2 Pre-Sampled Prefix Reuse
+
+Even with random stopping, many trajectories continue across updates, and the teacher and learner recompute their prefixes on every later window. This recomputation cannot be avoided, but its results need not be wasted. DWC therefore performs prefix reuse . The recomputed hidden states at earlier positions already provide everything the K-way loss requires, so each reread prefix position can be supervised again under the current parameters at the cost of a single K-row output-head pass. Update u thus trains on both the fresh window Fu and the reread prefix positions Ru:
+
+Lu(θ) = 1
+
+|B u| ∑
+
+> t∈B u
+
+DKL 
+
+ qCt ∥ pCt
+
+, Bu = Fu ∪ R u, (7) where Ct is the candidate set assigned to position t.Each revisit needs its own candidate set, yet after decoding no component holds a full next-token distribution to sample from, since the teacher and learner compute only K logits per position. DWC therefore extends K-way sampling at decoding time. When the actor samples token t, it also draws M + 1 candidate sets {C(0) 
+
+> t
+
+, . . . , C(M) 
+
+> t
+
+} from pactor  
+
+> t
+
+, each combining the anchor yt with K − 1alternatives drawn without replacement. The first update that supervises token t uses C(0) 
+
+> t
+
+, and each later update that rereads it uses the next unused set C(m) 
+
+> t
+
+on the already-computed hidden states hT 
+
+> t
+
+, hS 
+
+> t
+
+, so Ru contains every reread position with an unused set. These sets remain valid even though they were drawn under earlier actor weights, because Proposition 1 depends on the proposal only through connectivity. Each revisit therefore costs only a K-row output-head projection and loss pass while probing a fresh part of the vocabulary. For a trajectory spanning U ≤ M + 1 updates, tokens sealed in update i receive U − i + 1 distinct K-way supervisions under progressively updated parameters (Figure 3b). 
+
+> 3.3 Lagged Synchronization
+
+In Section 3.2, we introduced windowed rollouts, which let trajectories submit supervision before they finish, and combined them with random stopping and prefix reuse to keep decoding short and recomputation useful. However, trajectories that span multiple updates conflict with synchronous weight publication. In synchronous OPD, every learner update immediately publishes new weights to the actor ( ∆ = 1), which invalidates the KV caches of all unfinished trajectories and forces the actor to re-encode their prefixes, on top of a weight handoff per update. DWC therefore decouples weight publication from individual updates. It runs in ∆-update cycles that keep actor weights fixed within each cycle (Section 3.3.1) and ends unfinished trajectories at each cycle boundary (Section 3.3.2), eliminating cross-version KV rebuilds while publishing weights ∆ times less often (Figure 3c and Algorithm 1).  
+
+> 3.3.1 ∆-Lagged Updates
+
+Within each cycle, the actor holds its weights fixed while producing ∆ fresh-token batches, which the teacher and learner then consume in ∆ sequential updates. Fixed actor weights keep rollout KV caches valid throughout the cycle and reduce weight publications by a factor of ∆, at the price of a policy lag of at most ∆ − 1 updates. The lag leaves the teacher target qt unaffected, since it depends only on the prefix, while the learner always evaluates pCt under its current parameters. 
+
+> 6Distillation Without Completion: Decoupling On-Policy Distillation from Full Vocabularies and Full Rollouts
+> 3.3.2 Sync-Boundary Termination
+
+Lagging only postpones the invalidation. At the end of each cycle, the actor adopts the updated weights, and the KV caches of still-active trajectories become stale. Rather than rebuilding them, DWC terminates these trajectories at the sync boundary, keeps all ∆ sealed batches for training, and starts new prompts under the updated weights. This rule yields three properties: 1. Zero cross-version KV rebuilds: the actor never re-encodes unfinished prefixes across weight switches. 2. Single-policy trajectories: every response is generated under a single actor weight version. 3. Bounded revisit count: every trajectory spans at most ∆ updates within a cycle, so any token is reread at most ∆ − 1 times. Accordingly, M = ∆ − 1 spare candidate sets per token cover every prefix revisit (Proposition 4). Sync-boundary termination also acts as a second stopping rule, ending trajectories that would otherwise continue into the next cycle. Appendix B.3 outlines how this interface extends to decoupled multi-GPU deployments. 
+
+> 3.4 Efficiency Analysis
+
+DWC reduces cost along both axes of Equation (1). On the vocabulary axis, K-way supervision cuts output-head arithmetic by a factor of |V | /K for both models (Section 3.1). On the rollout axis, windowing, stopping, and lagged synchronization shorten decoding and avoid cross-version KV rebuilds, while prefix reuse adds supervision without extra backbone passes. The only additional state is (M + 1)K candidate token IDs per fresh token. To relate these effects to end-to-end training time, we measure efficiency by supervised token throughput. Let Nobs = F + Reused count all conditional supervision events in a run, where F
+
+is the number of fresh generated tokens and Reused is the number of prefix revisits. Supervised token throughput is Nobs /Ttotal , reported in observations per GPU-second (obs/GPU-s). Relative to Full OPD, we define the observation volume r = Nobs /NFull obs and the per-observation cost c =(Ttotal /Nobs )/(TFull /NFull obs ), so throughput scales by 1/ c. Wall-clock speedup then factors exactly as Speedup = TFull 
+
+Ttotal 
+
+= 1
+
+rc . (8) Reducing the supervision volume and reducing the cost per observation thus compound into an end-to-end speedup of 1/ (rc ). The full training loop is summarized in Algorithm 1. 
+
+4 Experiments 
+
+We evaluate DWC on mathematical reasoning distillation on a single NVIDIA H100 80GB GPU. After describing the setup (Section 4.1), we examine training efficiency (Section 4.2), verify that this efficiency preserves distillation quality (Section 4.3), and inspect training dynamics (Section 4.4). Component ablations follow in Section 5. 
+
+> 4.1 Experimental Setup
+
+Models and data. We distill Qwen3-4B-Instruct-2507 into Qwen3-1.7B (Yang et al., 2025) in non-thinking mode (direct responses without <think> chains) on 12,800 prompts from DAPO-Math (Yu et al., 2025) with a 1,024-token prompt cap and 7,168-token response cap ( Lctx = 8,192-token total context). All training runs execute on a single NVIDIA H100 80GB GPU with identical student initialization, prompt order, and optimization settings (AdamW (Loshchilov & Hutter, 2019), constant learning rate 10 −6, R = 128 concurrent slots, vLLM rollout engine (Kwon et al., 2023)). Reported training wall-clock time excludes evaluation. 
+
+> 7Distillation Without Completion: Decoupling On-Policy Distillation from Full Vocabularies and Full Rollouts
+
+Methods. We compare DWC against the base student, the frozen teacher, and two on-policy dis-tillation baselines. Full OPD applies full-vocabulary reverse KL over complete rollouts, following standard OPD practice (Agarwal et al., 2024; Gu et al., 2024; Lu & Thinking Machines Lab, 2025), with 128 prompts per update for 100 updates. STOPD (Zhang et al., 2026c) truncates rollouts blockwise and applies lagged inverse-probability weighting (IPW) to sampled-token reverse KL, with block width 128, 10 warmup steps, and 100 updates. By default, DWC seals fresh-token batches of 
+
+Nfresh = 5RS = 327,680 tokens (87 updates over 12,800 prompts) and uses S = Lctx /16 = 512, K = 16, 
+
+ρ = 0.1, and ∆ = 4 with sync-boundary termination, so that M = ∆ − 1 = 3 (Proposition 4). 
+
+Evaluation. We evaluate checkpoints across six mathematical reasoning benchmarks: AIME24 (Math-ematical Association of America, 2024), AIME25 (Mathematical Association of America, 2025), and AMC23 (Mathematical Association of America, 2023; Project Numina, 2024) (avg@16), and MATH500 (Hendrycks et al., 2021; Lightman et al., 2024), OlympiadBench (He et al., 2024), and Minerva (Lewkowycz et al., 2022) (avg@8), where avg@ k denotes mean per-sample accuracy over 
+
+k independent rollouts per prompt, and report their unweighted macro-average. All evaluations use identical BF16 vLLM decoding ( T = 1.0, top-p = 1.0, 32,768-token cap) and grading. Complete training and evaluation configurations appear in Appendix B. 
+
+4.2 Training Efficiency 
+
+We first examine how efficiently each method converts compute into supervision. Table 1 decom-poses the wall-clock speedup over Full OPD into observation volume r and per-observation cost c
+
+(Equation (8)). 
+
+Table 1 | Single-H100 training efficiency over 12,800 DAPO-Math prompts. Wall-clock speedup over Full OPD factors as 1/ (rc ) (Equation (8)), with total supervised observations Nobs = F + Reused (54.27M for Full OPD, 43.39M for DWC).                                     
+
+> Observation Volume ( r)Throughput ( 1/ c)End-to-End ( 1/ (rc ))Method Fresh F(M) Reused (M) robs/GPU-s ↑c↓Time (h) ↓Speedup ↑
+> Full OPD 54.27 0.00 1.00 2,814 1.00 5.36 1.00 ×
+> STOPD 32.78 0.00 0.60 2,974 0.95 3.06 1.75 ×
+> DWC 28.22 15.17 0.80 3,634 0.77 3.32 1.61 ×
+> Training time excludes evaluation. Bold marks the best value in each directional efficiency column.
+
+DWC achieves the highest supervised token throughput of all methods, 3,634 obs/GPU-s, which is 29.1% above Full OPD and 22.2% above STOPD. It lowers the per-observation cost to c = 0.77, compressing actor decoding by 54% and learner time by 31% (Figure 2), whereas STOPD remains close to Full OPD ( c = 0.95) because sampled-token reverse KL still requires full-vocabulary normalization. With 13.9% fewer decoded tokens than STOPD, DWC delivers 32.4% more supervision through prefix reuse. STOPD finishes slightly earlier (3.06 vs. 3.32 h) because it trains on 24.5% fewer observations. Against Full OPD, DWC completes the same 12,800-prompt budget 1.61 × faster, and its throughput advantage is sustained throughout training (Figure 5, right).  
+
+> Finding 1.
+
+DWC makes supervision itself cheaper. It produces the most supervision per GPU-second of all methods, 29.1% more than Full OPD and 22.2% more than STOPD. 
+
+4.3 Distillation Quality 
+
+We next verify that this efficiency does not come at the expense of quality. Table 2 reports final-checkpoint accuracy on six mathematical reasoning benchmarks under identical decoding and grading. 
+
+> 8Distillation Without Completion: Decoupling On-Policy Distillation from Full Vocabularies and Full Rollouts
+
+Table 2 | Downstream mathematical reasoning accuracy (%) at final checkpoints (Qwen3-4B-Instruct-2507 →
+
+Qwen3-1.7B, 12,800 DAPO-Math prompts, 8,192-token context). Macro-Avg averages all six benchmarks equally. 
+
+Efficiency Competition (avg @16 ) General (avg @8 ) Overall                                                          
+
+> Method obs/GPU-s ↑Time (h) ↓AIME24 AIME25 AMC23 MATH500 Olympiad Minerva Macro ↑
+> Base (1.7B) ––13.12 10.62 41.04 73.08 39.50 29.32 34.45 Teacher (4B) ––65.00 48.12 86.60 94.75 72.69 44.72 68.65 Full OPD 2,814 5.36 40.21 25.42 63.93 88.08 59.98 42.83 53.41 STOPD 2,974 3.06 40.42 22.92 65.36 86.98 58.46 36.35 51.75
+> DWC 3,634 3.32 39.38 29.79 68.45 88.10 60.20 44.21 55.02
+
+All methods use identical BF16 vLLM decoding and grading settings (Appendix B.2). Base and teacher reference rows are muted. Bold marks the best distilled student per column. 
+
+DWC attains the highest macro-average among the distilled students, 55.02%, which is 1.61 points above Full OPD and 3.27 points above STOPD, and matches or exceeds Full OPD on five of the six benchmarks. It recovers 60.1% of the gap between the base student and the teacher, compared with 55.4% for Full OPD and 50.6% for STOPD. This result does not hinge on the final configuration, as every intermediate ablation variant (A1–A5) also stays above Full OPD, at 54.49%–55.65% (Table 9). STOPD, by contrast, falls below Full OPD on four of the six benchmarks. 
+
+Finding 2. Efficiency without loss of quality. DWC matches or exceeds Full OPD in final accuracy while training 1.61 × faster. 
+
+4.4 Training Dynamics 
+
+We finally inspect how accuracy, optimization, and throughput evolve during training. Figure 4 tracks macro-average accuracy across intermediate checkpoints. DWC starts lower at the first checkpoint but, from about 1.4 h onward, matches or exceeds Full OPD at equal wall-clock time, and it reaches its final accuracy in 3.32 h, whereas Full OPD needs 5.36 h to finish the same prompt budget. 0 1 2 3 4 5
+
+> Training time (H100 h)
+> 45 50 55 60
+> Math accuracy (%)
+> DWC Full OPD
+
+(a) Accuracy vs. wall-clock time     
+
+> 20 40 60 80 100
+> Update step
+> DWC Full OPD
+
+(b) Accuracy vs. update step 
+
+Figure 4 | Training trajectories across checkpoints (DAPO-Math). Macro-average accuracy ( ±1 evaluation-round SE) vs. (a) single-H100 hours and (b) update steps. Darker endpoints mark 16/8-sample finals. Intermedi-ate checkpoints average 4 rounds. 
+
+Per-step training logs (Figure 5) show that DWC optimizes smoothly. Once STOPD enables IPW after step 10, with weights reaching 56 ×, its gradient norm jumps and keeps oscillating above the clipping threshold for the rest of training. DWC shows no such spikes, and its gradient norm decreases steadily under the bounded K-way gradients (Proposition 2). Its throughput also stays near 3,634 obs/GPU-s across training cycles rather than peaking at particular steps.      
+
+> 9Distillation Without Completion: Decoupling On-Policy Distillation from Full Vocabularies and Full Rollouts 120 40 60 80 100
+
+Update step 
+
+> 0.5 12510
+> Gradient norm (log scale)
+> clip = 1.0
+> STOPD IPW on (max weight 56×)
+> STOPD
+> Full OPD
+> DWC
+
+Optimization stability (grad norm)      
+
+> 012345
+
+Training time (H100 h) 
+
+> 2.5k 2.8k 3.1k 3.4k 3.7k
+> Cumulative obs/GPU-s  DWC: 3,634 (+29.1%) STOPD: 2,974
+> Full OPD: 2,814
+
+Sustained supervised throughput 
+
+Figure 5 | Single-H100 gradient-norm dynamics and cumulative throughput across Full OPD, STOPD, and DWC. Left: logged pre-clipping global L2 gradient norm across updates (log scale, clip threshold 1.0). Because the three methods optimize different losses, the panel compares the stability of each curve rather than absolute magnitudes. Right: cumulative end-to-end supervised throughput (obs/GPU-s) over wall-clock time. 
+
+Finding 3. Smooth optimization and sustained throughput. DWC trains without gradient spikes and keeps its throughput advantage throughout the run. 
+
+5 Analysis and Ablations 
+
+We next examine where the efficiency gains of DWC come from. Starting from Full OPD, we add one component at a time: K-way supervision ( A1 ), windowed submission with stochastic stopping (A2 ), prefix reuse ( A3 ), lagged synchronization ( A4 ), and sync-boundary termination ( A5 , full DWC). Table 3 reports supervision volume, throughput, actor re-prefills, and accuracy for each variant, and Figures 6 to 8 break down runtime, the (r, c) trajectory, and rollout termination. The ladder follows the design logic of Section 3, in which each rollout-axis component addresses a cost introduced by the previous one. 
+
+Table 3 | Cumulative ablation from Full OPD to DWC (12,800 DAPO-Math prompts, single H100). Each row adds one component from Sections 3.1 to 3.3.                                                                                      
+
+> Enabled components (Section 3) Volume, efficiency, and accuracy Variant K-way Win.+Stop Reuse Lag Sync stop F/ Reuse (M) Time (h) ↓obs/GPU-s ↑Re-prefill (M) ↓Macro ↑
+> Full OPD –––––54.3 / 0.0 5.36 2,814 –53.41 A1 ✓––––62.8 / 0.0 5.93 2,940 (+4.5%) –54.49 A2 ✓✓–––35.2 / 0.0 4.36 2,243 (−20.3%) 139.3 55.65
+> A3 ✓✓✓––34.9 / 27.4 4.83 3,587 (+27.4%) 136.2 55.54 A4 ✓✓✓✓–34.6 / 27.1 4.73 3,622 (+28.7%) 130.7 54.74
+> DWC (A5) ✓✓✓✓✓28.2 / 15.2 3.32 3,634 (+29.1%) 71.7 55.02
+
+Reuse = learner prefix-revisit observations (M). A3–A5 all use M = 3 spare candidate sets per token. Re-prefill = actor vLLM prefix-cache miss tokens (M) on windowed variants A2–A5 (Full OPD and A1 decode complete responses in one pass). Throughput deltas are vs. Full OPD. Bold marks best per directional column. Exact stage timings and per-benchmark scores appear in Tables 7 and 9. 
+
+K-way supervision lowers the per-observation cost (Full → A1). Restricting supervision to K = 16 candidates reduces per-token learner time by 27.0% and raises throughput by 4.5%. End-to-end time nevertheless grows from 5.36 to 5.93 h, because A1 generates longer responses (62.8M vs. 54.3M fresh tokens) and decoding complete rollouts still dominates runtime. The vocabulary axis alone thus cannot shorten training while every update waits for complete rollouts, which motivates the rollout-axis components. 
+
+> 10 Distillation Without Completion: Decoupling On-Policy Distillation from Full Vocabularies and Full Rollouts
+
+Windowing shortens decoding, and prefix reuse recovers its recomputation (A1 → A2 → A3). 
+
+Windowed submission with stochastic stopping cuts fresh tokens by 44.0% and runtime by 26.5%. It also exposes the resumption cost described in Section 3.2.1. Continuing trajectories make the teacher and learner recompute their prefixes and the actor re-prefill 139.3M tokens, so throughput falls 20.3% below Full OPD. Prefix reuse turns this recomputation into 27.4M additional observations, yielding 77.1% more supervision for 10.7% more training time, and raises throughput by 60.0% to 3,587 obs/GPU-s, 27.4% above Full OPD. 
+
+Sync-boundary termination removes the actor-side cost (A3 → A4 → A5). Lagging synchronization to ∆ = 4 reduces weight publications by a factor of four but, on its own, changes actor re-prefills little (136.2M to 130.7M), because trajectories still continue across cycle boundaries. Sync-boundary termination ends these trajectories at weight adoption instead of rebuilding their caches. It cuts actor re-prefills by 45.1% to 71.7M and, by also ending long trajectories (2,653 sync stops, 20.7% of rollouts), reduces length-cap hits by 54.6%. Runtime drops by 29.8% to 3.32 h while throughput stays at its peak of 3,634 obs/GPU-s. No component trades away accuracy, as every variant from A1 to A5 stays above Full OPD at 54.49%–55.65%. 0 1 2 3 4 5 6       
+
+> (a) Wall-clock time (H100 h)
+> Full OPD A1 + K-way A2 +windows A3 +reuse A4 +lag DWC +sync stop
+> 5.36 h 5.93 h 4.36 h 4.83 h 4.73 h
+> 3.32 h
+> actor (decode) teacher learner handoff
+> 01k 2k 3k 4k
+> (b) Supervised throughput (obs/GPU-s)
+> 2,814 2,940 2,243 −20% 3,587 3,622 3,634 +29%
+> Full OPD
+
+Figure 6 | Stage-level runtime and supervised throughput across ablations (12,800 prompts, single H100). (a) Wall-clock split by stage. (b) End-to-end throughput (obs/GPU-s): adding windowing without reuse (A2) lowers throughput by 20.3% vs. Full OPD, whereas prefix reuse and lagged sync (A3–A5) raise it to 3,634 ( +29.1%).  
+
+> Finding 4.
+
+The components are complementary. K-way supervision lowers the per-observation cost, windowing and stopping shorten decoding, and prefix reuse with sync-boundary termination recover the throughput that windowing would otherwise lose, all without reducing accuracy below Full OPD.       
+
+> 11 Distillation Without Completion: Decoupling On-Policy Distillation from Full Vocabularies and Full Rollouts 0.6 0.7 0.8 0.9 1.0 1.1 1.2
+
+Relative observation volume r
+
+> 0.7 0.8 0.9 1.0 1.1 1.2 1.3 1.4
+> Relative time per observation  c 0.9× 1× 1.25× 1.5× 1.75× 2×
+> Full OPD 1.00× A1 0.90× A2 1.23× A3 1.11× A4 1.13×
+> DWC 1.61×
+> STOPD 1.75×
+
+Figure 7 | Ablation trajectory in the (r, c) plane (Equation (8)). Iso-speedup contours mark constant 1/ (rc ) over Full OPD (dashed line = 1.0 ×, lower-left is faster). K-way supervision (A1) lowers c. Windowing (A2) shrinks r while raising c. Prefix reuse and lagged sync (A3, A4) reduce c, and sync-boundary termination (A5) then reduces r at nearly constant c.STOPD (coral diamond) is shown for reference at 
+
+(r, c) = ( 0.60, 0.95 ).0 25 50 75 100 
+
+Share of 12,800 rollouts (%)  
+
+> A2 +windows A3 +reuse A4 +lag DWC
+> re-prefill
+> 139M 136M 131M 72M
+> 40 40 41 37 11 11 10 550 49 49 38 21 EOS length cap random stop sync stop
+
+Figure 8 | Rollout termination breakdown across A2–A5 (12,800 prompts). Bars show the share of rollouts ending at EOS, length cap, random stop, or sync boundary. Numbers on the right give actor prefix tokens re-prefilled on KV-cache misses (millions). 
+
+6 Related Work 
+
+Prior efforts to accelerate on-policy distillation generally target either the vocabulary axis or the rollout axis in isolation, whereas DWC addresses both jointly. Table 4 compares representative methods across four design properties, and the paragraphs below detail how DWC differs along each axis and in actor–learner synchronization. 
+
+Table 4 | Comparison of efficient on-policy distillation methods. Symbols indicate supported ( ), partially supported ( ), or absent ( ). DWC jointly eliminates dense |V | -way output-head projections and full-rollout completion latency while remaining consistent with the full-vocabulary teacher target qt.
+
+Method Sparse heads No full rollouts Target consistent Prefix reuse 
+
+Full OPD (Agarwal et al., 2024) 
+
+Vocabulary axis 
+
+Top-k / Tail-Agg. (Li et al., 2026; Huang & Wei, 2026) 
+
+Sampled-token OPD (Lu & Thinking Machines Lab, 2025) 
+
+DWE (Zhang & Li, 2026) 
+
+Rollout axis 
+
+STOPD (Zhang et al., 2026c) 
+
+Flash-OPD (Chen et al., 2026a) 
+
+DWC (ours) Sparse heads: requires dense |V | -way forward normalization and backward differentiation. sparsifies backward or top-k
+
+terms while still computing dense |V | -way forward logits. avoids dense |V | -way forward and backward projections on both teacher and learner. Target consistent means the per-prefix objective vanishes if and only if pt = qt. Plain top-k and tail-aggregation omit tail constraints, and Flash-OPD relies on top-k compatibility stopping. 
+
+Vocabulary-efficient distillation. Standard OPD supervises student rollouts with full-vocabulary divergences (Agarwal et al., 2024; Gu et al., 2024; Heo et al., 2026). Prior work reduces output-head cost along two directions. Top-k truncation and tail-aggregation objectives (Li et al., 2026; Huang & Wei, 2026; Yang et al., 2026a) focus supervision on high-probability tokens, where plain top-k omits 
+
+> 12 Distillation Without Completion: Decoupling On-Policy Distillation from Full Vocabularies and Full Rollouts
+
+tail constraints and tail-aggregation or sample-corrected variants such as SC-TA-OPD (Huang & Wei, 2026) recover the tail through extra normalization or correction terms. Sampling- and pairwise-based estimators (Gerstenberger et al., 2020; Lu & Thinking Machines Lab, 2025; Anshumann et al., 2025; Kim et al., 2026; Li et al., 2025) approximate the divergence over sampled tokens or subsets, while sparse-backward distillation (Zhang & Li, 2026) forms unbiased sparse output-head gradients yet still requires dense forward passes to compute full-vocabulary probabilities. In contrast, DWC applies 
+
+K-way restricted forward KL directly over actor-sampled candidates during both teacher scoring and learner training, eliminating dense forward and backward output-head projections on both models while remaining consistent with qt (Proposition 1). 
+
+Rollout truncation and prefix supervision. Recent studies (Xie et al., 2026; Liu et al., 2026) show that OPD supervision is most informative on early prefixes and weakens along long tails. Position-reweighting and prefix-truncation methods (Xie et al., 2026; Zhang et al., 2026a,b) adjust per-token weights or restrict training to fixed reasoning prefixes. Dynamic and stochastic early-stopping methods (Zhang et al., 2026c; Yang et al., 2026b; Chen et al., 2026a) cut decoded tokens on the fly: STOPD (Zhang et al., 2026c) truncates rollouts blockwise with lagged inverse-probability weighting, and Flash-OPD (Chen et al., 2026a) halts via cumulative top-k compatibility triggers, yet neither converts continued prefix passes into extra supervision. In contrast, DWC submits rollouts in fixed 
+
+S-token windows with memoryless boundary stopping, avoids importance reweighting, and turns the resulting prefix recomputation into additional K-way supervision through pre-sampled prefix reuse. 
+
+Asynchronous OPD and RL pipelines. Asynchronous RL frameworks (Sheng et al., 2025; Piché et al., 2026; Fu et al., 2025) and asynchronous OPD systems (Kang et al., 2026; Chen et al., 2026b) decouple rollout generation from weight updates under bounded policy lag, while offline OPD frameworks such as Lightning OPD (Wu et al., 2026) avoid online actor–teacher synchronization by precomputing teacher log-probabilities on SFT rollouts. Among asynchronous systems, AsyncOPD (Kang et al., 2026) caches behavior-policy candidates at decoding time for stale reverse-KL estimation. In contrast, DWC pre-samples independent candidate sets for restricted forward KL across prefix revisits, and pairs 
+
+∆-lagged synchronization with sync-boundary termination to eliminate cross-version KV rebuilds while aligning the actor’s KV-cache cycle ( ∆ updates) with the revisit budget ( M = ∆ − 1). 
+
+7 Conclusion 
+
+In this work, we introduced Distillation Without Completion (DWC), an on-policy distillation framework that decouples training updates from both full vocabularies and full rollouts. By returning the training loop to the local, prefix-conditioned nature of teacher supervision, DWC improves token training efficiency without sacrificing distillation quality, providing a practical foundation for large-scale on-policy distillation. 
+
+Impact Statement 
+
+This paper presents work whose goal is to advance the computational efficiency of on-policy dis-tillation for language models. By reducing the compute required to distill smaller models from stronger teachers, DWC lowers the resource barrier for training compact reasoning models. As with any distillation method, student models inherit capabilities as well as errors or biases present in the teacher, so standard safety evaluations should be applied before deployment; we foresee no additional societal risks specific to this optimization beyond those of general language model training. 
+
+> 13 Distillation Without Completion: Decoupling On-Policy Distillation from Full Vocabularies and Full Rollouts
+
+References 
+
+Agarwal, R., Vieillard, N., Zhou, Y., Stanczyk, P., Ramos Garea, S., Geist, M., and Bachem, O. On-policy distillation of language models: Learning from self-generated mistakes. In International Conference on Learning Representations , pp. 21246–21263, 2024. URL https://proceedings.iclr.cc/ paper_files/paper/2024/file/5be69a584901a26c521c2b51e40a4c20-Paper-Conference.pdf .Anshumann, Zaidi, M. A., Kedia, A., Ahn, J., Kwon, T., Lee, K., Lee, H., and Lee, J. Sparse logit sampling: Accelerating knowledge distillation in LLMs. In Proceedings of the 63rd Annual Meeting of the Association for Computational Linguistics (Volume 1: Long Papers) , pp. 18085–18108, 2025. doi: 10.18653/v1/2025.acl-long.885 . URL https://aclanthology.org/2025.acl-long.885/ .Chen, W., Chen, J., Yang, Y., Xu, Z., Lin, J., Liang, Y., Zhou, X., Wang, K., and Chen, R. Flash-OPD: Fast on-policy distillation. arXiv preprint arXiv:2610.06105 , 2026a. Chen, X., Zhang, S., and Wu, J. f-OPD: Stabilizing long-horizon on-policy distillation with freshness-aware control. arXiv preprint arXiv:2605.17862 , 2026b. DeepSeek-AI, Guo, D., Yang, D., Zhang, H., Song, J., Zhang, R., Xu, R., Zhu, Q., Ma, S., Wang, P., Bi, X., Zhang, X., Yu, X., Wu, Y., Wu, Z. F., Gou, Z., Shao, Z., Li, Z., Gao, Z., Liu, A., Xue, B., Wang, B., Wu, B., Feng, B., Lu, C., Zhao, C., Deng, C., Zhang, C., Ruan, C., Dai, D., Chen, D., Ji, D., Li, E., Lin, F., Dai, F., Luo, F., Hao, G., Chen, G., Li, G., Zhang, H., Bao, H., Xu, H., Wang, H., Ding, H., Xin, H., Gao, H., Qu, H., Li, H., Guo, J., Li, J., Wang, J., Chen, J., Yuan, J., Qiu, J., Li, J., Cai, J. L., Ni, J., Liang, J., Chen, J., Dong, K., Hu, K., Gao, K., Guan, K., Huang, K., Yu, K., Wang, L., Zhang, L., Zhao, L., Wang, L., Zhang, L., Xu, L., Xia, L., Zhang, M., Zhang, M., Tang, M., Li, M., Wang, M., Li, M., Tian, N., Huang, P., Zhang, P., Wang, Q., Chen, Q., Du, Q., Ge, R., Zhang, R., Pan, R., Wang, R., Chen, R. J., Jin, R. L., Chen, R., Lu, S., Zhou, S., Chen, S., Ye, S., Wang, S., Yu, S., Zhou, S., Pan, S., Li, S. S., Zhou, S., Wu, S., Ye, S., Yun, T., Pei, T., Sun, T., Wang, T., Zeng, W., Zhao, W., Liu, W., Liang, W., Gao, W., Yu, W., Zhang, W., Xiao, W. L., An, W., Liu, X., Wang, X., Chen, X., Nie, X., Cheng, X., Liu, X., Xie, X., Liu, X., Yang, X., Li, X., Su, X., Lin, X., Li, X. Q., Jin, X., Shen, X., Chen, X., Sun, X., Wang, X., Song, X., Zhou, X., Wang, X., Shan, X., Li, Y. K., Wang, Y. Q., Wei, Y. X., Zhang, Y., Xu, Y., Li, Y., Zhao, Y., Sun, Y., Wang, Y., Yu, Y., Zhang, Y., Shi, Y., Xiong, Y., He, Y., Piao, Y., Wang, Y., Tan, Y., Ma, Y., Liu, Y., Guo, Y., Ou, Y., Wang, Y., Gong, Y., Zou, Y., He, Y., Xiong, Y., Luo, Y., You, Y., Liu, Y., Zhou, Y., Zhu, Y. X., Xu, Y., Huang, Y., Li, Y., Zheng, Y., Zhu, Y., Ma, Y., Tang, Y., Zha, Y., Yan, Y., Ren, Z. Z., Ren, Z., Sha, Z., Fu, Z., Xu, Z., Xie, Z., Zhang, Z., Hao, Z., Ma, Z., Yan, Z., Wu, Z., Gu, Z., Zhu, Z., Liu, Z., Li, Z., Xie, Z., Song, Z., Pan, Z., Huang, Z., Xu, Z., Zhang, Z., and Zhang, Z. DeepSeek-R1: Incentivizing reasoning capability in LLMs via reinforcement learning. 
+
+arXiv preprint arXiv:2501.12948v1 , 2025. URL https://arxiv.org/abs/2501.12948v1 .Fu, W., Gao, J., Shen, X., Zhu, C., Mei, Z., He, C., Xu, S., Wei, G., Mei, J., Wang, J., Yang, T., Yuan, B., and Wu, Y. AReaL: A large-scale asynchronous reinforcement learning system for language reasoning. In Advances in Neural Information Processing Systems , volume 38, Main Conference, pp. 36256–36282, 2025. doi: 10.52202/085713-1218 . URL https://proceedings.neurips.cc/paper _files/paper/2025/file/33c00862bfa29ac72ecf630a41e19352-Paper-Conference.pdf .Gerstenberger, A., Irie, K., Golik, P., Beck, E., and Ney, H. Domain robust, fast, and compact neural language models. In ICASSP 2020 - 2020 IEEE International Conference on Acoustics, Speech and Signal Processing (ICASSP) , pp. 7954–7958, 2020. doi: 10.1109/ICASSP40776.2020.9054399 .Gu, Y., Dong, L., Wei, F., and Huang, M. MiniLLM: Knowledge distillation of large language models. In International Conference on Learning Representations , pp. 32694–32717, 2024. URL https: //proceedings.iclr.cc/paper_files/paper/2024/file/8ac015d409635f196f9e3e9dcfb9a94e -Paper-Conference.pdf .He, C., Luo, R., Bai, Y., Hu, S., Thai, Z., Shen, J., Hu, J., Han, X., Huang, Y., Zhang, Y., Liu, J., Qi, L., Liu, Z., and Sun, M. OlympiadBench: A challenging benchmark for promoting AGI 
+
+> 14 Distillation Without Completion: Decoupling On-Policy Distillation from Full Vocabularies and Full Rollouts
+
+with olympiad-level bilingual multimodal scientific problems. In Proceedings of the 62nd Annual Meeting of the Association for Computational Linguistics (Volume 1: Long Papers) , pp. 3828–3850, 2024. doi: 10.18653/v1/2024.acl-long.211 . URL https://aclanthology.org/2024.acl-long.211/ .He, Y., Chen, Y., Guo, C., Zhu, J., Tian, Z., Ge, H., Ren, Z., He, H., Chen, B., Shang, J., Wang, S., Zhang, Y., King, I., and Liu, J. SWE-OPD: On-policy distillation for agentic coding. arXiv preprint arXiv:2611.21020 , 2026. Hendrycks, D., Burns, C., Kadavath, S., Arora, A., Basart, S., Tang, E., Song, D., and Steinhardt, J. Measuring mathematical problem solving with the MATH dataset. In Proceedings of the Neural Information Processing Systems Track on Datasets and Benchmarks , volume 1, 2021. Heo, B., Hwang, J., Yun, S., and Han, D. On-policy delta distillation. arXiv preprint arXiv:2607.15161 ,2026. Huang, H. and Wei, H. Tail-aware top-k on-policy distillation. arXiv preprint arXiv:2608.14728 , 2026. Kang, W., Galim, K., Oh, S., Kang, M., Park, S., Kim, D., Lee, M., Kim, M., Tiwari, R., Zeng, Y., Koo, H. I., and Lee, K. AsyncOPD: How stale can on-policy distillation be? arXiv preprint arXiv:2606.24143 , 2026. Kim, Y., Shin, D., Kang, M., Na, B., and Moon, I.-C. Distillation of large language models via concrete score matching. In International Conference on Learning Representations , pp. 16649–16682, 2026. URL 
+
+https://proceedings.iclr.cc/paper_files/paper/2026/file/1bfc9f74afa91b9b8add5a97a9 7001a1-Paper-Conference.pdf .Kwon, W., Li, Z., Zhuang, S., Sheng, Y., Zheng, L., Yu, C. H., Gonzalez, J. E., Zhang, H., and Stoica, I. Efficient memory management for large language model serving with PagedAttention. In 
+
+Proceedings of the 29th Symposium on Operating Systems Principles , pp. 611–626, 2023. doi: 10.1145/36 00006.3613165 .Lewkowycz, A., Andreassen, A., Dohan, D., Dyer, E., Michalewski, H., Ramasesh, V., Slone, A., Anil, C., Schlag, I., Gutman-Solo, T., Wu, Y., Neyshabur, B., Gur-Ari, G., and Misra, V. Solving quantitative reasoning problems with language models. In Advances in Neural Information Processing Systems , volume 35, pp. 3843–3857, 2022. doi: 10.52202/068431-0278 . URL https://proceedings. neurips.cc/paper_files/paper/2022/file/18abbeef8cfe9203fdf9053c9c4fe191-Paper-Con ference.pdf .Li, M., Zhou, F., and Song, X. BiLD: Bi-directional logits difference loss for large language model distillation. In Proceedings of the 31st International Conference on Computational Linguistics , pp. 1168– 1182, 2025. URL https://aclanthology.org/2025.coling-main.78/ .Li, Y., Zuo, Y., He, B., Zhang, J., Xiao, C., Qian, C., Yu, T., Gao, H.-a., Yang, W., Liu, Z., and Ding, N. Rethinking on-policy distillation of large language models: Phenomenology, mechanism, and recipe. arXiv preprint arXiv:2604.13016 , 2026. Lightman, H., Kosaraju, V., Burda, Y., Edwards, H., Baker, B., Lee, T., Leike, J., Schulman, J., Sutskever, I., and Cobbe, K. Let’s verify step by step. In International Conference on Learning Representations , pp. 39578–39601, 2024. URL https://proceedings.iclr.cc/paper_files/paper/2024/file/aca977 32e30bcf1303bc22ac3924fd16-Paper-Conference.pdf .Liu, K., Zhuang, Z., Bai, Y., Wang, B., Weng, R., and Ye, J. Prefix teach, suffix fade: Local teachability collapse in strong-to-weak on-policy distillation. arXiv preprint arXiv:2605.13643 , 2026. Loshchilov, I. and Hutter, F. Decoupled weight decay regularization. In International Conference on Learning Representations , 2019. URL https://openreview.net/forum?id=Bkg6RiCqY7 .
+
+> 15 Distillation Without Completion: Decoupling On-Policy Distillation from Full Vocabularies and Full Rollouts
+
+Lu, K. and Thinking Machines Lab. On-policy distillation. Thinking Machines Lab: Connectionism , 2025. doi: 10.64434/tml.20251026 . URL https://thinkingmachines.ai/blog/on-policy-distillat ion/ .Mathematical Association of America. American mathematics competitions (AMC) 2022–2023. 
+
+https://maa.org/news/announcing-the-top-performing-young-women-in-mathematics-o f-the-2022-2023-maa-amc/ , 2023. Mathematical Association of America. American invitational mathematics examination (AIME I and II) 2024. https://maa.org/wp-content/uploads/2025/08/Final-MAA-Impact-Report-2024.pdf ,2024. Mathematical Association of America. American invitational mathematics examination (AIME) 2025. 
+
+https://maa.org/news/aime-thresholds-are-available/ , 2025. Piché, A., Kamalloo, E., Pardinas, R., Chen, X., and Bahdanau, D. PipelineRL: Faster on-policy reinforcement learning for long sequence generation. Transactions on Machine Learning Research ,2026. ISSN 2835-8856. URL https://openreview.net/forum?id=A35ak14Cyp .Project Numina. AIMO validation AMC dataset. https://huggingface.co/datasets/project-num ina/aimo-validation-amc/tree/69d78a4a2c840e82d69af6bc742bda09005f6316 , 2024. Sheng, G., Zhang, C., Ye, Z., Wu, X., Zhang, W., Zhang, R., Peng, Y., Lin, H., and Wu, C. HybridFlow: A flexible and efficient RLHF framework. In Proceedings of the Twentieth European Conference on Computer Systems , pp. 1279–1297, 2025. doi: 10.1145/3689031.3696075 .Wu, Y., Han, S., and Cai, H. Lightning OPD: Efficient post-training for large reasoning models with offline on-policy distillation. arXiv preprint arXiv:2604.13010 , 2026. Xie, Y., Zhu, S., Wen, T., Chen, B., and Wang, Y. On the position bias of on-policy distillation. arXiv preprint arXiv:2606.22600 , 2026. Yang, A., Li, A., Yang, B., Zhang, B., Hui, B., Zheng, B., Yu, B., Gao, C., Huang, C., Lv, C., Zheng, C., Liu, D., Zhou, F., Huang, F., Hu, F., Ge, H., Wei, H., Lin, H., Tang, J., Yang, J., Tu, J., Zhang, J., Yang, J., Yang, J., Zhou, J., Zhou, J., Lin, J., Dang, K., Bao, K., Yang, K., Yu, L., Deng, L., Li, M., Xue, M., Li, M., Zhang, P., Wang, P., Zhu, Q., Men, R., Gao, R., Liu, S., Luo, S., Li, T., Tang, T., Yin, W., Ren, X., Wang, X., Zhang, X., Ren, X., Fan, Y., Su, Y., Zhang, Y., Zhang, Y., Wan, Y., Liu, Y., Wang, Z., Cui, Z., Zhang, Z., Zhou, Z., and Qiu, Z. Qwen3 technical report. arXiv preprint arXiv:2505.09388 , 2025. URL https://arxiv.org/abs/2505.09388 .Yang, P., Xing, L., Dai, X., Liu, Z., Chen, K., and Zang, Y. ResOPD: Tail residualization for sparse on-policy distillation. arXiv preprint arXiv:2610.04882 , 2026a. Yang, Z., Guo, Z., Song, Y., Xu, M., Wang, Y., Wang, Y., Liang, X., and Tang, J. Prune-OPD: Efficient and reliable on-policy distillation for long-horizon reasoning. arXiv preprint arXiv:2605.07804 , 2026b. Yu, Q., Zhang, Z., Zhu, R., Yuan, Y., Zuo, X., Yue, Y., Dai, W., Fan, T., Liu, G., Liu, J., Liu, L., Liu, X., Lin, H., Lin, Z., Ma, B., Sheng, G., Tong, Y., Zhang, C., Zhang, M., Zhang, R., Zhang, W., Zhu, H., Zhu, J., Chen, J., Chen, J., Wang, C., Yu, H., Song, Y., Wei, X., Zhou, H., Liu, J., Ma, W.-Y., Zhang, Y.-Q., Yan, L., Wu, Y., and Wang, M. DAPO: An open-source LLM reinforcement learning system at scale. In Advances in Neural Information Processing Systems , volume 38, Main Conference, pp. 113222–113244, 2025. doi: 10.52202/085713-3775 . URL https://proceedings.neurips.cc/pap er_files/paper/2025/file/a4277440d50f1f15d2cb4c14f7e0c0d2-Paper-Conference.pdf .Zhang, D., Yang, Z., Janghorbani, S., Han, J., Ressler, II, A., Qian, Q., Lyng, G. D., Batra, S. S., and Tillman, R. E. Fast and effective on-policy distillation from reasoning prefixes. In Findings of the Association for Computational Linguistics: ACL 2026 , pp. 25553–25569, 2026a. doi: 10.18653/v1/2026 .findings-acl.1276 . URL https://aclanthology.org/2026.findings-acl.1276/ .
+
+> 16 Distillation Without Completion: Decoupling On-Policy Distillation from Full Vocabularies and Full Rollouts
+
+Zhang, Y. and Li, Y. Distillation with errors: Sparse unbiased backpropagation for knowledge distillation. arXiv preprint arXiv:2611.27131 , 2026. URL https://arxiv.org/abs/2611.27131 .Zhang, Y., Chai, J., Fu, Y., Tu, S., Wang, X., Lin, W., Yin, G., Zhang, Q., Zhu, Y., and Zhao, D. Are full rollouts necessary for on-policy distillation? arXiv preprint arXiv:2605.31490 , 2026b. Zhang, Z., Tang, M., Wang, N., Li, C., Zhou, J., Dai, B., Galhotra, S., Townsend, A., and Cardie, C. Does on-policy distillation need to complete every rollout? arXiv preprint arXiv:2610.21337 , 2026c. 
+
+> 17 Distillation Without Completion: Decoupling On-Policy Distillation from Full Vocabularies and Full Rollouts
+
+A Proofs 
+
+This appendix provides proofs for the theoretical properties stated in Section 3. We establish per-prefix target consistency of restricted forward KL (Section A.1), derive its exact logit gradient, convexity, and 
+
+O(NKd ) output-head complexity (Section A.2), prove the expected window count and super-linear KV-attention reduction under stochastic boundary stopping (Section A.3), and prove candidate-pool closure under ∆-lagged sync-boundary termination (Section A.4). Throughout this section, the teacher policy πT is fixed, student parameters are denoted by θ, and expectations are taken over sampling randomness in candidate subsets or window stopping decisions.  
+
+> A.1 Target Consistency of
+
+K-Way Restricted Forward KL 
+
+We prove Proposition 1, showing that restricting forward KL to a K-token candidate set introduces no structural bias at the teacher distribution qt under any connected full-support proposal (Section 3.1). 
+
+Proposition 1 (Target consistency of restricted forward KL) . Fix a prefix with student logits z ∈ R|V | 
+
+and teacher logits τ ∈ R|V | . Draw candidate sets C ⊆ V (|C| ≥ 2) from any proposal distribution, and let 
+
+L(z) = EC [DKL (qC ∥ pC )] . If the co-occurrence graph linking two tokens whenever they can appear together in C is connected, then L(z) = 0 (achieving its lower bound) if and only if softmax (z) = softmax (τ ).Proof. Fix a causal prefix with student logits z ∈ R|V | and teacher logits τ ∈ R|V | , and write 
+
+p = softmax (z) and q = softmax (τ ). For any candidate set C ⊆ V with |C| ≥ 2, the restricted distributions are 
+
+pC (v) = ezv
+
+∑u∈C ezu , qC (v) = eτv
+
+∑u∈C eτu , v ∈ C. (9) By Gibbs’ inequality, DKL (qC ∥ pC ) ≥ 0 for every set C, with equality if and only if pC (v) = qC (v) for all v ∈ C. Because qC (v) > 0 for every v ∈ C, equality holds if and only if every log-probability ratio on C matches: log pC (i)
+
+pC (j) = log qC (i)
+
+qC (j) ⇐⇒ zi − zj = τi − τj ∀ i, j ∈ C. (10) Taking expectation over the proposal distribution on C gives L(z) = EC [DKL (qC ∥ pC )] ≥ 0. Evaluat-ing at z = τ gives DKL (qC ∥ pC ) = 0 for every C. Hence L(z) = 0 if and only if DKL (qC ∥ pC ) = 0 for every C with positive proposal probability, which holds if and only if Equation (10) holds on every edge (i, j) of the co-occurrence graph G.If G is connected, any two tokens u, v ∈ V are joined by a path u = v0, v1, . . . , vm = v in G.Summing zvr−1 − zvr = τvr−1 − τvr along the path gives zu − zv = τu − τv for all u, v ∈ V . Therefore 
+
+z = τ + α1 for some constant α ∈ R, which is equivalent to softmax (z) = softmax (τ ). Conversely, softmax (z) = softmax (τ ) implies z = τ + α1, giving pC = qC for all C and L(z) = 0. Since the proof depends on the proposal only through the connectivity of G, this zero-loss condition is invariant to the proposal policy. 
+
+Remark (Effect of positive prefix weighting) . Summing Proposition 1 over visited causal prefixes 
+
+s ∈ S with any positive weights ω(s) > 0 preserves πθ (· | s) = πT(· | s) as a zero-loss point whenever the student can match the teacher on S. In practical finite-capacity distillation, stochastic boundary stopping and prefix reuse therefore leave the per-prefix target qt unchanged while shifting optimization emphasis toward earlier prefixes without requiring importance-weight corrections. 
+
+> A.2 Restricted Forward-KL Gradient and Output-Head Complexity
+
+Proposition 2 (Gradient, convexity, and output-head complexity) . For position t with candidate set Ct of size K, let zCt = WS 
+
+> Ct
+
+hS 
+
+> t
+
+∈ RK and τCt = WT 
+
+> Ct
+
+hT 
+
+> t
+
+∈ RK denote the restricted logit vectors. Then 
+
+ℓt(zCt ) = DKL (qCt ∥ pCt ) has: 
+
+> 18 Distillation Without Completion: Decoupling On-Policy Distillation from Full Vocabularies and Full Rollouts
+
+1. exact gradient ∇zCt ℓt = pCt − qCt ∈ [−1, 1 ]K (zero outside C t and summing to 0) and Hessian ∇2 
+
+> zCt
+
+ℓt =
+
+diag (pCt ) − pCt p⊤ 
+
+> Ct
+
+⪰ 0, which is strictly convex in the (K − 1)-dimensional relative logits on C t;2. output-head backward products touching only the K indexed rows of W S, reducing output-head arithmetic across N supervised positions from O (N|V | dT) and O (N|V | dS) to O (NKd T) and O (NKd S), respectively. Proof. Expanding the restricted forward KL gives 
+
+ℓt(zCt ) = log ∑
+
+> v∈Ct
+
+ezv − ∑
+
+> v∈Ct
+
+qCt (v) zv + ∑
+
+> v∈Ct
+
+qCt (v) log qCt (v).Since qCt is independent of zCt , differentiating with respect to zCt yields 
+
+∇zCt ℓt = pCt − qCt ∈ RK, ∇2 
+
+> zCt
+
+ℓt = diag (pCt ) − pCt p⊤ 
+
+> Ct
+
+⪰ 0. (11) Because pCt and qCt are probability distributions on Ct, every coordinate of pCt − qCt lies in [−1, 1 ],the entries sum to 0, and all derivatives with respect to logits outside Ct vanish identically. For any 
+
+u ∈ RK, u⊤(∇2 
+
+> zCt
+
+ℓt)u = Var V∼pCt (uV ) ≥ 0, with equality if and only if u ∝ 1, establishing strict convexity in the (K − 1)-dimensional relative logits on Ct.Applying the chain rule to zCt = WS 
+
+> Ct
+
+hS 
+
+> t
+
+gives the output-head backward products 
+
+∇hS 
+
+> t
+
+ℓt = ( WS 
+
+> Ct
+
+)⊤(pCt − qCt ), ∇WS
+
+> Ct
+
+ℓt = ( pCt − qCt )( hS 
+
+> t
+
+)⊤, (12) with zero gradient on all rows of WS outside Ct. Each position therefore performs K inner products of dimension dT on the teacher and K forward plus backward products of dimension dS on the student, yielding O(NKd T) and O(NKd S) total arithmetic across N positions. For Qwen3 ( |V | = 151,936) with K = 16, Proposition 2 reduces the number of projected output rows per position by 9,496 × relative to Full OPD. 
+
+A.3 Windowed Stopping and KV-Attention Area 
+
+We prove Proposition 3, deriving the expected window count in Equation (6) and establishing the super-linear reduction in modeled causal KV-cache attention area stated in Section 3.2. We consider a response whose natural completion (EOS or length cap Lmax ) would span J ≥ 1 windows of width S
+
+(J ≤ ⌈ Lmax /S⌉) under the idealized memoryless boundary-stopping model with constant probability 
+
+ρ ∈ (0, 1 ).
+
+Proposition 3 (Expected window count and super-linear KV-attention reduction) . Under geometric boundary stopping with probability ρ ∈ (0, 1 ) on a response of natural length J ≥ 1 windows: 1. The realized window count W ∈ { 1, . . . , J} has survival probability Pr (W ≥ j | J) = ( 1 − ρ)j−1 for 
+
+1 ≤ j ≤ J and expectation 
+
+E[W | J] = 1 − (1 − ρ)J
+
+ρ . (13) 
+
+2. Modeling causal KV-cache attention cost per window as proportional to window index so cumulative attention area over W windows scales as W (W + 1)/2 , stopping reduces modeled attention area strictly faster than linear token count: 
+
+E[W(W + 1)/2 | J]
+
+J(J + 1)/2 < E[W | J]
+
+J for all J ≥ 2, ρ ∈ (0, 1 ). (14) 
+
+> 19 Distillation Without Completion: Decoupling On-Policy Distillation from Full Vocabularies and Full Rollouts
+
+Proof. Because the first window is mandatory and stopping is drawn independently with probability 
+
+ρ at each completed boundary 1, . . . , J − 1, reaching window j ≤ J requires surviving j − 1 boundary draws, giving Pr (W ≥ j | J) = ( 1 − ρ)j−1. Summing the tail probabilities yields 
+
+E[W | J] = 
+
+> J
+
+# ∑
+
+> j=1
+
+Pr (W ≥ j | J) = 
+
+> J
+
+# ∑
+
+> j=1
+
+(1 − ρ)j−1 = 1 − (1 − ρ)J
+
+ρ .For the attention-area ratio, subtracting the two sides of Equation (14) gives 
+
+E[W(W + 1)/2 | J]
+
+J(J + 1)/2 − E[W | J]
+
+J = E[W(W + 1) | J] − (J + 1) E[W | J]
+
+J(J + 1) = − E[W(J − W) | J]
+
+J(J + 1) .Since W ∈ { 1, . . . , J}, we have W(J − W) ≥ 0 everywhere. For J ≥ 2 and ρ ∈ (0, 1 ), the event W = 1occurs with probability ρ > 0 and satisfies W(J − W) = J − 1 ≥ 1 > 0. Hence E[W(J − W) | J] > 0, proving Equation (14). For a response reaching Lmax = 7,168 ( J = 14 windows of S = 512) at ρ = 0.1, Proposition 3 gives 
+
+E[W | J = 14 ] ≈ 7.71 windows (expected token fraction 0.551, a 44.9% reduction) and expected KV-attention area fraction 0.430 (Figure 9). 1 4 7 10 14           
+
+> Window index j
+> 0.0 0.2 0.4 0.6 0.8 1.0
+> Pr( W ≥ j ∣ J)
+> Survival across windows
+> ρ= 0.05
+> ρ= 0.10
+> ρ= 0.20 0.0 0.1 0.2 0.3 0.4 0.5
+> Stopping probability ρ
+> 0.0 0.2 0.4 0.6 0.8 1.0
+> Fraction kept ( J = 14)
+> Tokens and KV area kept
+> 0.55 0.43
+> tokens kept KV area kept
+
+Figure 9 | Stochastic window stopping (J = 14 windows of S = 512 tokens; Proposition 3). (a) Geometric survival probability Pr (W ≥ j | J) = ( 1 − ρ)j−1 across stopping probabilities ρ ∈ { 0.05, 0.10, 0.20 }. (b) Expected fraction of tokens (Equation (13)) and of modeled KV-cache attention area (Equation (14)) kept as functions of ρ.
+
+A.4 Prefix Reuse and Candidate-Pool Closure 
+
+We quantify per-token supervision multiplicity under prefix reuse (Section 3.2) and prove Proposi-tion 4, which justifies coupling M = ∆ − 1 with sync-boundary termination (Section 3.3). Let a response contribute fresh windows across U ≥ 1 consecutive learner updates, with n1, . . . , nU
+
+fresh tokens sealed in updates 1, . . . , U. With maximum prefix revisits M, tokens from update i are supervised once as fresh positions and again in updates i + 1, . . . , min (U, i + M), for 
+
+μi = 1 + min (U − i, M) (15) total observations per token. Across the response lifetime, reused observations equal 
+
+> U−1
+
+# ∑
+
+> i=1
+
+ni min (U − i, M), (16) and dropped prefix-revisit opportunities equal ∑U−1 
+
+> i=1
+
+ni max (U − i − M, 0 ).
+
+Proposition 4 (Candidate-pool closure) . Under ∆-lagged synchronization with sync-boundary termination (A5) and M = ∆ − 1:
+
+> 20 Distillation Without Completion: Decoupling On-Policy Distillation from Full Vocabularies and Full Rollouts
+
+1. Every response spans at most U ≤ ∆ learner updates, so max (U − i − M, 0 ) = 0 for all i and zero eligible prefix positions are dropped from reuse. 2. Every token of a response is generated by a single actor version with policy lag at most ∆ − 1 updates relative to the learner under sequential ∆-batch cycles (Algorithm 1). 3. The fraction of inter-update boundaries forcing cross-version actor KV rebuilds drops from 100% in synchronous continuation (A2, A3; ∆ = 1) to 1/ ∆ (25% ) in lagged continuation (A4; ∆ = 4) and 0% in DWC (A5; ∆ = 4). Proof. Because every active response terminates at weight adoption after at most ∆ sealed batches (Algorithm 1), its lifetime covers at most U ≤ ∆ updates under the single actor version published at cycle start. The learner executes updates u, . . . , u + ∆ − 1 before publishing again, bounding policy lag by ∆ − 1. Since U − i ≤ ∆ − 1 = M for every i ≥ 1, dropped prefix counts vanish identically. Finally, actor weights remain fixed across the ∆ − 1 internal boundaries of each cycle (preserving the KV cache), and terminating active rollouts at the remaining weight-adoption boundary removes all cross-version KV rebuilds (0%). 
+
+B Experimental and Implementation Details 
+
+B.1 Training Configuration 
+
+Table 5 summarizes the single-H100 training configuration shared across the main Qwen3-1.7B experiments and ablations A1–A5. 
+
+Table 5 | Single-H100 training configuration. Shared optimization and decoding settings across all methods alongside DWC and baseline parameters.                                                           
+
+> Optimization and decoding (shared) DWC and baseline settings
+> Student / Teacher Qwen3-1.7B / 4B-Instruct-2507 Candidates K16 (shared anchor +15 alt.) Training prompts 12,800 (DAPO-Math) Stopping prob. ρ0.1 (window boundaries) Hardware 1×NVIDIA H100 80GB Synchronization lag ∆4 updates (A4/A5) Training / rollout engine FSDP2 / vLLM (colocated) Revisit budget M=∆−13 (4 sets, 64 IDs/tok) Optimizer AdamW ( β1=0.9, β2=0.999) Window width S=Lctx /16 512 tokens ( Lctx =8,192) Learning rate / schedule 1×10 −6/ constant Sync-boundary policy Stop active rollouts (A5) Weight decay / grad clip 0.01 / 1.0 Fresh batch Nfresh 327,680 tokens Concurrent slots R128 STOPD Blockwise IPW (width 128, 10 warmup) Max prompt / response 1,024 / 7,168 tokens Projection / loss precision BF16 / FP32 Decoding ( T, top-p, top-k)1.0, 1.0, −1 (non-thinking) Training / candidate seeds 42 / 731
+
+B.2 Evaluation Benchmarks 
+
+Table 6 lists the six mathematics benchmarks used in Sections 4.3 and 5. Training wall-clock times are measured exclusively on a single NVIDIA H100 80GB GPU; offline final-checkpoint evaluation uses identical BF16 vLLM decoding ( T = 1.0, top-p = 1.0, 32,768-token cap, deterministic per-round seeds starting at 42) and grading across all checkpoints. Intermediate trajectory checkpoints in Figure 4 (steps 20–80) use 4 evaluation rounds per benchmark under the same decoding settings, whereas all reported final accuracies use the full 16/8 protocol in Table 6. 
+
+B.3 Implementation Details 
+
+Sparse teacher projection. To avoid materializing |V | -dimensional teacher logits during scoring on a single colocated GPU, the teacher executes only its transformer backbone and passes final-layer hidden states hT 
+
+> t
+
+for supervised positions to the learner, which holds a frozen copy of WT. Both teacher and student then project only the K selected output rows per position, realizing the O(NKd )
+
+arithmetic and memory reduction of Proposition 2 without forming dense logits on either model. 
+
+> 21 Distillation Without Completion: Decoupling On-Policy Distillation from Full Vocabularies and Full Rollouts
+
+Table 6 | Evaluation benchmark suite. Six mathematical reasoning benchmarks evaluated at avg@16 (competi-tion) and avg@8 (general), totaling 13,864 sampled responses per checkpoint. Category Benchmark Problems Repeats Metric Competition AIME24 (Mathematical Association of America, 2024) 30 16 avg@16 AIME25 (Mathematical Association of America, 2025) 30 16 avg@16 AMC23 (Mathematical Association of America, 2023; Project Numina, 2024) †
+
+83 16 avg@16 General MATH500 (Hendrycks et al., 2021; Lightman et al., 2024) 500 8 avg@8 OlympiadBench (He et al., 2024) 675 8 avg@8 Minerva (Lewkowycz et al., 2022) 272 8 avg@8 
+
+> †Uses the standard 83-problem packaged AMC23 evaluation split (all 2022–2023 AMC12 problems distributed in standard math-RL evaluation suites, e.g., DAPO/Qwen-Math).
+
+Decoupled multi-GPU deployment. While all experiments here run colocated on a single GPU (Algorithm 1), DWC’s data interfaces separate cleanly when actor, teacher, and learner reside on dedicated GPUs. Instead of transferring dT-dimensional hidden states across devices, the actor or learner sends only the K candidate token IDs per position to the teacher, which projects those 
+
+K rows locally and returns K scalar logits ( |V | /K smaller payload than full logits). Overlapping actor and learner across adjacent ∆-batch cycles preserves the same windowed rollout protocol and sync-boundary KV lifecycle, with policy lag bounded by 2 ∆ − 1 updates. 
+
+Decoupled candidate sampling. Each candidate set combines the anchor yt with K − 1 alternatives drawn without replacement from the actor’s next-token distribution, independently of token sampling. Only candidate token IDs are stored, so every revisit re-evaluates the restricted distributions qCt and 
+
+pCt under the current student parameters. 
+
+Scheduling. Remaining scheduling details, including batch assembly at window boundaries and memory sharing on a single GPU, are available at https://github.com/dwe-lab/DWC . Algorithm 1 summarizes the complete training loop. 
+
+> 22 Distillation Without Completion: Decoupling On-Policy Distillation from Full Vocabularies and Full Rollouts
+
+Algorithm 1 DWC training loop 
+
+Require: window S, fresh budget Nfresh , candidates K, stopping prob. ρ, revisits M, lag ∆, flag sync-boundary stop  
+
+> 1:
+
+Initialize actor slots with prompts; set u ← 0 
+
+> 2:
+
+while active rollouts or remaining prompts exist do  
+
+> 3:
+
+Q ← [] {sealed batches under fixed actor weights}  
+
+> 4:
+
+for j = 1 to ∆ do  
+
+> 5:
+
+Decode S-token windows across slots until Nfresh fresh positions are ready, pre-sampling 
+
+M + 1 candidate sets per token  
+
+> 6:
+
+At each window boundary, stop w.p. ρ and admit a new prompt  
+
+> 7:
+
+Seal ready windows into Fj and append Fj to Q 
+
+> 8:
+
+end for  
+
+> 9:
+
+if sync-boundary stop then  
+
+> 10:
+
+Terminate remaining active rollouts  
+
+> 11:
+
+end if  
+
+> 12:
+
+for each sealed batch F ∈ Q do  
+
+> 13:
+
+Form Bu = F ∪ R u, assigning each reread position its next unused candidate set  
+
+> 14:
+
+Score both models on K output rows per position in Bu; update θ on Equation (7); u ← u + 1 
+
+> 15:
+
+if F is the last batch in Q then  
+
+> 16:
+
+Publish updated weights θ to the actor  
+
+> 17:
+
+end if  
+
+> 18:
+
+end for  
+
+> 19:
+
+end while 
+
+C Detailed Runtime, Rollout, and Per-Benchmark Results 
+
+Table 7 reports exact wall-clock seconds per stage across baselines and ablations over the 12,800 DAPO-Math prompts, complementing Figure 6 and Table 3. Table 8 gives the rollout termination counts behind Figure 8, together with the reuse-to-fresh ratio and the share of dropped prefix sets. Table 9 breaks down the final 16/8 accuracy of Full OPD and all five ablation stages (A1–A5) across each individual benchmark. 
+
+Table 7 | Stage-level wall-clock runtime (seconds) over 12,800 DAPO-Math prompts on a single H100. Bold marks the minimum value per column.                   
+
+> Method / Variant Updates Actor (s) Handoff (s) Teacher (s) Learner (s) Total (s) Full OPD 100 8,906.4 192.1 3,217.7 6,966.0 19,282.2 STOPD 100 4,274.2 130.6 2,170.5 4,447.1 11,022.4
+> A1 (
+
++K-way KL) 100 11,700.1 265.6 3,512.2 5,883.7 21,361.7 A2 ( +Window & stop) 108 5,431.9 156.6 3,678.5 6,426.2 15,693.2 A3 ( +Prefix reuse) 107 5,930.8 238.3 4,199.7 7,006.3 17,375.2 A4 ( +Lagged sync, ∆ = 4) 106 5,808.5 173.4 4,134.2 6,902.5 17,018.7        
+
+> A5 (DWC )87 4,110.1 160.0 2,887.0 4,785.3 11,942.5
+
+Table 8 | Rollout termination and prefix-reuse diagnostics across A2–A5 over 12,800 DAPO-Math prompts.                                
+
+> Variant Natural EOS Length cap Random stops Sync stops Reuse / Fresh (%) Dropped (%) A2 5,072 1,361 6,367 00.0 0.0 A3 5,126 1,345 6,329 078.6 0.0 A4 5,261 1,323 6,216 078.4 0.0
+> A5 (DWC )4,680 601 4,866 2,653 53.8 0.0
+> 23 Distillation Without Completion: Decoupling On-Policy Distillation from Full Vocabularies and Full Rollouts
+
+Table 9 | Per-benchmark mathematical reasoning accuracy (%) across the cumulative ablation ladder (final checkpoints, full avg@16 / avg@8 protocol). Bold marks the highest score per benchmark. 
+
+Competition (avg @16 ) General (avg @8 ) Overall 
+
+Variant AIME24 AIME25 AMC23 MATH500 Olympiad Minerva Macro-Avg ↑
+
+Full OPD (step-100) 40.21 25.42 63.93 88.08 59.98 42.83 53.41 A1 ( +K-way, step-100) 36.25 28.54 68.60 88.90 60.74 43.89 54.49 A2 ( +Window & stop, step-108) 38.96 31.46 68.52 88.30 61.24 45.40 55.65 
+
+A3 ( +Prefix reuse, step-107) 40.21 30.00 68.83 88.45 60.50 45.27 55.54 A4 ( +Lagged sync, step-106) 36.25 29.58 68.52 88.28 61.02 44.76 54.74 
+
+A5 (DWC , step-87) 39.38 29.79 68.45 88.10 60.20 44.21 55.02 Every variant A1–A5 exceeds Full OPD by +1.08 to +2.24 macro-average points.
